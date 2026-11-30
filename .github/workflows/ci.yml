@@ -130,6 +130,22 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$plist")" = 'https://github.com/deruta74/MacGacha/releases/latest/download/appcast-macos15.xml'
           codesign --verify --strict "$app"
           scripts/check-app-loads.sh "$app"
+          python3 - "$app/Contents/MacOS/MacGacha" <<'PYTHON'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          with tempfile.TemporaryDirectory() as home:
+              temp = Path(home, "tmp")
+              temp.mkdir()
+              env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home, TMPDIR=str(temp))
+              result = subprocess.run([sys.argv[1], "--macgacha-startup-smoke"], cwd=home,
+                                      env=env, stdout=subprocess.PIPE, timeout=45, check=True)
+              if b"MacGacha startup complete" not in result.stdout.splitlines():
+                  sys.exit("Legacy app exited before model startup completed")
+          PYTHON
 
       - name: Run package tests on Sequoia
         run: |
