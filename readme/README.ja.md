@@ -12,7 +12,10 @@
 
 Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**『ゼンレスゾーンゼロ』**、**『崩壊3rd』** を利用するための、macOS ネイティブのランチャーです。HoYoverse の公式サーバーからゲームをインストール、更新、検証し、Wine / DXMT / D3DMetal の実行環境を管理して、各ゲームをワンクリックで起動します。
 
-- 動作要件：Apple Silicon 搭載 Mac と Rosetta 2。必要に応じて、MacGacha が Rosetta 2 のインストールを案内します。macOS 27 以降を推奨します。試験版のレガシービルドは macOS 15.4〜26 に対応しています。サラウンドサウンドには macOS 26 以降が必要です。Sequoia での D3DMetal 4.0b3 の動作は未検証です。
+- **macOS：** 15.4 以降。
+  - macOS 27 以降：メインビルド `MacGacha-<version>.dmg`。
+  - macOS 15.4〜26：試験版のレガシービルド `MacGacha-<version>-legacy.dmg`。サラウンドサウンドには macOS 26 が必要です。Sequoia での D3DMetal 4.0b3 の動作は未検証です。
+- **Mac：** Apple Silicon 搭載 Mac と Rosetta 2。必要に応じて、MacGacha が Rosetta 2 のインストールを案内します。
 
 このリポジトリのコードやドキュメントは、大規模言語モデル（LLM）や AI エージェントの支援を受けて作成・変更される場合があります。本ソフトウェアは [GPL-3.0 ライセンス](../LICENSE)の下、無保証の現状有姿で提供されます。
 

@@ -12,7 +12,10 @@
 
 Un lanceur macOS natif pour **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** et **Honkai Impact 3rd** sur Apple Silicon. Il installe, met à jour et vérifie les jeux depuis les serveurs officiels de HoYoverse, gère les environnements Wine / DXMT / D3DMetal et lance chaque jeu en un clic.
 
-- Configuration requise : un Mac avec Apple Silicon et Rosetta 2. MacGacha propose d’installer Rosetta 2 si nécessaire. macOS 27 ou une version ultérieure est recommandé. La version expérimentale « legacy » couvre les versions de macOS de 15.4 à 26 incluses. Le son surround nécessite macOS 26 ou une version ultérieure. D3DMetal 4.0b3 reste à vérifier sous Sequoia.
+- **macOS :** 15.4 ou une version ultérieure.
+  - macOS 27 ou une version ultérieure : la version principale, `MacGacha-<version>.dmg`.
+  - macOS 15.4 à 26 inclus : la version expérimentale « legacy », `MacGacha-<version>-legacy.dmg`. Le son surround nécessite macOS 26, et D3DMetal 4.0b3 reste à vérifier sous Sequoia.
+- **Mac :** Apple Silicon avec Rosetta 2. MacGacha propose d’installer Rosetta 2 si nécessaire.
 
 Le code et la documentation de ce dépôt peuvent être rédigés ou modifiés avec l’aide de grands modèles de langage (LLM) et d’agents d’IA. Le logiciel est fourni sous [licence GPL-3.0](../LICENSE), en l’état, sans garantie.
 
