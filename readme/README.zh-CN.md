@@ -12,7 +12,10 @@
 
 面向 Apple Silicon 的原生 macOS 启动器，支持 **《原神》**、**《崩坏：星穹铁道》**、**《绝区零》** 和 **《崩坏3》**。它从 HoYoverse 官方服务器安装、更新和校验游戏，管理 Wine / DXMT / D3DMetal 运行环境，并可一键启动各款游戏。
 
-- 系统要求：配备 Apple Silicon 的 Mac，并安装 Rosetta 2。需要时，MacGacha 会提示安装 Rosetta 2。推荐使用 macOS 27 或更高版本。实验性的旧系统兼容版（legacy）支持 macOS 15.4 至 26。环绕声需要 macOS 26 或更高版本。D3DMetal 4.0b3 在 Sequoia 上的运行情况尚未验证。
+- **macOS：** 15.4 或更高版本。
+  - macOS 27 或更高版本：使用主版本 `MacGacha-<version>.dmg`。
+  - macOS 15.4 至 26：使用实验性的旧系统兼容版（legacy）`MacGacha-<version>-legacy.dmg`。环绕声需要 macOS 26，D3DMetal 4.0b3 在 Sequoia 上的运行情况尚未验证。
+- **Mac：** 配备 Apple Silicon 并安装 Rosetta 2。需要时，MacGacha 会提示安装 Rosetta 2。
 
 本仓库的代码和文档可能使用大型语言模型（LLM）和 AI 代理辅助编写或修改。软件依照 [GPL-3.0 许可证](../LICENSE)按“原样”提供，不附带任何担保。
 
