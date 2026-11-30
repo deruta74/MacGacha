@@ -12,7 +12,7 @@
 
 Ein nativer macOS-Launcher für **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** und **Honkai Impact 3rd** auf Apple Silicon. Er installiert, aktualisiert und überprüft die Spiele über die offiziellen Server von HoYoverse, verwaltet Wine / DXMT / D3DMetal und startet jedes Spiel mit einem Klick.
 
-- Voraussetzungen: Mac mit Apple Silicon und Rosetta 2 (MacGacha bietet die Installation an), macOS 27 oder neuer.
+- Voraussetzungen: Ein Mac mit Apple Silicon und Rosetta 2. Bei Bedarf bietet MacGacha an, Rosetta 2 zu installieren. Empfohlen wird macOS 27 oder neuer. Die experimentelle Unterstützung beginnt mit macOS 15.4. Surround-Sound erfordert macOS 26 oder neuer. D3DMetal 4.0b3 wurde auf Sequoia noch nicht überprüft.
 
 Code und Dokumentation in diesem Repository können mithilfe großer Sprachmodelle (LLMs) und KI-Agenten geschrieben oder geändert werden. Die Software wird unter der [GPL-3.0-Lizenz](../LICENSE) im vorliegenden Zustand und ohne Gewährleistung bereitgestellt.
 
@@ -20,7 +20,7 @@ Genshin Impact und Zenless Zone Zero verwenden für Global und Festlandchina ein
 
 ## Installation
 
-1. Lade `MacGacha-<version>.dmg` unter [Releases](https://github.com/deruta74/MacGacha/releases) herunter, öffne die Datei und ziehe **MacGacha** in **Programme**.
+1. Lade `MacGacha-<version>.dmg` für macOS 27 oder neuer oder die experimentelle Version `MacGacha-<version>-macOS15.dmg` für macOS 15.4 bis 26 unter [Releases](https://github.com/deruta74/MacGacha/releases) herunter, öffne die Datei und ziehe **MacGacha** in **Programme**. Jede Version erhält ihre eigenen Updates.
 2. Öffne MacGacha. Die App ist nicht von Apple signiert oder notarisiert, daher meldet macOS, dass der Entwickler nicht überprüft werden kann. Klicke auf **Fertig**.
 3. Öffne **Systemeinstellungen → Datenschutz & Sicherheit**, scrolle zur Meldung über MacGacha und klicke auf **Dennoch öffnen**. Bestätige anschließend.
 

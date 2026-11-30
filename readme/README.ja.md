@@ -12,7 +12,7 @@
 
 Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**『ゼンレスゾーンゼロ』**、**『崩壊3rd』** を利用するための、macOS ネイティブのランチャーです。HoYoverse の公式サーバーからゲームをインストール、更新、検証し、Wine / DXMT / D3DMetal の実行環境を管理して、各ゲームをワンクリックで起動します。
 
-- 動作要件：Apple Silicon 搭載 Mac、Rosetta 2（MacGacha からインストールを案内します）、macOS 27 以降。
+- 動作要件：Apple Silicon 搭載 Mac と Rosetta 2。必要に応じて、MacGacha が Rosetta 2 のインストールを案内します。macOS 27 以降を推奨します。試験的な対応は macOS 15.4 からです。サラウンドサウンドには macOS 26 以降が必要です。Sequoia での D3DMetal 4.0b3 の動作は未検証です。
 
 このリポジトリのコードやドキュメントは、大規模言語モデル（LLM）や AI エージェントの支援を受けて作成・変更される場合があります。本ソフトウェアは [GPL-3.0 ライセンス](../LICENSE)の下、無保証の現状有姿で提供されます。
 
@@ -20,7 +20,7 @@ Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**�
 
 ## インストール
 
-1. [Releases](https://github.com/deruta74/MacGacha/releases) から `MacGacha-<version>.dmg` をダウンロードして開き、**MacGacha** を**アプリケーション**にドラッグします。
+1. [Releases](https://github.com/deruta74/MacGacha/releases) から `MacGacha-<version>.dmg`（macOS 27 以降）または試験版の `MacGacha-<version>-macOS15.dmg`（macOS 15.4〜26） をダウンロードして開き、**MacGacha** を**アプリケーション**にドラッグします。各ビルドには専用の更新が配信されます。
 2. MacGacha を開きます。アプリは Apple による署名・公証を受けていないため、macOS に開発元を確認できない旨が表示されます。**完了**をクリックします。
 3. **システム設定 → プライバシーとセキュリティ**を開き、MacGacha に関するメッセージまでスクロールして、**このまま開く**をクリックし、確認します。
 

@@ -12,7 +12,7 @@
 
 面向 Apple Silicon 的原生 macOS 启动器，支持 **《原神》**、**《崩坏：星穹铁道》**、**《绝区零》** 和 **《崩坏3》**。它从 HoYoverse 官方服务器安装、更新和校验游戏，管理 Wine / DXMT / D3DMetal 运行环境，并可一键启动各款游戏。
 
-- 系统要求：配备 Apple Silicon 的 Mac、Rosetta 2（MacGacha 会提示安装），以及 macOS 27 或更新版本。
+- 系统要求：配备 Apple Silicon 的 Mac，并安装 Rosetta 2。需要时，MacGacha 会提示安装 Rosetta 2。推荐使用 macOS 27 或更高版本。实验性支持从 macOS 15.4 开始。环绕声需要 macOS 26 或更高版本。D3DMetal 4.0b3 在 Sequoia 上的运行情况尚未验证。
 
 本仓库的代码和文档可能使用大型语言模型（LLM）和 AI 代理辅助编写或修改。软件依照 [GPL-3.0 许可证](../LICENSE)按“原样”提供，不附带任何担保。
 
@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/deruta74/MacGacha/releases) 下载 `MacGacha-<version>.dmg`，打开后将 **MacGacha** 拖入**应用程序**。
+1. 从 [Releases](https://github.com/deruta74/MacGacha/releases) 下载 `MacGacha-<version>.dmg`（适用于 macOS 27 及以上版本）或实验版 `MacGacha-<version>-macOS15.dmg`（适用于 macOS 15.4 至 26），打开后将 **MacGacha** 拖入**应用程序**。每种版本都通过各自的渠道接收更新。
 2. 打开 MacGacha。应用尚未获得 Apple 签名或公证，因此 macOS 会提示无法验证开发者。点击**完成**。
 3. 打开**系统设置 → 隐私与安全性**，向下滚动至有关 MacGacha 的提示，点击**仍要打开**，然后确认。
 
