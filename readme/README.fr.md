@@ -55,14 +55,16 @@ Les versions suivantes sont proposées via **Rechercher les mises à jour…** d
 
 ## Fonctionnalités
 
-- **Quatre jeux sur les serveurs officiels.** Installez, mettez à jour, vérifiez et réparez Genshin Impact, Honkai: Star Rail, Zenless Zone Zero et Honkai Impact 3rd (cinq serveurs) depuis les serveurs de HoYoverse. Les mises à jour par correctifs, le pré-téléchargement et les packs de voix sont pris en charge. Les éditions de Chine continentale sont en bêta.
-- **Lancement en un clic.** MacGacha configure Wine avec DXMT ou D3DMetal pour chaque jeu, le lance et rétablit l’état initial à sa fermeture. Les environnements d’exécution se mettent à jour en arrière-plan. Vous pouvez revenir à une version précédente en un clic.
-- **Téléchargements à votre rythme.** Mettez les téléchargements en pause, reprenez-les et limitez leur débit. Choisissez **Installer plus tard** pour planifier une installation. La file d’attente permet de télécharger les mises à jour en silence la nuit. Les téléchargements continuent pendant que vous jouez.
-- **Réglages par jeu.** Limite d’images par seconde, choix de l’écran, Metal HUD, mode Jeu, son surround avec audio spatial, Star Rail à 120 FPS et déblocage facultatif de la fréquence d’images dans Genshin Impact.
+- **Quatre jeux sur les serveurs officiels.** Installez, mettez à jour, vérifiez et réparez Genshin Impact, Honkai: Star Rail, Zenless Zone Zero et Honkai Impact 3rd (cinq serveurs) depuis les serveurs de HoYoverse. Selon le jeu, vous pouvez installer des packs de voix, pré-télécharger les mises à jour ou récupérer des correctifs plus légers. Les éditions de Chine continentale sont en bêta.
+- **Lancement en un clic.** MacGacha configure Wine avec DXMT ou D3DMetal pour chaque jeu, le lance avec le mode Jeu de macOS et rétablit l’état initial à sa fermeture. Les environnements d’exécution se mettent à jour en arrière-plan. Vous pouvez revenir à une version précédente en un clic.
+- **Téléchargements à votre rythme.** Mettez les téléchargements en pause, reprenez-les et limitez leur débit. Choisissez **Installer plus tard** pour planifier une installation. La file d’attente permet de télécharger les mises à jour en silence la nuit. Vous pouvez aussi autoriser les téléchargements pendant que vous jouez.
+- **Réglages par jeu.** Limite d’images par seconde, choix de l’écran, Metal HUD, son surround avec audio spatial, Star Rail à 120 FPS et déblocage facultatif de la fréquence d’images dans Genshin Impact.
 - **Gestion de la bibliothèque.** Déplacez vos jeux d’un disque à l’autre, jouez depuis un disque externe, libérez de l’espace, créez des raccourcis, suivez votre temps de jeu, exportez votre historique des vœux si vous le souhaitez et installez Miliastra Sandbox.
 - **L’apparence de HoYoPlay.** Arrière-plans animés, nouveautés de version et événements. L’interface est disponible en 14 langues.
 - **Récupération intégrée.** Après un plantage, vous pouvez reprendre vos téléchargements et MacGacha restaure les fichiers du jeu. Si un jeu ne démarre pas, MacGacha affiche les détails du lancement.
 
+<a id="roadmap"></a>
+<a id="feuille-de-route"></a>
 Retrouvez toutes les fonctionnalités, les résultats des tests manuels et les prochaines étapes dans la [feuille de route](ROADMAP.fr.md).
 
 <a id="feedback"></a>
@@ -73,7 +75,7 @@ Vous avez trouvé un bug ou avez une idée ? [Ouvrez un ticket](https://github.c
 
 ## Est-ce sûr ?
 
-Utilisez ce logiciel à vos propres risques. Sous Wine, l’anti-triche des jeux les empêche de démarrer. MacGacha utilise donc des contournements issus de la communauté. Pour Star Rail, il utilise [jadeite](https://codeberg.org/mkrsym1/jadeite) et bloque également un serveur du jeu via un proxy local pendant la partie. Les autres jeux utilisent un module de substitution du lanceur Steam. Ces contournements peuvent contrevenir aux conditions d’utilisation de HoYoverse. Un bannissement est possible, même s’il est peu probable. Si cela vous inquiète, essayez d’abord avec un nouveau compte gratuit.
+Utilisez ce logiciel à vos propres risques. L’utilisation d’un lanceur tiers peut contrevenir aux conditions d’utilisation de HoYoverse. Sous Wine, l’anti-triche des jeux les empêche de démarrer. MacGacha utilise donc des contournements issus de la communauté. Pour Star Rail, il utilise [jadeite](https://codeberg.org/mkrsym1/jadeite) et bloque également un serveur du jeu via un proxy local pendant la partie. Les autres jeux utilisent un module de substitution du lanceur Steam. Ces contournements peuvent également contrevenir aux conditions d’utilisation. Un bannissement est possible, même s’il est peu probable. Si cela vous inquiète, essayez d’abord avec un nouveau compte gratuit.
 
 Par défaut, MacGacha télécharge les jeux uniquement depuis les serveurs officiels de HoYoverse et vérifie chaque fichier. Il ne modifie pas le processus du jeu, ne modifie jamais `/etc/hosts` et ne demande jamais votre mot de passe. Chaque jeu tourne dans son propre préfixe Wine sans accès au Bureau ni aux Documents.
 

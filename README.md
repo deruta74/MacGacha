@@ -55,14 +55,15 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 
 ## Features
 
-- **Four games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd (five servers) from HoYoverse's servers, with patch updates, pre-download and voice packs. Mainland China editions are in beta.
-- **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it and puts everything back when it closes. Runtimes update in the background and roll back in one click.
-- **Downloads on your terms.** Pause and resume, a speed limit, **Install Later**, an update queue with quiet night downloads, and downloads that keep going while you play.
-- **Per-game settings.** Frame limit, display, Metal HUD, Game Mode, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.
+- **Four games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd (five servers) from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta.
+- **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it with macOS Game Mode and puts everything back when it closes. Runtimes update in the background and roll back in one click.
+- **Downloads on your terms.** Pause and resume, a speed limit, **Install Later**, an update queue with quiet night downloads, and optional downloads while you play.
+- **Per-game settings.** Frame limit, display, Metal HUD, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.
 - **Library tools.** Move games between drives, play from an external drive, free up space, create shortcuts, track play time, export wish history (opt-in) and install Miliastra Sandbox.
 - **HoYoPlay's look.** Animated backgrounds, Version Highlights and events, in 14 interface languages.
 - **Recovery built in.** Crash-safe downloads, restored game files after a crash, and Launch Details when a game fails to start.
 
+<a id="roadmap"></a>
 Every feature in detail, what was tested by hand and what comes next: [Roadmap](ROADMAP.md).
 
 ## Feedback
@@ -71,7 +72,7 @@ Found a bug or have an idea? [Open an issue](https://github.com/deruta74/MacGach
 
 ## Is it safe?
 
-Use at your own risk. Under Wine, the games' anti-cheat stops them from starting, so MacGacha uses community workarounds: [jadeite](https://codeberg.org/mkrsym1/jadeite) for Star Rail, which also blocks one game server through a local proxy while the game runs, and a Steam launcher shim for the other games. They may conflict with HoYoverse's Terms of Service, and a ban is possible, even if unlikely. If you're worried, try it first with a new free-to-play account.
+Use at your own risk. Using a third-party launcher may conflict with HoYoverse's Terms of Service. Under Wine, the games' anti-cheat stops them from starting, so MacGacha uses community workarounds: [jadeite](https://codeberg.org/mkrsym1/jadeite) for Star Rail, which also blocks one game server through a local proxy while the game runs, and a Steam launcher shim for the other games. These workarounds may also conflict with the Terms of Service, and a ban is possible, even if unlikely. If you're worried, try it first with a new free-to-play account.
 
 By default MacGacha downloads games only from HoYoverse's official servers and verifies every file. It doesn't change the game process, never edits `/etc/hosts` and never asks for your password. Each game runs in its own Wine prefix with no access to your Desktop or Documents.
 
