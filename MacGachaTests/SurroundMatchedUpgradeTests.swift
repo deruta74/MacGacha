@@ -8,6 +8,21 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test func sequoiaSetupSkipsThePairedSurroundInstallAndKeepsTheOptIn() async throws {
+        let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: 15, minorVersion: 4, patchVersion: 0))
+        let game = "genshin"
+        #expect(!f.model.offersSurround(for: game) && f.model.surroundSound(for: game))
+        #expect(f.model.runtimeSetupRequirements(for: game)?.isEmpty == true)
+
+        f.services.state.withLock { $0.accepted = false }
+        try await f.model.scanAndApply()
+        f.model.autoUpdateDependencies = true
+        await f.model.dependencyAutoUpdateTask?.value
+        let plan = try #require(f.model.runtimeSetupPlan(for: game))
+        #expect(plan.items.map(\.id) == [f.new])
+        #expect(f.model.surroundSound(for: game))
+    }
+
     @Test(arguments: ["starrail", "genshin", "genshin-cn", "zzz", "zzz-cn"], ["success", "failure", "cancel"])
     func consentDrivenSetupIncludesPairedHelperWithoutGameOptIn(game: String, outcome: String) async throws {
         let f = try await MatchedSurroundFixture.make()
@@ -216,7 +231,8 @@ import RuntimeManager
     let old = "d3dmetal-wine11.20mg1.0-gptk4.0b3"
     let new = SurroundAudio.wine1122BundleID
 
-    static func make(game: String = "genshin") async throws -> Self {
+    static func make(game: String = "genshin",
+        operatingSystemVersion: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) async throws -> Self {
         let baseline = try await BundledRuntimeManifest.load()
         let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("surround-matched-\(UUID().uuidString)"))
         let services = FakeRuntimeServices()
@@ -229,7 +245,7 @@ import RuntimeManager
         let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: paths, services: services, baseline: baseline,
             store: store, fetch: { metadata })
         let model = AppModel(paths: paths, manifest: baseline, services: services, catalogAccess: access,
-            defaults: nil, rosettaProbe: UnknownRosettaProbe())
+            defaults: nil, rosettaProbe: UnknownRosettaProbe(), operatingSystemVersion: operatingSystemVersion)
         model.autoUpdateDependencies = false
         var settings = model.launchSettings(for: game)
         settings.backend = .d3dmetal; settings.surroundSound = true

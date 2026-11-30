@@ -35,6 +35,7 @@ public actor LaunchManager {
     private let playTimeInstant: @Sendable () throws -> (bootSessionUUID: String, seconds: Double)
     private let gameMode: (any GameModeProviding)?
     private let displayProbe: any DisplayProbe
+    private let operatingSystemVersion: OperatingSystemVersion
     private let proxyFactory: ProxyFactory
     private let baseEnvironment: [String: String]
     private let journalFileOps: any FileOps
@@ -95,8 +96,10 @@ public actor LaunchManager {
     public init(paths: AppPaths, runtimes: any LaunchRuntimeProviding, prefixes: any LaunchPrefixProviding,
         preparation: any LaunchPreparing, spawner: any ProcessSpawner, inspector: any ProcessInspector,
         runner: any ProcessRunner, clock: any Clock<Duration>, log: EventLog? = nil, displayProbe: any DisplayProbe = SystemDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
-        now: @escaping @Sendable () -> Date = Date.init) {
+        now: @escaping @Sendable () -> Date = Date.init,
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.now = now
+        self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = Self.currentPlayTimeInstant
         self.gameMode = gameMode ?? GameModeHelper(paths: paths)
         self.eventLog = log ?? EventLog(directory: paths.logs)
@@ -123,8 +126,10 @@ public actor LaunchManager {
         playTimeInstant: @escaping @Sendable () throws -> (bootSessionUUID: String, seconds: Double) = LaunchManager.currentPlayTimeInstant,
         beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         fpsInjectorStatus: @escaping @Sendable (ProcessIdentity) throws -> SessionChildStatus = OwnedSessionChild.systemStatus,
-        now: @escaping @Sendable () -> Date = Date.init) {
+        now: @escaping @Sendable () -> Date = Date.init,
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.now = now
+        self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = playTimeInstant
         self.gameMode = gameMode
         self.eventLog = log ?? EventLog(directory: paths.logs)
@@ -304,7 +309,13 @@ public actor LaunchManager {
             event("Launch runtime selected", game: game.id, metadata: ["runtimeBundle": bundle.id.rawValue,
                 "buildVerification": unverified ? "unverified" : "verified"])
             let prefix = try await prefixes.prefixURL(game: game.id, bundle: bundle)
-            let requiredComponents = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: selection.runtimeProfileID)
+            let supportsSurround = SurroundAudio.isSupported(on: operatingSystemVersion)
+            if settings.surroundSound && !supportsSurround && SurroundAudio.applies(game: game.id, backend: settings.backend, bundleID: selection.runtimeProfileID) {
+                events.yield(.note(.surroundUnavailable))
+                event("Surround audio skipped; using normal Wine audio", game: game.id, metadata: ["reason": "unsupportedMacOS"])
+            }
+            let requiredComponents = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: selection.runtimeProfileID,
+                operatingSystemVersion: operatingSystemVersion)
             attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection, recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents)
             guard !selection.componentIDs.isEmpty else { throw LauncherError.io("The runtime bundle has no pinnable components") }
             let compatibilityIDs = try requiredComponents.map { kind in
@@ -317,8 +328,11 @@ public actor LaunchManager {
             guard !surroundRequested || surroundModule != nil else { throw LauncherError.io("Missing surround component root") }
             var helper: GameModeRuntime?
             if globalSettings.gameModeEnabled || surroundRequested, let gameMode {
-                do { helper = try await gameMode.prepare(bundle: bundle, game: game, componentIDs: ids,
-                    options: GameModeOptions(gameModeEnabled: globalSettings.gameModeEnabled, surroundModule: surroundModule, runtimeProfileID: selection.runtimeProfileID)) }
+                do {
+                    let candidate = try await gameMode.prepare(bundle: bundle, game: game, componentIDs: ids,
+                        options: GameModeOptions(gameModeEnabled: globalSettings.gameModeEnabled, surroundModule: surroundModule, runtimeProfileID: selection.runtimeProfileID))
+                    if supportsSurround || candidate.surroundModule == nil { helper = candidate }
+                }
                 catch {
                     event("Game Mode unavailable; using normal Wine", game: game.id, metadata: ["reason": "helperPreparationFailed"])
                 }
@@ -329,7 +343,7 @@ public actor LaunchManager {
             var previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                 runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
-                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged)
+                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
                 let lock = try SessionLock.acquire(paths: paths, game: game.id)
@@ -362,7 +376,8 @@ public actor LaunchManager {
                     helper = nil
                     previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                         wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
-                        runtimeBundleID: selection.runtimeProfileID, genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged)
+                        runtimeBundleID: selection.runtimeProfileID, genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged,
+                        operatingSystemVersion: operatingSystemVersion)
                     event("Game Mode unavailable; using normal Wine", game: game.id, metadata: ["reason": "helperValidationFailed"])
                 }
             }
@@ -446,7 +461,7 @@ public actor LaunchManager {
             let displays = displayProbe.connectedDisplays().map(\.id)
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
-                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged)
+                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             if !displays.isEmpty {
                 let selection = resolved.displayFallback ? "fallback" : (settings.display == nil ? "main" : "chosen")

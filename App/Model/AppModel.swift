@@ -184,6 +184,7 @@ final class AppModel {
     private(set) var installRoot: URL
 
     @ObservationIgnored let paths: AppPaths
+    @ObservationIgnored let operatingSystemVersion: OperatingSystemVersion
     // Observed: the setup sheet can open before startup loads it and must refresh when it arrives.
     var manifest: RuntimeManifest?
     var runtimeCatalog: RuntimeCatalogSnapshot?
@@ -411,7 +412,9 @@ final class AppModel {
         prefixResetter: (any WinePrefixResetting)? = nil,
         updateQueueStore: UpdateQueueStore? = nil, updateQueueLog: EventLog? = nil,
         updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)? = nil,
-        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))? = nil) {
+        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))? = nil,
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        self.operatingSystemVersion = operatingSystemVersion
         self.updateQueuePowerAssertion = updateQueuePowerAssertion
         self.updateQueueStore = updateQueueStore
         self.updateQueueLog = updateQueueLog

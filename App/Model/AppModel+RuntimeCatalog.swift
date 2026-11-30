@@ -80,7 +80,7 @@ struct RuntimeInstallContext: Sendable {
     /// Automatic selections preserve saved opt-ins even when the destination
     /// profile has no Surround binding, which makes helper pins inapplicable.
     func runtimeSelectionPreservesSurround(from current: RuntimeCatalogSnapshot, to target: RuntimeCatalogSnapshot) -> Bool {
-        GameDefinition.all.allSatisfy { game in
+        !supportsSurroundAudio || GameDefinition.all.allSatisfy { game in
             let settings = launchSettings(for: game.id)
             guard settings.surroundSound, let previous = current.selectedBundle(for: settings.backend),
                 SurroundAudio.applies(game: game.id, backend: settings.backend,

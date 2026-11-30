@@ -35,7 +35,9 @@ import DownloadEngine
                 self.dependencyConsentTargets = [:]; self.refreshDependencyConsentGames()
                 var attempted = self.dependencyAutoUpdateSuppressed
                 while !Task.isCancelled, self.autoUpdateDependencies, let current = self.runtimeCatalog {
-                    let installedIDs = Set(self.installed.compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
+                    // An installed surround module cannot participate in an upgrade on this OS.
+                    let installedIDs = Set(self.installed.filter { $0.kind != .surroundAudio || self.supportsSurroundAudio }
+                        .compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
                     let candidates = RuntimeAutomaticUpdate.candidates(in: current,
                         installedBundleIDs: Set(self.installedBundles.keys.compactMap { try? SafeIdentifier($0) }),
                         installedComponentIDs: installedIDs)
