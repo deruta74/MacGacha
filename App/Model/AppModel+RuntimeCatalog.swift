@@ -140,8 +140,12 @@ struct RuntimeInstallContext: Sendable {
         if let bundle = current.catalog.manifest.bundles.first(where: { $0.id.rawValue == id }) {
             return try current.selectingBundle(id: bundle.id, pinned: value.pinned)
         } else if let helper = current.catalog.manifest.components.first(where: { $0.id.rawValue == id }),
-            selections.helpers[helper.kind] != nil { selections.helpers[helper.kind] = value }
-        else { throw LauncherError.io("Unknown runtime selection") }
+            selections.helpers[helper.kind] != nil {
+            guard helper.kind != .surroundAudio || supportsSurroundAudio else {
+                throw LauncherError.io("Surround audio requires macOS 26 or later")
+            }
+            selections.helpers[helper.kind] = value
+        } else { throw LauncherError.io("Unknown runtime selection") }
         return try current.replacingSelections(selections)
     }
     func canUseRuntimeVersion(_ id: String) -> Bool {

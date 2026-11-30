@@ -32,6 +32,23 @@ import Synchronization
             #expect(f.services.snapshot.bundleInstalls == [f.new])
         }
     }
+    @Test(arguments: [false, true])
+    func sequoiaRejectsDirectSurroundSelection(installed: Bool) async throws {
+        let os = OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0)
+        let f = try await BundleUpgradeFixture.make(installHelpers: installed, operatingSystemVersion: os)
+        let helper = SurroundAudio.componentID
+        let access = try #require(f.model.catalogAccess)
+        let before = try await access.snapshot().selections
+        try #require(f.model.canChangeRuntimeCatalog)
+        #expect(!f.model.canUseRuntimeVersion(helper))
+        f.model.useRuntimeVersion(helper, pinned: true)
+        await f.model.catalogMutationTask?.value
+        #expect(f.model.runtimeCatalogMutationID == nil)
+        #expect(f.model.runtimeInstallContexts[helper] == nil)
+        #expect(f.services.snapshot.installs.isEmpty)
+        #expect(try await access.snapshot().selections == before)
+    }
+
     @Test func pinnedOldBundleSurvivesRefresh() async throws {
         let f = try await BundleUpgradeFixture.make(pinned: true)
         await f.model.refreshRuntimeCatalog(force: true)
@@ -62,7 +79,7 @@ import Synchronization
     let metadata: BundleCatalogMetadata
     let old = "d3dmetal-wine11.20-gptk4.0b3"
     let new = "d3dmetal-wine11.20mg1.0-gptk4.0b3"
-    static func make(pinned: Bool = false, rosettaProbe: any RosettaProbing = UnknownRosettaProbe(), installHelpers: Bool = true, storeFactory: ((AppPaths) -> RuntimeCatalogStore)? = nil) async throws -> Self {
+    static func make(pinned: Bool = false, rosettaProbe: any RosettaProbing = UnknownRosettaProbe(), installHelpers: Bool = true, operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion, storeFactory: ((AppPaths) -> RuntimeCatalogStore)? = nil) async throws -> Self {
         let resources = Bundle(for: BundleUpgradeResources.self)
         let oldManifest = try RuntimeManifest.load(from: #require(resources.url(forResource: "manifest-0.2.6", withExtension: "json")))
         let metadata = try Data(contentsOf: #require(resources.url(forResource: "runtime-catalog-r3", withExtension: "json")))
@@ -86,7 +103,7 @@ import Synchronization
         services.state.withLock { $0.accepted = true; $0.components = installHelpers ? helpers : [] }
         let metadataState = BundleCatalogMetadata(metadata)
         let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: paths, services: services, baseline: baseline, store: store, fetch: { metadataState.bytes.withLock { $0 } })
-        let model = AppModel(paths: paths, manifest: baseline, services: services, catalogAccess: access, defaults: nil, rosettaProbe: rosettaProbe)
+        let model = AppModel(paths: paths, manifest: baseline, services: services, catalogAccess: access, defaults: nil, rosettaProbe: rosettaProbe, operatingSystemVersion: operatingSystemVersion)
         model.autoUpdateDependencies = false
         try await model.flushLaunchSettings()
         let result = Self(paths: paths, model: model, services: services, metadata: metadataState)
