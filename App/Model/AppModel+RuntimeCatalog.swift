@@ -157,10 +157,14 @@ struct RuntimeInstallContext: Sendable {
         return selection.id.rawValue
     }
 
+    func canUnpinUnavailableSurround(_ id: String) -> Bool {
+        unavailableSurroundPin == id && !dependencyAutoUpdateReservation && canChangeRuntimeCatalog &&
+            canBeginGameOrRuntimeOperation(reportBusy: false)
+    }
+
     /// Release a pin inherited from a supported OS, even if the helper was removed.
     func unpinUnavailableSurround(_ id: String) {
-        guard unavailableSurroundPin == id, !dependencyAutoUpdateReservation, canChangeRuntimeCatalog, canBeginGameOrRuntimeOperation(),
-            let current = runtimeCatalog else { return }
+        guard canUnpinUnavailableSurround(id), let current = runtimeCatalog else { return }
         do {
             var selections = current.selections
             selections.helpers[.surroundAudio] = RuntimeCatalogSelection(id: try SafeIdentifier(id), pinned: false)

@@ -222,7 +222,7 @@ private struct DependencyCard: View {
         HStack(spacing: 8) {
             if let id = unavailableSurroundPin {
                 Button("Unpin", systemImage: "pin.slash") { model.unpinUnavailableSurround(id) }
-                    .disabled(!model.canChangeRuntimeCatalog || model.dependencyAutoUpdateReservation)
+                    .disabled(!model.canUnpinUnavailableSurround(id))
             }
             switch status {
             case .working(let row):

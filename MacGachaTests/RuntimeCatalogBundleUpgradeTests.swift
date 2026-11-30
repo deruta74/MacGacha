@@ -59,6 +59,14 @@ import Synchronization
         try #require(f.model.unavailableSurroundPin == id)
         #expect(!f.model.canUseRuntimeVersion(f.new))
         #expect(!f.model.canUseRuntimeVersion(id))
+        f.model.gameMoveRecoveryReservation = true
+        #expect(!f.model.canUnpinUnavailableSurround(id))
+        f.model.unpinUnavailableSurround(id)
+        #expect(f.model.catalogMutationTask == nil)
+        f.model.gameMoveRecoveryReservation = false
+        try #require(f.model.canUnpinUnavailableSurround(id))
+        f.model.unpinUnavailableSurround(SurroundAudio.componentID)
+        #expect(f.model.catalogMutationTask == nil)
         f.model.unpinUnavailableSurround(Crypt32Fix.componentID)
         #expect(f.model.catalogMutationTask == nil)
         f.model.unpinUnavailableSurround(id)
@@ -69,7 +77,17 @@ import Synchronization
         #expect(f.model.unavailableSurroundPin == nil)
         #expect(f.model.canUseRuntimeVersion(f.new))
         #expect(!f.model.canUseRuntimeVersion(id))
+
+        try f.publish(f.new)
+        try await f.model.scanAndApply()
+        f.model.useRuntimeVersion(f.new)
+        await f.model.catalogMutationTask?.value
+        let activated = try await access.snapshot()
+        #expect(activated.selectedBundle(for: .d3dmetal)?.id.rawValue == f.new)
+        #expect(activated.selectedHelper(for: .surroundAudio)?.id.rawValue == SurroundAudio.componentID)
         #expect(f.services.snapshot.installs.isEmpty)
+        #expect(f.services.snapshot.bundleInstalls.isEmpty)
+        #expect(f.model.lastError == nil)
     }
 
     @Test func pinnedOldBundleSurvivesRefresh() async throws {
@@ -116,7 +134,7 @@ import Synchronization
         // Wine-only upgrades require compatible helpers already selected.
         let migrated = RuntimeCatalogService(baseline: baseline, store: store)
         let helperIDs = try [Crypt32Fix.componentID, pinnedSurroundID ?? SurroundAudio.componentID].map(SafeIdentifier.init)
-        for id in helperIDs where installHelpers || id.rawValue == pinnedSurroundID {
+        for id in helperIDs where installHelpers || pinnedSurroundID != nil {
             _ = try await migrated.selectHelper(id: id, pinned: id.rawValue == pinnedSurroundID, installedComponentIDs: Set(helperIDs))
         }
         let services = FakeRuntimeServices()
