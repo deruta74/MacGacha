@@ -2,7 +2,11 @@ name: MacGacha
 options:
   developmentLanguage: en
   deploymentTarget:
-    macOS: "15.4"
+    macOS: "27.0"
+configs:
+  Debug: debug
+  Release: release
+  ReleaseLegacy: release
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
@@ -17,7 +21,7 @@ targets:
   MacGacha:
     type: application
     platform: macOS
-    deploymentTarget: "15.4"
+    deploymentTarget: "27.0"
     sources:
       - path: App
         excludes: [Resources]
@@ -65,6 +69,7 @@ targets:
         RUNTIME_CATALOG_PUBLIC_ED_KEYS: "CtVKjxQNaDC+TI5EkM9CRuPGrT/Nepo8Qw9d0I8oKVk="
         # Sparkle Ed25519 public key. The private key is the SPARKLE_ED_PRIVATE_KEY secret.
         SPARKLE_PUBLIC_ED_KEY: "twDFIWAvlw1lBPC12GhgVqHMvPTpgYCUstqhuVJ/vPg="
+        SPARKLE_FEED_URL: "https://github.com/deruta74/MacGacha/releases/latest/download/appcast.xml"
         INFOPLIST_KEY_CFBundleDisplayName: MacGacha
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 deruta74. GPL-3.0."
         MARKETING_VERSION: 0.4.0
@@ -76,6 +81,10 @@ targets:
         # New user-facing strings land in App/Resources/Localizable.xcstrings at build time.
         SWIFT_EMIT_LOC_STRINGS: YES
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+      configs:
+        ReleaseLegacy:
+          MACOSX_DEPLOYMENT_TARGET: "15.4"
+          SPARKLE_FEED_URL: "https://github.com/deruta74/MacGacha/releases/latest/download/appcast-macos15.xml"
   Rosetta Prompt:
     type: application
     platform: macOS
@@ -101,7 +110,7 @@ targets:
   MacGachaTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: "15.4"
+    deploymentTarget: "27.0"
     sources:
       - path: MacGachaTests
       - path: Packages/LauncherKit/Tests/RuntimeManagerTests/Fixtures/manifest-0.2.6.json

@@ -4,6 +4,7 @@
 """Offline tests for release metadata; all signatures and keys are synthetic."""
 import base64
 import datetime
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -128,20 +129,35 @@ class AppcastTests(unittest.TestCase):
     def test_command_line_uses_the_built_app_minimum_and_archive_size(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            dmg, output, notes = folder / "test.dmg", folder / "appcast.xml", folder / "notes.md"
-            info = folder / "Info.plist"
-            info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": "15.4.1"}, fmt=plistlib.FMT_BINARY))
-            dmg.write_bytes(bytes(123))
+            info, notes = folder / "Info.plist", folder / "notes.md"
             notes.write_text(SAMPLE_NOTES, encoding="utf-8")
-            result = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("make-appcast.py")),
-                                     "--release", "0.1.1-beta", "--build-number", "42", "--dmg", str(dmg),
-                                     "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output), "--notes", str(notes),
-                                     "--app-info-plist", str(info)],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(ET.parse(output).find("./channel/item/enclosure").get("length"), "123")
-            self.assertEqual(ET.parse(output).findtext("./channel/item/description"), SAMPLE_NOTES)
-            self.assertEqual(ET.parse(output).findtext(f"./channel/item/{{{appcast.SPARKLE}}}minimumSystemVersion"), "15.4.1")
+            variants = [("appcast.xml", "", "27.0"), ("appcast-macos15.xml", "-macOS15", "15.4")]
+            for feed, suffix, minimum in variants:
+                info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": minimum,
+                                                 "SUFeedURL": appcast.FEED_BASE_URL + feed}, fmt=plistlib.FMT_BINARY))
+                for output_name, _, _ in variants:
+                    for _, dmg_suffix, _ in variants:
+                        dmg = folder / f"MacGacha-0.1.1-beta{dmg_suffix}.dmg"
+                        dmg.write_bytes(bytes(123))
+                        output = folder / output_name
+                        command = [sys.executable, "-I", str(Path(__file__).with_name("make-appcast.py")),
+                                   "--release", "0.1.1-beta", "--build-number", "42", "--dmg", str(dmg),
+                                   "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output),
+                                   "--notes", str(notes), "--app-info-plist", str(info)]
+                        result = subprocess.run(command, capture_output=True, text=True)
+                        with self.subTest(feed=feed, output=output_name, dmg=dmg.name):
+                            if feed != output_name or suffix != dmg_suffix:
+                                self.assertNotEqual(result.returncode, 0)
+                                self.assertFalse(output.exists())
+                                continue
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            item = ET.parse(output).find("./channel/item")
+                            self.assertEqual(item.find("enclosure").get("length"), "123")
+                            self.assertEqual(item.find("enclosure").get("url"),
+                                             appcast.RELEASES + "/download/v0.1.1-beta/" + dmg.name)
+                            self.assertEqual(item.findtext("description"), SAMPLE_NOTES)
+                            self.assertEqual(item.findtext(f"{{{appcast.SPARKLE}}}minimumSystemVersion"), minimum)
+                            output.unlink()
 
     def test_missing_or_unexpanded_deployment_target_cannot_release(self):
         for version in [None, 15, "", "$(MACOSX_DEPLOYMENT_TARGET)"]:
@@ -167,7 +183,8 @@ class PackageBuildNumberTests(unittest.TestCase):
             tools = {
                 "xcodegen": "exit 0",
                 "xcodebuild": 'printf "%s\\n" "$@" > "$RECORDED_BUILD_ARGS"; '
-                              'mkdir -p "$MACGACHA_DERIVED_DATA_PATH/Build/Products/Release/MacGacha.app"',
+                              'while [[ "$1" != -configuration ]]; do shift; done; '
+                              'mkdir -p "$MACGACHA_DERIVED_DATA_PATH/Build/Products/$2/MacGacha.app"',
                 "codesign": "exit 0",
                 "ditto": 'mkdir -p "$2"',
                 "hdiutil": 'if [[ "$1" == create ]]; then touch "${@: -1}"; fi',
@@ -179,14 +196,21 @@ class PackageBuildNumberTests(unittest.TestCase):
             env = {**os.environ, "PATH": f"{folder}:{os.environ['PATH']}",
                    "MACGACHA_DERIVED_DATA_PATH": str(folder / "derived"),
                    "RECORDED_BUILD_ARGS": str(folder / "arguments")}
-            for value, expected in [("42", "42"), (None, "1")]:
+            for value, expected, options, suffix, config in [
+                ("42", "42", ["--legacy"], "-macOS15", "ReleaseLegacy"), (None, "1", [], "", "Release")
+            ]:
                 env.pop("MACGACHA_BUILD_NUMBER", None)
                 if value is not None:
                     env["MACGACHA_BUILD_NUMBER"] = value
-                result = subprocess.run(["bash", "scripts/package-dmg.sh", version + "-beta", str(folder / "out")],
+                result = subprocess.run(["bash", "scripts/package-dmg.sh", *options, version + "-beta", str(folder / "out")],
                                         cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("CURRENT_PROJECT_VERSION=" + expected, (folder / "arguments").read_text().splitlines())
+                args = (folder / "arguments").read_text().splitlines()
+                self.assertIn("CURRENT_PROJECT_VERSION=" + expected, args)
+                self.assertEqual(args[args.index("-configuration") + 1], config)
+                dmg = folder / "out" / f"MacGacha-{version}-beta{suffix}.dmg"
+                digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+                self.assertEqual(Path(str(dmg) + ".sha256").read_text().strip(), f"{digest}  {dmg.name}")
 
 
 if __name__ == "__main__":

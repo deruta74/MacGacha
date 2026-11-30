@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 RELEASES = "https://github.com/deruta74/MacGacha/releases"
+FEED_BASE_URL = RELEASES + "/latest/download/"
 MAX_NOTES_BYTES = 64 * 1024
 
 
@@ -68,7 +69,7 @@ def read_notes(path: Path) -> str:
 
 
 def make_appcast(release: str, build: str, length: int, signature: str, published: datetime.datetime, notes: str,
-                 minimum_system_version: str) -> bytes:
+                 minimum_system_version: str, legacy: bool = False) -> bytes:
     validate_notes(notes)
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?", release):
         raise ValueError("Invalid release name")
@@ -94,8 +95,9 @@ def make_appcast(release: str, build: str, length: int, signature: str, publishe
     ET.SubElement(item, "pubDate").text = email.utils.format_datetime(published.astimezone(datetime.timezone.utc), usegmt=True)
     ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"}).text = notes
     ET.SubElement(item, f"{{{SPARKLE}}}fullReleaseNotesLink").text = RELEASES
+    suffix = "-macOS15" if legacy else ""
     ET.SubElement(item, "enclosure", {
-        "url": f"{RELEASES}/download/v{release}/MacGacha-{release}.dmg",
+        "url": f"{RELEASES}/download/v{release}/MacGacha-{release}{suffix}.dmg",
         "length": str(length), "type": "application/octet-stream", f"{{{SPARKLE}}}edSignature": signature,
     })
     ET.indent(root)
@@ -128,9 +130,23 @@ def main() -> None:
         parser.error("--release, --build-number, --dmg, --signature, --output, --notes and --app-info-plist are required")
     notes = read_notes(args.notes)
     with args.app_info_plist.open("rb") as app_info:
-        minimum_system_version = plistlib.load(app_info).get("LSMinimumSystemVersion")
+        info = plistlib.load(app_info)
+    feed_url = info.get("SUFeedURL")
+    if feed_url == FEED_BASE_URL + "appcast-macos15.xml":
+        legacy = True
+        feed_name, suffix, expected_minimum = "appcast-macos15.xml", "-macOS15", "15.4"
+    elif feed_url == FEED_BASE_URL + "appcast.xml":
+        legacy = False
+        feed_name, suffix, expected_minimum = "appcast.xml", "", "27.0"
+    else:
+        raise ValueError("The built app must declare a MacGacha SUFeedURL")
+    if args.output.name != feed_name or args.dmg.name != f"MacGacha-{args.release}{suffix}.dmg":
+        raise ValueError("The DMG and appcast names must match the built app's SUFeedURL")
+    minimum_system_version = info.get("LSMinimumSystemVersion")
+    if minimum_system_version != expected_minimum:
+        raise ValueError(f"{feed_name} requires a built app with LSMinimumSystemVersion {expected_minimum}")
     result = make_appcast(args.release, args.build_number, args.dmg.stat().st_size,
-                          args.signature, datetime.datetime.now(datetime.timezone.utc), notes, minimum_system_version)
+                          args.signature, datetime.datetime.now(datetime.timezone.utc), notes, minimum_system_version, legacy=legacy)
     ET.fromstring(result)
     args.output.write_bytes(result)
 
