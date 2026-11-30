@@ -25,7 +25,12 @@ public enum BackdropVideoState: Sendable, Equatable { case stopped, preparing, p
 
     public init(layer: AVSampleBufferDisplayLayer,
         onStateChange: (@MainActor @Sendable (URL, BackdropVideoState) -> Void)? = nil) {
-        sink = LayerVideoSink(layer: layer); makeSource = { VideoFrameSource(url: $0) }; self.onStateChange = onStateChange
+        if #available(macOS 27, *) {
+            sink = LayerVideoSink(layer: layer)
+        } else {
+            sink = LegacyLayerVideoSink(layer: layer)
+        }
+        makeSource = { VideoFrameSource(url: $0) }; self.onStateChange = onStateChange
     }
     package init(sink: any BackdropVideoSink, makeSource: @escaping @Sendable (URL) -> any BackdropFrameSource) {
         self.sink = sink; self.makeSource = makeSource

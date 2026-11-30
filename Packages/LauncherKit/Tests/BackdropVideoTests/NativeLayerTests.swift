@@ -41,5 +41,17 @@ extension HardwareVP9Tests {
                 }
             }
         }
+        @Test(.enabled(if: VP9Decoder.isAvailable))
+        @MainActor func legacyRendererEnqueuesAndFlushesSyntheticFrame() async throws {
+            let layer = AVSampleBufferDisplayLayer()
+            let sink = LegacyLayerVideoSink(layer: layer)
+            await sink.prepare()
+            #expect(sink.synchronizer.renderers.contains { $0 === layer.sampleBufferRenderer })
+            try await sink.enqueue(testFrame())
+            sink.setPlaying(true)
+            sink.flush()
+            await sink.prepare()
+            #expect(!sink.isDisplayable)
+        }
     }
 }
