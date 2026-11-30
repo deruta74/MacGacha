@@ -75,7 +75,11 @@ public struct SystemProcessSpawner: ProcessSpawner {
         }
         try checkSpawn(posix_spawnattr_setsigmask(&attributes, &mask))
         try checkSpawn(posix_spawnattr_setsigdefault(&attributes, &defaults))
-        try checkSpawn(posix_spawn_file_actions_addchdir(&actions, currentDirectory.path))
+        if #available(macOS 26, *) {
+            try checkSpawn(posix_spawn_file_actions_addchdir(&actions, currentDirectory.path))
+        } else {
+            try checkSpawn(posix_spawn_file_actions_addchdir_np(&actions, currentDirectory.path))
+        }
         try checkSpawn(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
         if let log {
             try checkSpawn(posix_spawn_file_actions_adddup2(&actions, log, STDOUT_FILENO))

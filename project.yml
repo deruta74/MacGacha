@@ -2,7 +2,7 @@ name: MacGacha
 options:
   developmentLanguage: en
   deploymentTarget:
-    macOS: "27.0"
+    macOS: "15.4"
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
@@ -17,7 +17,7 @@ targets:
   MacGacha:
     type: application
     platform: macOS
-    deploymentTarget: "27.0"
+    deploymentTarget: "15.4"
     sources:
       - path: App
         excludes: [Resources]
@@ -101,7 +101,7 @@ targets:
   MacGachaTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: "27.0"
+    deploymentTarget: "15.4"
     sources:
       - path: MacGachaTests
       - path: Packages/LauncherKit/Tests/RuntimeManagerTests/Fixtures/manifest-0.2.6.json

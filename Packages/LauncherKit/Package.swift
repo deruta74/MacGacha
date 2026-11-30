@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "LauncherKit",
     defaultLocalization: "en",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("15.4")],
     products: [
         .library(name: "LauncherCore", targets: ["LauncherCore"]),
         .library(name: "DownloadEngine", targets: ["DownloadEngine"]),
