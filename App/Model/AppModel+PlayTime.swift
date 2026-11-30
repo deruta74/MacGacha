@@ -12,16 +12,16 @@ import Launch
     /// metadata I/O on BlockingIO. The durable marker survives launcher restarts.
     @discardableResult func startPlayTime() -> Task<Void, Never> {
         if let task = playTimeStartupTask { return task }
-        let paths = paths
+        let paths = paths, log = playTimeLog
         let task = Task { [weak self] in
             do {
                 let result = try await BlockingIO.run { try PlayTimeStore(paths: paths).backfill() }
                 if let result {
-                    EventLog(directory: paths.logs).post(.info, "playTime", "Play time backfill completed",
+                    log.post(.info, "playTime", "Play time backfill completed",
                         metadata: ["sessions": String(result.sessions)])
                 }
             } catch {
-                EventLog(directory: paths.logs).post(.warning, "playTime", "Play time backfill unavailable")
+                log.post(.warning, "playTime", "Play time backfill unavailable")
             }
             await self?.refreshPlayTime()
         }
@@ -38,7 +38,7 @@ import Launch
             playTimeSummaries = summaries
         } catch {
             // A transient read must not erase the last known completed totals.
-            EventLog(directory: paths.logs).post(.warning, "playTime", "Play time summary unavailable")
+            playTimeLog.post(.warning, "playTime", "Play time summary unavailable")
         }
     }
 }

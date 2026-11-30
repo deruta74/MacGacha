@@ -8,6 +8,40 @@ import Observation
 import SwiftUI
 
 @main
+enum MacGachaMain {
+    @MainActor static func main() async {
+        guard CommandLine.arguments.contains("--macgacha-startup-smoke") else {
+            MacGachaApp.main()
+            return
+        }
+        do {
+            try await smokeStartup()
+            FileHandle.standardOutput.write(Data("MacGacha startup complete\n".utf8))
+        } catch {
+            FileHandle.standardError.write(Data("MacGacha startup smoke failed: \(error)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    @MainActor private static func smokeStartup() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("MacGacha-Smoke-\(UUID())")
+        try files.createDirectory(at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        let center = NotificationCenter()
+        let model = AppModel(paths: AppPaths(root: root), services: PreviewRuntimeServices(), defaults: nil,
+            volumeEvents: WorkspaceVolumeEventSource(center: center), activationCenter: center)
+        model.setInstallRoot(root.appendingPathComponent("Games"))
+        await model.start()
+        // Startup joins the play-time backfill. Its queued log write may still be running.
+        await model.playTimeLog.flush()
+        try files.removeItem(at: root)
+        guard model.startupFinished, model.manifest != nil, model.lastError == nil, model.launchStartupError == nil else {
+            throw LauncherError.io("Offline model startup did not complete")
+        }
+    }
+}
+
 struct MacGachaApp: App {
     @State private var model: AppModel
     @NSApplicationDelegateAdaptor(LauncherAppDelegate.self) private var delegate
@@ -20,15 +54,7 @@ struct MacGachaApp: App {
         LauncherAppDelegate.launchModel = model
     }
 
-    private static let startupSmoke = CommandLine.arguments.contains("--macgacha-startup-smoke")
-
     private static func makeModel() -> AppModel {
-        if startupSmoke {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Smoke-\(UUID())")
-            let model = AppModel(paths: AppPaths(root: root), services: PreviewRuntimeServices(), defaults: nil)
-            model.setInstallRoot(root.appendingPathComponent("Games"))
-            return model
-        }
         #if DEBUG
         if let model = AppModel.debugPreview(defaults: .standard) { return model }
         #endif
@@ -43,13 +69,6 @@ struct MacGachaApp: App {
                 .task {
                     delegate.bind(model)
                     await model.start()
-                    if Self.startupSmoke {
-                        await model.waitForStartup()
-                        if model.manifest != nil, model.lastError == nil, model.launchStartupError == nil {
-                            FileHandle.standardOutput.write(Data("MacGacha startup complete\n".utf8))
-                        }
-                        NSApp.terminate(nil)
-                    }
                 }
         }
         .windowStyle(.hiddenTitleBar)

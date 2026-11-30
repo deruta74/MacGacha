@@ -145,6 +145,8 @@ jobs:
                                       env=env, stdout=subprocess.PIPE, timeout=45, check=True)
               if b"MacGacha startup complete" not in result.stdout.splitlines():
                   sys.exit("Legacy app exited before model startup completed")
+              if any(temp.glob("MacGacha-Smoke-*")):
+                  sys.exit("Legacy app left its temporary smoke directory behind")
           PYTHON
 
       - name: Run package tests on Sequoia

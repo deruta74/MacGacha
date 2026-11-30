@@ -326,6 +326,7 @@ final class AppModel {
     }
     var successfulLaunches: [String: SuccessfulLaunch] = [:]
     var playTimeSummaries: [String: PlayTimeSummary] = [:]
+    @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
     @ObservationIgnored var playTimeRefreshRevision = UUID()
     var launchNotes: [String: LaunchNote] = [:]
