@@ -108,10 +108,12 @@ jobs:
             echo "error: Sparkle could not sign the update" >&2
             exit 1
           fi
-          public_key=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$MACGACHA_DERIVED_DATA_PATH/Build/Products/Release/MacGacha.app/Contents/Info.plist")
+          app_info_plist="$MACGACHA_DERIVED_DATA_PATH/Build/Products/Release/MacGacha.app/Contents/Info.plist"
+          public_key=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app_info_plist")
           xcrun swift -warnings-as-errors scripts/verify-sparkle-signature.swift "out/MacGacha-$VERSION.dmg" "$public_key" "$signature"
           python3 -I scripts/make-appcast.py --release "$VERSION" --build-number "$MACGACHA_BUILD_NUMBER" \
-            --dmg "out/MacGacha-$VERSION.dmg" --signature "$signature" --notes "$RELEASE_NOTES" --output out/appcast.xml
+            --dmg "out/MacGacha-$VERSION.dmg" --signature "$signature" --notes "$RELEASE_NOTES" \
+            --app-info-plist "$app_info_plist" --output out/appcast.xml
           python3 -I -c 'import xml.etree.ElementTree as ET; ET.parse("out/appcast.xml")'
 
       - name: Create the draft release

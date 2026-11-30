@@ -7,6 +7,7 @@ import datetime
 import importlib.util
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -25,7 +26,8 @@ class AppcastTests(unittest.TestCase):
     def make(self, **changes):
         args = dict(release="0.1.1-beta", build="42", length=12345,
                     signature=base64.b64encode(bytes(64)).decode(),
-                    published=datetime.datetime(2026, 10, 25, 12, 0, tzinfo=datetime.timezone.utc), notes=SAMPLE_NOTES)
+                    published=datetime.datetime(2026, 10, 25, 12, 0, tzinfo=datetime.timezone.utc), notes=SAMPLE_NOTES,
+                    minimum_system_version="15.4")
         args.update(changes)
         return appcast.make_appcast(**args)
 
@@ -38,7 +40,7 @@ class AppcastTests(unittest.TestCase):
         self.assertEqual(item.findtext("title"), "MacGacha 0.1.1-beta")
         self.assertEqual(item.findtext("sparkle:version", namespaces=ns), "42")
         self.assertEqual(item.findtext("sparkle:shortVersionString", namespaces=ns), "0.1.1")
-        self.assertEqual(item.findtext("sparkle:minimumSystemVersion", namespaces=ns), "27.0")
+        self.assertEqual(item.findtext("sparkle:minimumSystemVersion", namespaces=ns), "15.4")
         self.assertEqual(item.findtext("pubDate"), "Sun, 25 Oct 2026 12:00:00 GMT")
         self.assertEqual(item.findtext("sparkle:fullReleaseNotesLink", namespaces=ns),
                          "https://github.com/deruta74/MacGacha/releases")
@@ -74,10 +76,12 @@ class AppcastTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             notes, dmg, output = folder / "notes.md", folder / "test.dmg", folder / "appcast.xml"
+            info = folder / "Info.plist"
+            info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": "15.4"}))
             dmg.write_bytes(b"synthetic archive")
             command = [sys.executable, "-I", str(Path(__file__).with_name("make-appcast.py"))]
             generate = ["--release", "0.1.1-beta", "--build-number", "42", "--dmg", str(dmg),
-                        "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output)]
+                        "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output), "--app-info-plist", str(info)]
             for data, message in [(None, "missing"), (b"\xff", "UTF-8"), (b" \n\t", "empty"),
                                   (b"x" * 65537, "65536"), (b"bad\x00", "control")]:
                 if data is None:
@@ -121,19 +125,28 @@ class AppcastTests(unittest.TestCase):
                 appcast.validate_public_key(key)
         appcast.validate_public_key(base64.b64encode(bytes(32)).decode())
 
-    def test_command_line_measures_the_actual_archive(self):
+    def test_command_line_uses_the_built_app_minimum_and_archive_size(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             dmg, output, notes = folder / "test.dmg", folder / "appcast.xml", folder / "notes.md"
+            info = folder / "Info.plist"
+            info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": "15.4.1"}, fmt=plistlib.FMT_BINARY))
             dmg.write_bytes(bytes(123))
             notes.write_text(SAMPLE_NOTES, encoding="utf-8")
             result = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("make-appcast.py")),
                                      "--release", "0.1.1-beta", "--build-number", "42", "--dmg", str(dmg),
-                                     "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output), "--notes", str(notes)],
+                                     "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output), "--notes", str(notes),
+                                     "--app-info-plist", str(info)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(ET.parse(output).find("./channel/item/enclosure").get("length"), "123")
             self.assertEqual(ET.parse(output).findtext("./channel/item/description"), SAMPLE_NOTES)
+            self.assertEqual(ET.parse(output).findtext(f"./channel/item/{{{appcast.SPARKLE}}}minimumSystemVersion"), "15.4.1")
+
+    def test_missing_or_unexpanded_deployment_target_cannot_release(self):
+        for version in [None, 15, "", "$(MACOSX_DEPLOYMENT_TARGET)"]:
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "LSMinimumSystemVersion"):
+                self.make(minimum_system_version=version)
 
 
 class PackageBuildNumberTests(unittest.TestCase):
