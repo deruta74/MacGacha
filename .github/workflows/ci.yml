@@ -73,7 +73,10 @@ jobs:
           # A few offline tests locate repository fixtures via #filePath.
           # Give both runners the same source path, even on a custom runner.
           test_source="/private/tmp/macgacha-sequoia-$GITHUB_RUN_ID"
-          mkdir "$test_source"
+          # A cancelled attempt can leave this run's checkout on a persistent runner.
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          rm -rf "$test_source"
+          mkdir -m 700 "$test_source"
           trap 'rm -rf "$test_source"' EXIT
           git archive HEAD | tar -xf - -C "$test_source"
           test_package="$test_source/Packages/LauncherKit"

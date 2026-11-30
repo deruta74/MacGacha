@@ -159,6 +159,36 @@ class AppcastTests(unittest.TestCase):
                             self.assertEqual(item.findtext(f"{{{appcast.SPARKLE}}}minimumSystemVersion"), minimum)
                             output.unlink()
 
+    def test_cli_rejects_invalid_feed_metadata_before_writing(self):
+        cases = [
+            ("appcast.xml", "", "27.0", None, "SUFeedURL"),
+            ("appcast.xml", "", "27.0", appcast.FEED_BASE_URL + "other.xml", "SUFeedURL"),
+            ("appcast.xml", "", "15.4", appcast.FEED_BASE_URL + "appcast.xml", "LSMinimumSystemVersion"),
+            ("appcast-macos15.xml", "-macOS15", "27.0", appcast.FEED_BASE_URL + "appcast-macos15.xml",
+             "LSMinimumSystemVersion"),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            notes, info = folder / "notes.md", folder / "Info.plist"
+            notes.write_text(SAMPLE_NOTES, encoding="utf-8")
+            for feed, suffix, minimum, url, diagnostic in cases:
+                with self.subTest(feed=feed, minimum=minimum, url=url):
+                    metadata = {"LSMinimumSystemVersion": minimum}
+                    if url is not None:
+                        metadata["SUFeedURL"] = url
+                    info.write_bytes(plistlib.dumps(metadata))
+                    dmg, output = folder / f"MacGacha-0.1.1{suffix}.dmg", folder / feed
+                    dmg.write_bytes(b"archive")
+                    result = subprocess.run([
+                        sys.executable, "-I", str(Path(__file__).with_name("make-appcast.py")),
+                        "--release", "0.1.1", "--build-number", "42", "--dmg", str(dmg),
+                        "--signature", base64.b64encode(bytes(64)).decode(), "--output", str(output),
+                        "--notes", str(notes), "--app-info-plist", str(info),
+                    ], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(output.exists())
+
     def test_missing_or_unexpanded_deployment_target_cannot_release(self):
         for version in [None, 15, "", "$(MACOSX_DEPLOYMENT_TARGET)"]:
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "LSMinimumSystemVersion"):
