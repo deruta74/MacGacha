@@ -39,7 +39,7 @@ struct PreDownloadBar: View {
                     .font(.callout)
                     .padding(.horizontal, 14)
                     .frame(height: 32)
-                    .glassEffect(.regular, in: .capsule)
+                    .launcherGlass(in: .capsule)
                     .help("The update installs these files when the new version is released.")
             }
         }
@@ -93,7 +93,7 @@ struct PreDownloadBar: View {
                     .frame(width: 24, height: 24)
                     .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.glass)
+            .launcherGlassButton()
             .buttonBorderShape(.circle)
             // Resuming needs the same free session and lease as starting.
             .disabled(paused && blocked)
@@ -104,7 +104,7 @@ struct PreDownloadBar: View {
         .padding(.trailing, 5)
         .padding(.vertical, 6)
         .frame(minHeight: 40)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
     }
 }
 
@@ -130,7 +130,7 @@ struct PreDownloadButton: View {
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.glass)
+            .launcherGlassButton()
             .buttonBorderShape(.circle)
             .foregroundStyle(.white)
             .disabled(model.isGameOperationRunning || gameIsLive || !model.canOperateGameDuringPlay(game.id, isDownload: true) || model.gameRecord(game.id)?.pending != nil)

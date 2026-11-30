@@ -45,7 +45,7 @@ struct SandboxUpdateBar: View {
                         .font(.caption)
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.glass)
+                .launcherGlassButton()
                 .buttonBorderShape(.circle)
                 .help("Stop. MacGacha tries again later.")
                 .accessibilityLabel("Stop Miliastra Sandbox Update")
@@ -54,7 +54,7 @@ struct SandboxUpdateBar: View {
         .padding(.leading, 14)
         .padding(.trailing, canStop ? 6 : 14)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
         .foregroundStyle(.white)
     }
 

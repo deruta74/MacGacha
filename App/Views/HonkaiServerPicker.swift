@@ -38,7 +38,7 @@ struct HonkaiServerPicker: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .launcherGlass(.interactive, in: .capsule)
         .foregroundStyle(.white)
         .help(Text("Game server", comment: "Help for the Honkai Impact 3rd server menu"))
         .accessibilityLabel(Text("Game server", comment: "Help for the Honkai Impact 3rd server menu"))
