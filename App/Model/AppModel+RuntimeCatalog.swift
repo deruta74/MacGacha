@@ -151,6 +151,26 @@ struct RuntimeInstallContext: Sendable {
     func canUseRuntimeVersion(_ id: String) -> Bool {
         canChangeRuntimeCatalog && (try? runtimeVersionTarget(id)) != nil
     }
+    var unavailableSurroundPin: String? {
+        guard !supportsSurroundAudio, let selection = runtimeCatalog?.selections.helpers[.surroundAudio],
+            selection.pinned else { return nil }
+        return selection.id.rawValue
+    }
+
+    /// Release a pin inherited from a supported OS, even if the helper was removed.
+    func unpinUnavailableSurround(_ id: String) {
+        guard unavailableSurroundPin == id, !dependencyAutoUpdateReservation, canChangeRuntimeCatalog, canBeginGameOrRuntimeOperation(),
+            let current = runtimeCatalog else { return }
+        do {
+            var selections = current.selections
+            selections.helpers[.surroundAudio] = RuntimeCatalogSelection(id: try SafeIdentifier(id), pinned: false)
+            let target = try current.replacingSelections(selections)
+            runtimeCatalogMutationID = id
+            catalogSelectionGeneration = UUID()
+            beginRuntimeCatalogActivation(target, id: id)
+        } catch { show(error) }
+    }
+
     func pairedRuntimeHelperIDs(for target: RuntimeCatalogSnapshot) -> [String] {
         target.selections.helpers.compactMap { kind, selection in
             guard kind != .surroundAudio || supportsSurroundAudio,

@@ -81,6 +81,11 @@ private struct DependencyCard: View {
     let group: RuntimeVersionGroup
     @State private var removing: RuntimeRow?
 
+    private var unavailableSurroundPin: String? {
+        guard let id = model.unavailableSurroundPin, group.rows.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
     private var hasCatalog: Bool { model.runtimeCatalog != nil }
     private var autoUpdate: DependencyAutoUpdateState? { model.dependencyAutoUpdate(for: group.id) }
     private var status: RuntimeVersionGroup.Status {
@@ -215,6 +220,10 @@ private struct DependencyCard: View {
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 8) {
+            if let id = unavailableSurroundPin {
+                Button("Unpin", systemImage: "pin.slash") { model.unpinUnavailableSurround(id) }
+                    .disabled(!model.canChangeRuntimeCatalog || model.dependencyAutoUpdateReservation)
+            }
             switch status {
             case .working(let row):
                 if case .working(let phase, _) = row.state, phase != .deleting && phase != .cleaningUp {
@@ -233,7 +242,7 @@ private struct DependencyCard: View {
                     .disabled(!model.canUseRuntimeVersion(newer.id))
                     .help(String(localized: "Switch to \(DependencyText.name(newer))"))
                 // Wine-choice cards pin through the Wine Version list, so their menu only removes.
-                ActiveMenu(row: current, offersPin: !offersWineChoice, remove: { removing = current })
+                ActiveMenu(row: current, offersPin: !offersWineChoice && unavailableSurroundPin == nil, remove: { removing = current })
             case .ready(let current):
                 switch autoUpdate {
                 case .installing(let id) where AutoUpdateNote.canCancel(group, id):
@@ -241,7 +250,7 @@ private struct DependencyCard: View {
                         .help("Stop this update. Games keep using the current version.")
                 default: EmptyView()
                 }
-                ActiveMenu(row: current, offersPin: !offersWineChoice, remove: { removing = current })
+                ActiveMenu(row: current, offersPin: !offersWineChoice && unavailableSurroundPin == nil, remove: { removing = current })
             case .damaged:
                 EmptyView()
             }
