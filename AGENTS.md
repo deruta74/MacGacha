@@ -17,7 +17,7 @@ MacGacha is a native macOS launcher for Genshin Impact, Honkai: Star Rail, Zenle
 
 The Global rail lists Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd in that order, then the Petit Planet and Honkai: Nexus Anima pre-registration cards. HI3 has one card for five independently installable HoYoPlay servers. The server menu beside Play switches editions and shows each server’s status. HoYoPlay artwork uses exact publisher game IDs.
 
-The README's Roadmap section is the user-facing status. Update it when a feature lands. Keep the README translations in `readme/` (`README.ru.md`, `README.uk.md`, `README.de.md`, `README.fr.md`, `README.zh-CN.md`, `README.ja.md`) in sync with the root English `README.md`, including Shields.io language badges, relative links and feature status.
+`ROADMAP.md` is the user-facing status: every feature in detail, the hand-verified table, work in progress and what comes next. Update it when a feature lands, and keep its translations in `readme/` (`ROADMAP.ru.md`, `ROADMAP.uk.md`, `ROADMAP.de.md`, `ROADMAP.fr.md`, `ROADMAP.zh-CN.md`, `ROADMAP.ja.md`) in sync. The README keeps only a short Features list that links to it. Keep the README translations in `readme/` (`README.ru.md`, `README.uk.md`, `README.de.md`, `README.fr.md`, `README.zh-CN.md`, `README.ja.md`) in sync with the root English `README.md`, including Shields.io language badges, relative links and feature status.
 
 ## Repository layout
 
@@ -196,7 +196,7 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 2. Run `scripts/test.sh` (see Build and test) and make sure it passes with no warnings.
 3. Don't commit build output, `MacGacha.xcodeproj`, `docs/`, `spike/`, secrets or downloaded binaries.
 4. Write commit messages and PR descriptions in plain English: a short title, then bullets on what changed and why, then how it was tested.
-5. If the change adds a module, script, feature or rule, update this file in the same PR, and the README roadmap when a user-visible feature lands.
+5. If the change adds a module, script, feature or rule, update this file in the same PR, and `ROADMAP.md` (plus the README Features list when it changes) when a user-visible feature lands.
 6. Workflow actions use immutable commit references, checked by the catalog policy suite. CI (`.github/workflows/ci.yml`) must pass on the PR's latest commit. PRs are squash-merged.
 
 ## Game update queue
@@ -211,7 +211,7 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 
 ## Current state
 
-- **Experimental legacy build for macOS 15.4 through 26:** The app and app tests target macOS 27.0 by default. Only the app’s ReleaseLegacy configuration lowers its deployment target to 15.4. LauncherKit targets 15.4 in both builds. The Intel-only Rosetta prompt still targets 13.0. Before macOS 26, process spawning uses Darwin’s legacy working-directory action. Surround sound stays unavailable before macOS 26, including direct Install and Use actions on the dependency card. A previously selected surround helper can be unpinned without installing it. Saved per-game opt-ins are preserved. D3DMetal 4.0b3 has yet to be verified on Sequoia.
+- **Experimental legacy build for macOS 15.4 through 26:** The app and app tests target macOS 27.0 by default. Only the app’s ReleaseLegacy configuration lowers its deployment target to 15.4. LauncherKit targets 15.4 in both builds. The Intel-only Rosetta prompt still targets 13.0. Before macOS 26, process spawning uses Darwin’s legacy working-directory action. Surround sound stays unavailable before macOS 26, including direct Install and Use actions on the dependency card. A previously selected surround helper can be unpinned without installing it. Saved per-game opt-ins are preserved. On 2026-12-01 a tester played Global Genshin Impact for an hour on macOS 15.8.3 (Mac Studio M4 Max) without visual problems, backend not reported. Other games are untested on macOS 15.
 
 - Cross-game downloads: `AppModel+PlayDownloads` coordinates the footer, Dock and shortcut Play paths. By default, pressing Play drains another edition’s eligible transfer and keeps a session-local, one-shot continuation tied to its saved plan. If planning was interrupted before publication, the exact initial request can restart after checking the original installation record and any pre-download offer. Manual pauses and same-edition pre-downloads retain their own resume behavior. With downloads during play enabled, another edition can install, update or pre-download with a separate live speed cap (10 MB/s by default, subject to the lower global cap). Delivery limits new concurrent work while a game holds the launch slot.
 
