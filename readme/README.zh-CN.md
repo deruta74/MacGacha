@@ -14,7 +14,7 @@
 
 - **macOS：** 15.4 或更高版本。
   - macOS 27 或更高版本：使用主版本 `MacGacha-<version>.dmg`。
-  - macOS 15.4 至 26：使用实验性的旧系统兼容版（legacy）`MacGacha-<version>-legacy.dmg`。环绕声需要 macOS 26，D3DMetal 4.0b3 在 Sequoia 上的运行情况尚未验证。
+  - macOS 15.4 至 26：使用实验性的旧系统兼容版（legacy）`MacGacha-<version>-legacy.dmg`。环绕声需要 macOS 26。原神可在 macOS 15.8 上正常运行。
 - **Mac：** 配备 Apple Silicon 并安装 Rosetta 2。需要时，MacGacha 会提示安装 Rosetta 2。
 
 本仓库的代码和文档可能使用大型语言模型（LLM）和 AI 代理辅助编写或修改。软件依照 [GPL-3.0 许可证](../LICENSE)按“原样”提供，不附带任何担保。

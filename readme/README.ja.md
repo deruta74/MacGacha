@@ -14,7 +14,7 @@ Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**�
 
 - **macOS：** 15.4 以降。
   - macOS 27 以降：メインビルド `MacGacha-<version>.dmg`。
-  - macOS 15.4〜26：試験版のレガシービルド `MacGacha-<version>-legacy.dmg`。サラウンドサウンドには macOS 26 が必要です。Sequoia での D3DMetal 4.0b3 の動作は未検証です。
+  - macOS 15.4〜26：試験版のレガシービルド `MacGacha-<version>-legacy.dmg`。サラウンドサウンドには macOS 26 が必要です。原神は macOS 15.8 で動作します。
 - **Mac：** Apple Silicon 搭載 Mac と Rosetta 2。必要に応じて、MacGacha が Rosetta 2 のインストールを案内します。
 
 このリポジトリのコードやドキュメントは、大規模言語モデル（LLM）や AI エージェントの支援を受けて作成・変更される場合があります。本ソフトウェアは [GPL-3.0 ライセンス](../LICENSE)の下、無保証の現状有姿で提供されます。
