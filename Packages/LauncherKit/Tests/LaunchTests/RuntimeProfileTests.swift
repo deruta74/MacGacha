@@ -28,7 +28,8 @@ import RuntimeManager
             runtimeProfileID: SurroundAudio.bundleID)
         #expect(selection.bundle.id.rawValue == "metal-revision3")
         #expect(selection.runtimeProfileID == SurroundAudio.bundleID)
-        #expect(LaunchResolver.offersSurroundSound("genshin", backend: .d3dmetal, runtimeBundleID: selection.runtimeProfileID))
+        #expect(LaunchResolver.offersSurroundSound("genshin", backend: .d3dmetal, runtimeBundleID: selection.runtimeProfileID,
+            operatingSystemVersion: macOS26))
         let legacy = LaunchRuntimeSelection(bundle: bundle, componentIDs: ["wine-revision3"], componentRoots: [:])
         #expect(legacy.runtimeProfileID == bundle.id.rawValue)
     }

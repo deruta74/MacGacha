@@ -25,12 +25,15 @@ import TestSupport
     @Test(arguments: GameDefinition.all, [RuntimeBackend.dxmt, .d3dmetal])
     func eligibilityAndRequirementsShareOneRule(game: GameDefinition, backend: RuntimeBackend) throws {
         let eligible = (game.family == .genshin || game.family == .zzz) && backend == .d3dmetal
-        #expect(LaunchResolver.offersSurroundSound(game.id, backend: backend, runtimeBundleID: SurroundAudio.bundleID) == eligible)
-        #expect(!LaunchResolver.offersSurroundSound(game.id, backend: backend, runtimeBundleID: "other"))
+        #expect(LaunchResolver.offersSurroundSound(game.id, backend: backend, runtimeBundleID: SurroundAudio.bundleID,
+            operatingSystemVersion: macOS26) == eligible)
+        #expect(!LaunchResolver.offersSurroundSound(game.id, backend: backend, runtimeBundleID: "other", operatingSystemVersion: macOS26))
         let recipe = try #require(Recipes.recipe(for: game.id))
         var settings = LaunchSettings.defaults(for: game.id); settings.backend = backend; settings.compatibilityPatches = false
-        #expect(!LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: SurroundAudio.bundleID).contains(.surroundAudio))
+        #expect(!LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: SurroundAudio.bundleID,
+            operatingSystemVersion: macOS26).contains(.surroundAudio))
         settings.surroundSound = true
-        #expect(LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: SurroundAudio.bundleID).contains(.surroundAudio) == eligible)
+        #expect(LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: SurroundAudio.bundleID,
+            operatingSystemVersion: macOS26).contains(.surroundAudio) == eligible)
     }
 }
