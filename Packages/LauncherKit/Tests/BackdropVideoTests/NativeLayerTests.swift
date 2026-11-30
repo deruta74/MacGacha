@@ -41,17 +41,36 @@ extension HardwareVP9Tests {
                 }
             }
         }
-        @Test(.enabled(if: VP9Decoder.isAvailable))
+        @Test
         @MainActor func legacyRendererEnqueuesAndFlushesSyntheticFrame() async throws {
             let layer = AVSampleBufferDisplayLayer()
+            layer.frame = CGRect(x: 0, y: 0, width: 64, height: 48)
             let sink = LegacyLayerVideoSink(layer: layer)
             await sink.prepare()
             #expect(sink.synchronizer.renderers.contains { $0 === layer.sampleBufferRenderer })
-            try await sink.enqueue(testFrame())
+            let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            sink.onReady = { changes.continuation.yield(()) }
+            let deadline = Task {
+                try await Task.sleep(for: .seconds(10))
+                changes.continuation.finish()
+            }
+            defer {
+                deadline.cancel()
+                sink.onReady = nil
+                changes.continuation.finish()
+            }
+            var notifications = changes.stream.makeAsyncIterator()
+            var image: CVPixelBuffer?
+            let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary
+            try #require(CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, attributes, &image) == kCVReturnSuccess)
+            let frame = BackdropFrame(pixelBuffer: try #require(image), presentationTime: .zero)
+            try await sink.enqueue(frame)
             sink.setPlaying(true)
+            while !layer.isReadyForDisplay, await notifications.next() != nil {}
+            try #require(layer.isReadyForDisplay, "Synthetic frame never became displayable")
             sink.flush()
-            await sink.prepare()
-            #expect(!sink.isDisplayable)
+            while layer.isReadyForDisplay, await notifications.next() != nil {}
+            #expect(!layer.isReadyForDisplay, "Flush retained the displayed frame")
         }
     }
 }
