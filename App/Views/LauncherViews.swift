@@ -78,7 +78,7 @@ struct GameRail: View {
         .padding(.vertical, 14)
         .frame(width: 64)
         .foregroundStyle(.white)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
+        .launcherGlass(in: .rect(cornerRadius: 18, style: .continuous))
     }
 }
 

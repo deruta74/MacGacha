@@ -163,7 +163,7 @@ struct GameFooter: View {
                 .frame(width: 44, height: 44)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.glass)
+        .launcherGlassButton()
         .buttonBorderShape(.circle)
         .foregroundStyle(.white)
         .help(backgroundToggleLabel)
@@ -496,7 +496,7 @@ struct PrimaryActionButton: View {
                 .frame(minWidth: 180, minHeight: labelHeight)
                 .foregroundStyle(game.deepTint)
         }
-        .buttonStyle(.glassProminent)
+        .launcherGlassButton(prominent: true)
         .buttonBorderShape(.capsule)
         .tint(game.tint)
         .font(.title3)
@@ -516,7 +516,7 @@ struct PrimaryActionButton: View {
             }
             .frame(minWidth: 180, minHeight: labelHeight)
         }
-        .buttonStyle(.glass)
+        .launcherGlassButton()
         .buttonBorderShape(.capsule)
         .font(.title3)
         .disabled(true)
@@ -557,7 +557,7 @@ struct PrimaryActionButton: View {
                     Image(systemName: moving ? "xmark" : "pause.fill")
                         .frame(width: 30, height: 30)
                 }
-                .buttonStyle(.glass)
+                .launcherGlassButton()
                 .buttonBorderShape(.circle)
                 .help(moving ? "Cancel Move" : "Pause")
                 .accessibilityLabel(moving ? "Cancel Move" : "Pause")
@@ -567,7 +567,7 @@ struct PrimaryActionButton: View {
         .padding(.trailing, canPause ? 8 : 18)
         .frame(height: 52)
         .foregroundStyle(.white)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
         .onHover { progressHovered = $0 }
         .onDisappear { progressHovered = false }
     }
@@ -600,7 +600,7 @@ struct PrimaryActionButton: View {
                 Image(systemName: "xmark")
                     .frame(width: 30, height: 30)
             }
-            .buttonStyle(.glass)
+            .launcherGlassButton()
             .buttonBorderShape(.circle)
             .help("Stop Setup")
             .accessibilityLabel("Stop Setup")
@@ -609,7 +609,7 @@ struct PrimaryActionButton: View {
         .padding(.trailing, 8)
         .frame(height: 52)
         .foregroundStyle(.white)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
     }
 
     /// Starting has no meaningful fraction, so the bar runs indeterminate in the progress capsule's place.
@@ -624,7 +624,7 @@ struct PrimaryActionButton: View {
         .padding(.horizontal, 18)
         .frame(height: 52)
         .foregroundStyle(.white)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Starting…")
     }
@@ -779,7 +779,7 @@ struct GameMenu: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.glass)
+        .launcherGlassButton()
         .buttonBorderShape(.circle)
         .foregroundStyle(.white)
         .help("More for \(game.name)")
@@ -924,7 +924,7 @@ struct OtherRegionNote: View {
                 .font(.callout)
                 .padding(.horizontal, 4)
         }
-        .buttonStyle(.glass)
+        .launcherGlassButton()
         .controlSize(.small)
         .foregroundStyle(.white)
     }
@@ -971,7 +971,7 @@ private struct FooterStatusNotice: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(minHeight: 30)
-        .glassEffect(isFailure ? .regular.tint(.orange.opacity(0.25)) : .regular,
+        .launcherGlass(isFailure ? .tinted(.orange.opacity(0.25)) : .regular,
             in: .rect(cornerRadius: 15, style: .continuous))
     }
 }
@@ -990,7 +990,7 @@ private struct InfoCapsule: View {
         .monospacedDigit()
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .glassEffect(.regular, in: .capsule)
+        .launcherGlass(in: .capsule)
         .foregroundStyle(.white)
         .accessibilityElement(children: .ignore)
     }
