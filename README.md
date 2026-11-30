@@ -12,7 +12,7 @@
 
 A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** and **Honkai Impact 3rd** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
 
-- Requirements: Apple Silicon Mac with Rosetta 2. MacGacha offers to install Rosetta 2 if needed. macOS 27 or later is recommended. Experimental support starts at macOS 15.4. Surround sound requires macOS 26 or later. D3DMetal 4.0b3 has yet to be verified on Sequoia.
+- Requirements: Apple Silicon Mac with Rosetta 2. MacGacha offers to install Rosetta 2 if needed. macOS 27 or later is recommended. The experimental legacy build supports macOS 15.4 through 26. Surround sound requires macOS 26 or later. D3DMetal 4.0b3 has yet to be verified on Sequoia.
 
 Code and documentation in this repository may be written or modified with assistance from large language models (LLMs) and AI agents. The software is provided under the [GPL-3.0 license](LICENSE), as is, without warranty.
 
@@ -20,7 +20,7 @@ Genshin Impact and Zenless Zone Zero use a Windows 11 Wine profile for Global an
 
 ## Install
 
-1. Download `MacGacha-<version>.dmg` for macOS 27 or later, or the experimental `MacGacha-<version>-macOS15.dmg` for macOS 15.4 through 26 from [Releases](https://github.com/deruta74/MacGacha/releases), open it and drag **MacGacha** to **Applications**. Each download receives updates for its own build.
+1. Download `MacGacha-<version>.dmg` for macOS 27 or later, or the experimental `MacGacha-<version>-legacy.dmg` for macOS 15.4 through 26 from [Releases](https://github.com/deruta74/MacGacha/releases), open it and drag **MacGacha** to **Applications**. Each download receives updates for its own build.
 2. Open MacGacha. MacGacha isn't signed or notarized by Apple, so macOS says it can't verify the developer. Click **Done**.
 3. Open **System Settings → Privacy & Security**, scroll down to the MacGacha message and click **Open Anyway**, then confirm.
 

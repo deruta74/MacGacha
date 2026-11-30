@@ -9,7 +9,7 @@ configuration=Release
 suffix=
 if [[ "${1:-}" == --legacy ]]; then
   configuration=ReleaseLegacy
-  suffix=-macOS15
+  suffix=-legacy
   shift
 fi
 name="${1:?usage: scripts/package-dmg.sh [--legacy] <release-name> [output-dir]}"

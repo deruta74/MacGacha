@@ -9,25 +9,48 @@ import SwiftUI
 
 @main
 enum MacGachaMain {
-    @MainActor static func main() async {
+    @MainActor static func main() {
         guard CommandLine.arguments.contains("--macgacha-startup-smoke") else {
             MacGachaApp.main()
             return
         }
-        do {
-            try await smokeStartup()
-            FileHandle.standardOutput.write(Data("MacGacha startup complete\n".utf8))
-        } catch {
-            FileHandle.standardError.write(Data("MacGacha startup smoke failed: \(error)\n".utf8))
-            exit(EXIT_FAILURE)
+        Task { @MainActor in
+            do {
+                try await smokeStartup()
+                FileHandle.standardOutput.write(Data("MacGacha startup complete\n".utf8))
+                exit(EXIT_SUCCESS)
+            } catch {
+                FileHandle.standardError.write(Data("MacGacha startup smoke failed: \(error)\n".utf8))
+                exit(EXIT_FAILURE)
+            }
         }
+        dispatchMain()
     }
 
     @MainActor private static func smokeStartup() async throws {
         let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent("MacGacha-Smoke-\(UUID())")
+        let parent: URL
+        if let temporaryPath = ProcessInfo.processInfo.environment["TMPDIR"], !temporaryPath.isEmpty {
+            parent = URL(fileURLWithPath: temporaryPath, isDirectory: true)
+        } else {
+            parent = files.temporaryDirectory
+        }
+        let root = parent.appendingPathComponent("MacGacha-Smoke-\(UUID())")
         try files.createDirectory(at: root, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
+        do {
+            if CommandLine.arguments.contains("--macgacha-smoke-inject-failure") {
+                throw LauncherError.io("Injected smoke startup failure")
+            }
+            try await runSmokeModel(in: root)
+        } catch {
+            try? files.removeItem(at: root)
+            throw error
+        }
+        try files.removeItem(at: root)
+    }
+
+    @MainActor private static func runSmokeModel(in root: URL) async throws {
         let center = NotificationCenter()
         let model = AppModel(paths: AppPaths(root: root), services: PreviewRuntimeServices(), defaults: nil,
             volumeEvents: WorkspaceVolumeEventSource(center: center), activationCenter: center)
@@ -35,7 +58,6 @@ enum MacGachaMain {
         await model.start()
         // Startup joins the play-time backfill. Its queued log write may still be running.
         await model.playTimeLog.flush()
-        try files.removeItem(at: root)
         guard model.startupFinished, model.manifest != nil, model.lastError == nil, model.launchStartupError == nil else {
             throw LauncherError.io("Offline model startup did not complete")
         }

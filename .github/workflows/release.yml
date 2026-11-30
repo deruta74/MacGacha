@@ -121,7 +121,7 @@ jobs:
             python3 -I -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$feed"
           }
           sign_update Release "out/MacGacha-$VERSION.dmg" out/appcast.xml
-          sign_update ReleaseLegacy "out/MacGacha-$VERSION-macOS15.dmg" out/appcast-macos15.xml
+          sign_update ReleaseLegacy "out/MacGacha-$VERSION-legacy.dmg" out/appcast-legacy.xml
 
       - name: Create the draft release
         run: |
@@ -130,5 +130,5 @@ jobs:
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft \
             --title "MacGacha ${VERSION/-/ }" --target "$GITHUB_SHA" --notes-file "$RELEASE_NOTES" \
             "out/MacGacha-$VERSION.dmg" "out/MacGacha-$VERSION.dmg.sha256" "out/appcast.xml" \
-            "out/MacGacha-$VERSION-macOS15.dmg" "out/MacGacha-$VERSION-macOS15.dmg.sha256" "out/appcast-macos15.xml"
+            "out/MacGacha-$VERSION-legacy.dmg" "out/MacGacha-$VERSION-legacy.dmg.sha256" "out/appcast-legacy.xml"
           echo "Draft release $tag is ready. Edit its notes and publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"

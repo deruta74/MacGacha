@@ -73,7 +73,10 @@ jobs:
           # A few offline tests locate repository fixtures via #filePath.
           # Give both runners the same source path, even on a custom runner.
           test_source="/private/tmp/macgacha-sequoia-$GITHUB_RUN_ID"
-          mkdir "$test_source"
+          # A cancelled attempt can leave this run's checkout on a persistent runner.
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          rm -rf "$test_source"
+          mkdir -m 700 "$test_source"
           trap 'rm -rf "$test_source"' EXIT
           git archive HEAD | tar -xf - -C "$test_source"
           test_package="$test_source/Packages/LauncherKit"
@@ -85,7 +88,7 @@ jobs:
       - name: Upload Sequoia test archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sequoia-package-tests-${{ github.sha }}
+          name: legacy-package-tests-${{ github.sha }}
           path: ${{ runner.temp }}/sequoia-tests.tar.gz
           if-no-files-found: error
           retention-days: 1
@@ -101,7 +104,7 @@ jobs:
             test-results/*.jsonl
             test-results/*.sample-*.txt
 
-  sequoia-package-tests:
+  legacy-package-tests:
     runs-on: macos-15
     needs: [package-tests, release-build]
     timeout-minutes: 30
@@ -112,13 +115,13 @@ jobs:
       - name: Download prebuilt package tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: sequoia-package-tests-${{ github.sha }}
+          name: legacy-package-tests-${{ github.sha }}
           path: ${{ runner.temp }}
 
       - name: Download the legacy app built on xcode-27
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: MacGacha-macOS15-${{ github.sha }}
+          name: MacGacha-legacy-${{ github.sha }}
           path: ${{ runner.temp }}/legacy
 
       - name: Verify the shipped legacy app on Sequoia
@@ -127,7 +130,7 @@ jobs:
           app="$RUNNER_TEMP/legacy/MacGacha.app"
           plist="$app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 15.4
-          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$plist")" = 'https://github.com/deruta74/MacGacha/releases/latest/download/appcast-macos15.xml'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$plist")" = 'https://github.com/deruta74/MacGacha/releases/latest/download/appcast-legacy.xml'
           codesign --verify --strict "$app"
           scripts/check-app-loads.sh "$app"
           python3 - "$app/Contents/MacOS/MacGacha" <<'PYTHON'
@@ -147,6 +150,14 @@ jobs:
                   sys.exit("Legacy app exited before model startup completed")
               if any(temp.glob("MacGacha-Smoke-*")):
                   sys.exit("Legacy app left its temporary smoke directory behind")
+              failure = subprocess.run([sys.argv[1], "--macgacha-startup-smoke", "--macgacha-smoke-inject-failure"],
+                                       cwd=home, env=env, capture_output=True, timeout=45)
+              if failure.returncode != 1 or b"Injected smoke startup failure" not in failure.stderr:
+                  sys.exit(f"Legacy app did not report the injected failure: {failure.stderr!r}")
+              if b"MacGacha startup complete" in failure.stdout.splitlines():
+                  sys.exit("Legacy app reported success after a startup failure")
+              if any(temp.glob("MacGacha-Smoke-*")):
+                  sys.exit("Legacy app left its temporary smoke directory behind after failure")
           PYTHON
 
       - name: Run package tests on Sequoia
@@ -154,7 +165,9 @@ jobs:
           sw_vers
           test "$(uname -m)" = arm64
           test_source="/private/tmp/macgacha-sequoia-$GITHUB_RUN_ID"
-          mkdir "$test_source"
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          rm -rf "$test_source"
+          mkdir -m 700 "$test_source"
           trap 'rm -rf "$test_source"' EXIT
           git archive HEAD | tar -xf - -C "$test_source"
           mkdir -p "$RUNNER_TEMP/sequoia-tests"
@@ -205,7 +218,7 @@ jobs:
           - configuration: Release
             artifact: MacGacha
           - configuration: ReleaseLegacy
-            artifact: MacGacha-macOS15
+            artifact: MacGacha-legacy
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
