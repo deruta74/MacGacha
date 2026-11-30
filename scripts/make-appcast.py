@@ -95,7 +95,7 @@ def make_appcast(release: str, build: str, length: int, signature: str, publishe
     ET.SubElement(item, "pubDate").text = email.utils.format_datetime(published.astimezone(datetime.timezone.utc), usegmt=True)
     ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"}).text = notes
     ET.SubElement(item, f"{{{SPARKLE}}}fullReleaseNotesLink").text = RELEASES
-    suffix = "-macOS15" if legacy else ""
+    suffix = "-legacy" if legacy else ""
     ET.SubElement(item, "enclosure", {
         "url": f"{RELEASES}/download/v{release}/MacGacha-{release}{suffix}.dmg",
         "length": str(length), "type": "application/octet-stream", f"{{{SPARKLE}}}edSignature": signature,
@@ -132,9 +132,9 @@ def main() -> None:
     with args.app_info_plist.open("rb") as app_info:
         info = plistlib.load(app_info)
     feed_url = info.get("SUFeedURL")
-    if feed_url == FEED_BASE_URL + "appcast-macos15.xml":
+    if feed_url == FEED_BASE_URL + "appcast-legacy.xml":
         legacy = True
-        feed_name, suffix, expected_minimum = "appcast-macos15.xml", "-macOS15", "15.4"
+        feed_name, suffix, expected_minimum = "appcast-legacy.xml", "-legacy", "15.4"
     elif feed_url == FEED_BASE_URL + "appcast.xml":
         legacy = False
         feed_name, suffix, expected_minimum = "appcast.xml", "", "27.0"

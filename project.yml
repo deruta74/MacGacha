@@ -84,7 +84,7 @@ targets:
       configs:
         ReleaseLegacy:
           MACOSX_DEPLOYMENT_TARGET: "15.4"
-          SPARKLE_FEED_URL: "https://github.com/deruta74/MacGacha/releases/latest/download/appcast-macos15.xml"
+          SPARKLE_FEED_URL: "https://github.com/deruta74/MacGacha/releases/latest/download/appcast-legacy.xml"
   Rosetta Prompt:
     type: application
     platform: macOS

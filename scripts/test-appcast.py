@@ -131,7 +131,7 @@ class AppcastTests(unittest.TestCase):
             folder = Path(temp)
             info, notes = folder / "Info.plist", folder / "notes.md"
             notes.write_text(SAMPLE_NOTES, encoding="utf-8")
-            variants = [("appcast.xml", "", "27.0"), ("appcast-macos15.xml", "-macOS15", "15.4")]
+            variants = [("appcast.xml", "", "27.0"), ("appcast-legacy.xml", "-legacy", "15.4")]
             for feed, suffix, minimum in variants:
                 info.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": minimum,
                                                  "SUFeedURL": appcast.FEED_BASE_URL + feed}, fmt=plistlib.FMT_BINARY))
@@ -164,7 +164,7 @@ class AppcastTests(unittest.TestCase):
             ("appcast.xml", "", "27.0", None, "SUFeedURL"),
             ("appcast.xml", "", "27.0", appcast.FEED_BASE_URL + "other.xml", "SUFeedURL"),
             ("appcast.xml", "", "15.4", appcast.FEED_BASE_URL + "appcast.xml", "LSMinimumSystemVersion"),
-            ("appcast-macos15.xml", "-macOS15", "27.0", appcast.FEED_BASE_URL + "appcast-macos15.xml",
+            ("appcast-legacy.xml", "-legacy", "27.0", appcast.FEED_BASE_URL + "appcast-legacy.xml",
              "LSMinimumSystemVersion"),
         ]
         with tempfile.TemporaryDirectory() as temp:
@@ -227,7 +227,7 @@ class PackageBuildNumberTests(unittest.TestCase):
                    "MACGACHA_DERIVED_DATA_PATH": str(folder / "derived"),
                    "RECORDED_BUILD_ARGS": str(folder / "arguments")}
             for value, expected, options, suffix, config in [
-                ("42", "42", ["--legacy"], "-macOS15", "ReleaseLegacy"), (None, "1", [], "", "Release")
+                ("42", "42", ["--legacy"], "-legacy", "ReleaseLegacy"), (None, "1", [], "", "Release")
             ]:
                 env.pop("MACGACHA_BUILD_NUMBER", None)
                 if value is not None:
