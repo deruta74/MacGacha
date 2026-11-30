@@ -55,7 +55,7 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         _ = try RuntimeStore.componentLocks(paths: f.paths, componentIDs: [componentID], mode: .exclusive)
     }
 
-    @Test(arguments: [false, true], ["none", "prepare", "validate", "overlay", "missingComponent"])
+    @Test(arguments: [false, true], ["none", "prepare", "validate", "overlay", "missingComponent", "unsupportedOS"])
     func managerUsesAudioHelperOrReportsOneFallback(gameMode: Bool, failure: String) async throws {
         let f = try await ManagerFixture.make(), game = GameDefinition.find("genshin")!
         var settings = LaunchSettings.defaults(for: game.id); settings.compatibilityPatches = false; settings.surroundSound = true
@@ -67,16 +67,19 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         let bundle = InstalledRuntimeBundle(id: try SafeIdentifier(SurroundAudio.bundleID), root: f.bundle.root,
             wineBinary: f.bundle.wineBinary, digest: f.bundle.digest, source: .download)
         let component = f.paths.runtimes.appendingPathComponent("surroundAudio/wine-11.20-2")
+        let unsupported = failure == "unsupportedOS"
+        let missingComponent = failure == "missingComponent" || unsupported
         let runtime = ManagerRuntimeProvider(selected: LaunchRuntimeSelection(bundle: bundle, componentIDs: ["wine-a"],
-            componentRoots: failure == "missingComponent" ? [:] : [.surroundAudio: component],
-            compatibilityComponentIDs: failure == "missingComponent" ? [:] : [.surroundAudio: SurroundAudio.componentID]))
+            componentRoots: missingComponent ? [:] : [.surroundAudio: component],
+            compatibilityComponentIDs: missingComponent ? [:] : [.surroundAudio: SurroundAudio.componentID]))
         let recipe = LaunchRecipe(game: game.id, recipeVersion: 1, verifiedBuilds: [], executable: try SafeRelativePath("StarRail.exe"),
             wrapper: .none, blockedHosts: [], hidden: [], copyIfPresent: [], timeoutFix: false, supportsDirectX12: false)
         let provider = SurroundHelper(paths: f.paths, failure: failure), log = EventLog(directory: f.paths.logs)
         let manager = LaunchManager(paths: f.paths, runtimes: runtime, prefixes: f.prefixes, preparation: f.preparation, spawner: f.spawner,
             inspector: f.inspector, runner: f.runner, clock: f.clock, log: log, gameMode: provider,
             proxyFactory: { [proxy = f.proxy] _, action in proxy.start(log: action); return proxy }, recipeOverrides: [game.id: recipe],
-            sessionProvenance: { (ManagerFixture.bootSessionUUID, ManagerFixture.sessionStartTime) })
+            sessionProvenance: { (ManagerFixture.bootSessionUUID, ManagerFixture.sessionStartTime) },
+            operatingSystemVersion: OperatingSystemVersion(majorVersion: unsupported ? 15 : 26, minorVersion: 4, patchVersion: 0))
         let stream = await manager.launch(game: game, installRoot: f.installRoot, gameBuild: "probe"), events = ManagerEvents()
         let consumer = Task { for await event in stream { await events.append(event) } }
         await events.wait { if case .running = $0 { return true }; if case .failed = $0 { return true }; return false }
@@ -88,14 +91,22 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         }
         let active = failure == "none", spawn = try #require(f.spawner.calls.first)
         #expect(spawn.environment["MACGACHA_SURROUND"] == (active ? "1" : nil))
-        #expect(provider.requests.withLock { $0.first?.gameModeEnabled } == gameMode)
+        #expect(provider.requests.withLock { $0.first?.gameModeEnabled } == (unsupported && !gameMode ? nil : gameMode))
         let snapshot = try #require(try await BlockingIO.run { try LaunchJournal(paths: f.paths).read(game: game.id) })
-        #expect(snapshot.componentIDs.contains(SurroundAudio.componentID))
+        #expect(snapshot.componentIDs.contains(SurroundAudio.componentID) == !unsupported)
         #expect(snapshot.wineBinary == spawn.executable)
         #expect(snapshot.settings.surroundSound)
+        if unsupported {
+            #expect(provider.requests.withLock { $0.allSatisfy { $0.surroundModule == nil } })
+            if !gameMode { #expect(spawn.executable == bundle.wineBinary) }
+            let persisted = try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).load(game.id) }
+            #expect(persisted == saved)
+        }
         let notes = await events.values.filter { if case .note(.surroundUnavailable) = $0 { return true }; return false }
         #expect(notes.count == (active ? 0 : 1))
-        #expect(throws: (any Error).self) { _ = try RuntimeStore.componentLocks(paths: f.paths, componentIDs: [SurroundAudio.componentID], mode: .exclusive) }
+        if !unsupported {
+            #expect(throws: (any Error).self) { _ = try RuntimeStore.componentLocks(paths: f.paths, componentIDs: [SurroundAudio.componentID], mode: .exclusive) }
+        }
         try await f.end(manager); await consumer.value
         await manager.waitForSupervision(game: game.id)
         _ = try RuntimeStore.componentLocks(paths: f.paths, componentIDs: [SurroundAudio.componentID], mode: .exclusive)
@@ -103,5 +114,6 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         let text = try String(decoding: ContainedFileSystem(root: f.paths.root).readFile(at: SafeRelativePath("Logs/macgacha.log"), maxBytes: 1 << 20), as: UTF8.self)
         #expect(!text.contains("Synthetic private"))
         if !active { #expect(text.contains("Surround audio skipped")) }
+        if unsupported { #expect(text.contains("unsupportedMacOS") && !text.contains(f.paths.root.path)) }
     }
 }

@@ -21,6 +21,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
     private let fetch: @Sendable () async throws -> RuntimeSignedCatalog
     private let signatureVerifier: RuntimeCatalogSignatureVerifier?
     private let now: @Sendable () -> Date
+    private let unavailableOptionalHelpers: Set<ComponentKind>
     private var construction: Task<RuntimeCatalogService, any Error>?
     private var refreshing: Task<RuntimeCatalogSnapshot, any Error>?
     private let ownedHTTP: CatalogHTTPClient?
@@ -29,9 +30,11 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         paths: AppPaths, services: any RuntimeServices, baseline: RuntimeManifest? = nil,
         now: @escaping @Sendable () -> Date = Date.init, store: RuntimeCatalogStore? = nil,
         arguments: [String] = ProcessInfo.processInfo.arguments,
-        fetch: (@Sendable () async throws -> Data)? = nil) {
+        fetch: (@Sendable () async throws -> Data)? = nil,
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.paths = paths; self.services = services; self.baseline = baseline; self.now = now; self.catalogStore = store
         self.signatureVerifier = signatureVerifier
+        unavailableOptionalHelpers = SurroundAudio.isSupported(on: operatingSystemVersion) ? [] : [.surroundAudio]
         if let fetch { self.fetch = { RuntimeSignedCatalog(body: try await fetch(), signature: Data()) }; ownedHTTP = nil }
         else if let url = Self.debugCatalogURL(arguments: arguments) {
             ownedHTTP = nil
@@ -119,7 +122,8 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         try Task.checkCancellation()
         return try await service.activate(selections: selections,
             installedBundleIDs: Set(bundles.keys.compactMap { try? SafeIdentifier($0) }),
-            installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
+            installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest),
+            unavailableOptionalHelpers: unavailableOptionalHelpers)
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
         Set(manifest.components.filter { component in

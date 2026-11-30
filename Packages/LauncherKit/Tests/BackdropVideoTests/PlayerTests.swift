@@ -218,7 +218,7 @@ import LauncherCore
     }
 }
 
-private func testFrame(at presentationTime: CMTime = .zero) throws -> BackdropFrame {
+func testFrame(at presentationTime: CMTime = .zero) throws -> BackdropFrame {
     var image: CVPixelBuffer?
     guard CVPixelBufferCreate(kCFAllocatorDefault, 64, 48, kCVPixelFormatType_32BGRA, nil, &image) == kCVReturnSuccess,
         let image else { throw LauncherError.io("Cannot create synthetic surface") }

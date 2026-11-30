@@ -19,7 +19,7 @@ import RuntimeManager
             let result = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: URL(fileURLWithPath: "/game"),
                 prefix: URL(fileURLWithPath: "/prefix"), wineBinary: URL(fileURLWithPath: "/runtime/wine"), proxyPort: 1,
                 componentRoots: [.surroundAudio: component], baseEnvironment: ["MACGACHA_SURROUND": "1"], runtimeBundleID: SurroundAudio.bundleID,
-                gameModeRuntime: helper, gameModeEnabled: gameMode)
+                gameModeRuntime: helper, gameModeEnabled: gameMode, operatingSystemVersion: macOS26)
             let active = audio && actual == module
             #expect(result.environment["MACGACHA_SURROUND"] == (active ? "1" : nil))
             #expect(result.executable == ((gameMode || active) ? helper.wineBinary : URL(fileURLWithPath: "/runtime/wine")))
@@ -27,8 +27,42 @@ import RuntimeManager
         if audio {
             #expect(throws: (any Error).self) {
                 try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: URL(fileURLWithPath: "/game"), prefix: URL(fileURLWithPath: "/prefix"),
-                    wineBinary: URL(fileURLWithPath: "/runtime/wine"), proxyPort: 1, componentRoots: [:], baseEnvironment: [:], runtimeBundleID: SurroundAudio.bundleID)
+                    wineBinary: URL(fileURLWithPath: "/runtime/wine"), proxyPort: 1, componentRoots: [:], baseEnvironment: [:], runtimeBundleID: SurroundAudio.bundleID,
+                    operatingSystemVersion: macOS26)
             }
         }
     }
+
+    @Test(arguments: [15, 26])
+    func minimumOSControlsOfferAndRequirements(major: Int) throws {
+        let recipe = try #require(Recipes.recipe(for: "genshin"))
+        var settings = LaunchSettings.defaults(for: recipe.game)
+        settings.compatibilityPatches = false
+        settings.surroundSound = true
+        let os = OperatingSystemVersion(majorVersion: major, minorVersion: 4, patchVersion: 0)
+        #expect(LaunchResolver.offersSurroundSound(recipe.game, backend: settings.backend,
+            runtimeBundleID: SurroundAudio.wine1122BundleID, operatingSystemVersion: os) == (major == 26))
+        #expect(LaunchResolver.requiredComponents(recipe: recipe, settings: settings,
+            runtimeBundleID: SurroundAudio.wine1122BundleID, operatingSystemVersion: os) == (major == 26 ? [.surroundAudio] : []))
+    }
+
+    @Test func olderOSRejectsAnOverlayRouteEvenWithGameModeEnabled() throws {
+        let game = try #require(GameDefinition.find("genshin")), recipe = try #require(Recipes.recipe(for: game.id))
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.compatibilityPatches = false
+        settings.surroundSound = true
+        let os = OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0)
+        let root = URL(fileURLWithPath: "/Runtimes/helper"), component = URL(fileURLWithPath: "/Runtimes/audio")
+        let helper = GameModeRuntime(game: game, root: root, wineBinary: root.appendingPathComponent("wine"),
+            wineserver: root.appendingPathComponent("wineserver"), gameModeEnabled: true,
+            surroundModule: SurroundAudio.modulePath.resolved(against: component))
+        let wine = URL(fileURLWithPath: "/runtime/wine")
+        let launch = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: URL(fileURLWithPath: "/game"),
+            prefix: URL(fileURLWithPath: "/prefix"), wineBinary: wine, proxyPort: 1, componentRoots: [:], baseEnvironment: [:],
+            runtimeBundleID: SurroundAudio.wine1122BundleID, gameModeRuntime: helper, operatingSystemVersion: os)
+        #expect(launch.executable == wine)
+        #expect(launch.environment["MACGACHA_SURROUND"] == nil && launch.environment["WINELOADER"] == nil)
+    }
 }
+
+let macOS26 = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)

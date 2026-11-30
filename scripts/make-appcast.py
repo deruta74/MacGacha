@@ -7,6 +7,7 @@ import base64
 import datetime
 import email.utils
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 RELEASES = "https://github.com/deruta74/MacGacha/releases"
+FEED_BASE_URL = RELEASES + "/latest/download/"
 MAX_NOTES_BYTES = 64 * 1024
 
 
@@ -66,7 +68,8 @@ def read_notes(path: Path) -> str:
     return notes
 
 
-def make_appcast(release: str, build: str, length: int, signature: str, published: datetime.datetime, notes: str) -> bytes:
+def make_appcast(release: str, build: str, length: int, signature: str, published: datetime.datetime, notes: str,
+                 minimum_system_version: str, legacy: bool = False) -> bytes:
     validate_notes(notes)
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?", release):
         raise ValueError("Invalid release name")
@@ -74,6 +77,8 @@ def make_appcast(release: str, build: str, length: int, signature: str, publishe
         raise ValueError("Build number must be a positive integer")
     if length <= 0:
         raise ValueError("The DMG must not be empty")
+    if not isinstance(minimum_system_version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", minimum_system_version):
+        raise ValueError("The built app must declare a numeric LSMinimumSystemVersion")
     decoded_base64(signature, 64)
     if published.tzinfo is None:
         raise ValueError("Publication date must have a time zone")
@@ -86,12 +91,13 @@ def make_appcast(release: str, build: str, length: int, signature: str, publishe
     ET.SubElement(item, "title").text = f"MacGacha {release}"
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = build
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = release.split("-", 1)[0]
-    ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "27.0"
+    ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = minimum_system_version
     ET.SubElement(item, "pubDate").text = email.utils.format_datetime(published.astimezone(datetime.timezone.utc), usegmt=True)
     ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"}).text = notes
     ET.SubElement(item, f"{{{SPARKLE}}}fullReleaseNotesLink").text = RELEASES
+    suffix = "-macOS15" if legacy else ""
     ET.SubElement(item, "enclosure", {
-        "url": f"{RELEASES}/download/v{release}/MacGacha-{release}.dmg",
+        "url": f"{RELEASES}/download/v{release}/MacGacha-{release}{suffix}.dmg",
         "length": str(length), "type": "application/octet-stream", f"{{{SPARKLE}}}edSignature": signature,
     })
     ET.indent(root)
@@ -109,6 +115,7 @@ def main() -> None:
     parser.add_argument("--signature")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--notes", type=Path)
+    parser.add_argument("--app-info-plist", type=Path)
     args = parser.parse_args()
     if args.self_check:
         subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("test-appcast.py"))], check=True)
@@ -119,11 +126,27 @@ def main() -> None:
     if args.check_notes is not None:
         read_notes(args.check_notes)
         return
-    if any(value is None for value in [args.release, args.build_number, args.dmg, args.signature, args.output, args.notes]):
-        parser.error("--release, --build-number, --dmg, --signature, --output and --notes are required")
+    if any(value is None for value in [args.release, args.build_number, args.dmg, args.signature, args.output, args.notes, args.app_info_plist]):
+        parser.error("--release, --build-number, --dmg, --signature, --output, --notes and --app-info-plist are required")
     notes = read_notes(args.notes)
+    with args.app_info_plist.open("rb") as app_info:
+        info = plistlib.load(app_info)
+    feed_url = info.get("SUFeedURL")
+    if feed_url == FEED_BASE_URL + "appcast-macos15.xml":
+        legacy = True
+        feed_name, suffix, expected_minimum = "appcast-macos15.xml", "-macOS15", "15.4"
+    elif feed_url == FEED_BASE_URL + "appcast.xml":
+        legacy = False
+        feed_name, suffix, expected_minimum = "appcast.xml", "", "27.0"
+    else:
+        raise ValueError("The built app must declare a MacGacha SUFeedURL")
+    if args.output.name != feed_name or args.dmg.name != f"MacGacha-{args.release}{suffix}.dmg":
+        raise ValueError("The DMG and appcast names must match the built app's SUFeedURL")
+    minimum_system_version = info.get("LSMinimumSystemVersion")
+    if minimum_system_version != expected_minimum:
+        raise ValueError(f"{feed_name} requires a built app with LSMinimumSystemVersion {expected_minimum}")
     result = make_appcast(args.release, args.build_number, args.dmg.stat().st_size,
-                          args.signature, datetime.datetime.now(datetime.timezone.utc), notes)
+                          args.signature, datetime.datetime.now(datetime.timezone.utc), notes, minimum_system_version, legacy=legacy)
     ET.fromstring(result)
     args.output.write_bytes(result)
 

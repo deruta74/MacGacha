@@ -13,8 +13,6 @@ concurrency:
 permissions:
   contents: read
 
-# Three independent jobs run in parallel; each builds what it needs from a
-# clean checkout, so no job waits for another.
 jobs:
   package-tests:
     runs-on: xcode-27
@@ -70,6 +68,29 @@ jobs:
             --skip PlanScaleTests --skip operationStagesOneThousandBatchesWithLinearWork \
             --parallel --num-workers 2 --xunit-output test-results/strict-engine.xml
 
+      - name: Archive prebuilt Sequoia package tests
+        run: |
+          # A few offline tests locate repository fixtures via #filePath.
+          # Give both runners the same source path, even on a custom runner.
+          test_source="/private/tmp/macgacha-sequoia-$GITHUB_RUN_ID"
+          mkdir "$test_source"
+          trap 'rm -rf "$test_source"' EXIT
+          git archive HEAD | tar -xf - -C "$test_source"
+          test_package="$test_source/Packages/LauncherKit"
+          swift build --package-path "$test_package" -c release --build-tests -debug-info-format none -Xswiftc -enable-testing
+          products=$(swift build --package-path "$test_package" -c release --show-bin-path)
+          bash scripts/test-sequoia-package.sh prepare "$products" "$RUNNER_TEMP/sequoia-tests"
+          tar -czf "$RUNNER_TEMP/sequoia-tests.tar.gz" -C "$RUNNER_TEMP/sequoia-tests" .
+
+      - name: Upload Sequoia test archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sequoia-package-tests-${{ github.sha }}
+          path: ${{ runner.temp }}/sequoia-tests.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -79,6 +100,66 @@ jobs:
             test-results/*.xml
             test-results/*.jsonl
             test-results/*.sample-*.txt
+
+  sequoia-package-tests:
+    runs-on: macos-15
+    needs: [package-tests, release-build]
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Download prebuilt package tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sequoia-package-tests-${{ github.sha }}
+          path: ${{ runner.temp }}
+
+      - name: Download the legacy app built on xcode-27
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: MacGacha-macOS15-${{ github.sha }}
+          path: ${{ runner.temp }}/legacy
+
+      - name: Verify the shipped legacy app on Sequoia
+        run: |
+          ditto -x -k "$RUNNER_TEMP/legacy/MacGacha.zip" "$RUNNER_TEMP/legacy"
+          app="$RUNNER_TEMP/legacy/MacGacha.app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 15.4
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$plist")" = 'https://github.com/deruta74/MacGacha/releases/latest/download/appcast-macos15.xml'
+          codesign --verify --strict "$app"
+          scripts/check-app-loads.sh "$app"
+          python3 - "$app/Contents/MacOS/MacGacha" <<'PYTHON'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          with tempfile.TemporaryDirectory() as home:
+              temp = Path(home, "tmp")
+              temp.mkdir()
+              env = dict(os.environ, HOME=home, CFFIXED_USER_HOME=home, TMPDIR=str(temp))
+              result = subprocess.run([sys.argv[1], "--macgacha-startup-smoke"], cwd=home,
+                                      env=env, stdout=subprocess.PIPE, timeout=45, check=True)
+              if b"MacGacha startup complete" not in result.stdout.splitlines():
+                  sys.exit("Legacy app exited before model startup completed")
+              if any(temp.glob("MacGacha-Smoke-*")):
+                  sys.exit("Legacy app left its temporary smoke directory behind")
+          PYTHON
+
+      - name: Run package tests on Sequoia
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          test_source="/private/tmp/macgacha-sequoia-$GITHUB_RUN_ID"
+          mkdir "$test_source"
+          trap 'rm -rf "$test_source"' EXIT
+          git archive HEAD | tar -xf - -C "$test_source"
+          mkdir -p "$RUNNER_TEMP/sequoia-tests"
+          tar -xzf "$RUNNER_TEMP/sequoia-tests.tar.gz" -C "$RUNNER_TEMP/sequoia-tests"
+          bash scripts/test-sequoia-package.sh run "$RUNNER_TEMP/sequoia-tests"
 
   app-tests:
     runs-on: xcode-27
@@ -118,6 +199,13 @@ jobs:
   release-build:
     runs-on: xcode-27
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - configuration: Release
+            artifact: MacGacha
+          - configuration: ReleaseLegacy
+            artifact: MacGacha-macOS15
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -133,21 +221,21 @@ jobs:
           xcodebuild
           -project MacGacha.xcodeproj
           -scheme MacGacha
-          -configuration Release
+          -configuration ${{ matrix.configuration }}
           -destination 'platform=macOS,arch=arm64'
           -derivedDataPath .build/xcode
           CODE_SIGN_IDENTITY=-
           build
 
       - name: Check that the app can load its frameworks
-        run: scripts/check-app-loads.sh .build/xcode/Build/Products/Release/MacGacha.app
+        run: scripts/check-app-loads.sh .build/xcode/Build/Products/${{ matrix.configuration }}/MacGacha.app
 
       - name: Archive app
-        run: ditto -c -k --keepParent .build/xcode/Build/Products/Release/MacGacha.app MacGacha.zip
+        run: ditto -c -k --keepParent .build/xcode/Build/Products/${{ matrix.configuration }}/MacGacha.app MacGacha.zip
 
       - name: Upload app artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: MacGacha-${{ github.sha }}
+          name: ${{ matrix.artifact }}-${{ github.sha }}
           path: MacGacha.zip
           retention-days: 14

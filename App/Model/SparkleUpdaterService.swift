@@ -48,6 +48,8 @@ import Sparkle
                 }
             }
         ]
+        // Both variants share preferences. Use the feed embedded in this build.
+        _ = controller.updater.clearFeedURLFromUserDefaults()
         controller.startUpdater()
     }
 

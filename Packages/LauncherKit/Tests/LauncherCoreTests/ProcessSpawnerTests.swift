@@ -235,26 +235,43 @@ import TestSupport
     @Test func inspectorFindsProcessByEnvironment() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(); let tag = UUID().uuidString
-            // SIP hides the environment of Apple's platform /bin/sleep. Use an
-            // ad-hoc signed temporary copy, like the third-party Wine processes
-            // this inspector will discover. The system binary stays untouched.
-            let executable = temp.url.appendingPathComponent("sleep")
-            try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
-            let signature = try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/codesign"),
-                arguments: ["--force", "--sign", "-", executable.path], environment: [:], currentDirectory: nil)
-            try #require(signature.exitCode == 0)
-            let child = try SystemProcessSpawner().spawn(executable, arguments: ["30"],
+            // Keep the non-platform helper inside this test's inspection scope.
+            let harness = Bundle(for: ProcessSpawnerBundleToken.self).bundleURL.deletingLastPathComponent().appendingPathComponent("CrashHarness")
+            let executable = temp.url.appendingPathComponent("CrashHarness")
+            try FileManager.default.copyItem(at: harness, to: executable)
+            let child = try SystemProcessSpawner().spawn(executable, arguments: ["wait-for-inspection"],
                 environment: ["MACGACHA_TEST_TAG": tag], currentDirectory: temp.url, outputFile: temp.url.appendingPathComponent("log"))
             defer { killAndReap(child.pid) }
             var result: [InspectedProcess] = []
-            try await waitUntil {
-                result = try SystemProcessInspector().processes(environmentContains: "MACGACHA_TEST_TAG", value: tag,
-                    scope: ProcessInspectionScope(executableRoots: [temp.url], processGroupIDs: [child.pid]))
-                return !result.isEmpty
+            let inspector = SystemProcessInspector()
+            let scope = ProcessInspectionScope(executableRoots: [temp.url], processGroupIDs: [child.pid])
+            var incompleteScans = 0
+            do {
+                try await waitUntil {
+                    do {
+                        result = try inspector.processes(environmentContains: "MACGACHA_TEST_TAG", value: tag, scope: scope)
+                        return !result.isEmpty
+                    } catch ProcessInspectionError.incompleteScan {
+                        incompleteScans += 1
+                        return false
+                    }
+                }
+            } catch {
+                if incompleteScans > 0 {
+                    // A scan covers other same-user processes too. Sample the child separately
+                    // on failure without printing its arguments, environment or executable path.
+                    let kernel = SystemProcessKernel()
+                    let args = kernel.arguments(pid: child.pid).flatMap(ProcessArguments.parse)
+                    let tagFound = args?.environmentContains(Array("MACGACHA_TEST_TAG=\(tag)".utf8)) == true
+                    let pathReadable = (try? kernel.executablePath(pid: child.pid)) != nil
+                    print("Incomplete scans: \(incompleteScans), child alive: \(inspector.isAlive(child)), " +
+                        "procargs parsed: \(args != nil), tag found: \(tagFound), path readable: \(pathReadable)")
+                }
+                throw error
             }
             #expect(result.map(\.identity) == [child])
-            #expect(result.first?.executablePath.hasSuffix("/sleep") == true)
-            #expect(result.first?.arguments == [executable.path, "30"])
+            #expect(result.first?.executablePath.hasSuffix("/CrashHarness") == true)
+            #expect(result.first?.arguments == [executable.path, "wait-for-inspection"])
         }
     }
 

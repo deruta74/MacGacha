@@ -8,6 +8,36 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test func sequoiaSetupSkipsThePairedSurroundInstallAndKeepsTheOptIn() async throws {
+        let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: 15, minorVersion: 4, patchVersion: 0))
+        let game = "genshin"
+        var settings = f.model.launchSettings(for: game)
+        settings.compatibilityPatches = false
+        try f.model.saveLaunchSettings(settings, for: game)
+        try await f.model.flushLaunchSettings()
+        #expect(!f.model.offersSurround(for: game) && f.model.surroundSound(for: game))
+        #expect(f.model.runtimeSetupRequirements(for: game)?.isEmpty == true)
+
+        f.services.state.withLock { $0.accepted = false }
+        try await f.model.scanAndApply()
+        f.model.autoUpdateDependencies = true
+        await f.model.dependencyAutoUpdateTask?.value
+        let plan = try #require(f.model.runtimeSetupPlan(for: game))
+        #expect(plan.items.map(\.id) == [f.new])
+        var events = f.services.installEvents.stream.makeAsyncIterator()
+        f.model.installRecommended(for: game)
+        try await waitForCatalogModel { f.model.consentRequest != nil }
+        f.model.respondToConsent(accept: true)
+        #expect(await events.next() == f.new)
+        try f.publishBundle(f.new); f.services.emit(.phase(.completed))
+        try await waitForCatalogModel { f.model.runtimeCatalogMutationID == nil }
+        let persisted = try await f.model.catalogAccess?.snapshot()
+        #expect(persisted?.selectedBundle(for: .d3dmetal)?.id.rawValue == f.new)
+        #expect(f.services.snapshot.bundleInstalls == [f.new] && f.services.snapshot.installs.isEmpty)
+        #expect(f.model.lastError == nil)
+        #expect(f.model.surroundSound(for: game))
+    }
+
     @Test(arguments: ["starrail", "genshin", "genshin-cn", "zzz", "zzz-cn"], ["success", "failure", "cancel"])
     func consentDrivenSetupIncludesPairedHelperWithoutGameOptIn(game: String, outcome: String) async throws {
         let f = try await MatchedSurroundFixture.make()
@@ -216,7 +246,8 @@ import RuntimeManager
     let old = "d3dmetal-wine11.20mg1.0-gptk4.0b3"
     let new = SurroundAudio.wine1122BundleID
 
-    static func make(game: String = "genshin") async throws -> Self {
+    static func make(game: String = "genshin",
+        operatingSystemVersion: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) async throws -> Self {
         let baseline = try await BundledRuntimeManifest.load()
         let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("surround-matched-\(UUID().uuidString)"))
         let services = FakeRuntimeServices()
@@ -227,9 +258,9 @@ import RuntimeManager
         _ = try await service.selectBundle(id: old, pinned: false, installedBundleIDs: [old])
         let metadata = try JSONEncoder().encode(RuntimeCatalog.bundled(baseline))
         let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: paths, services: services, baseline: baseline,
-            store: store, fetch: { metadata })
+            store: store, fetch: { metadata }, operatingSystemVersion: operatingSystemVersion)
         let model = AppModel(paths: paths, manifest: baseline, services: services, catalogAccess: access,
-            defaults: nil, rosettaProbe: UnknownRosettaProbe())
+            defaults: nil, rosettaProbe: UnknownRosettaProbe(), operatingSystemVersion: operatingSystemVersion)
         model.autoUpdateDependencies = false
         var settings = model.launchSettings(for: game)
         settings.backend = .d3dmetal; settings.surroundSound = true

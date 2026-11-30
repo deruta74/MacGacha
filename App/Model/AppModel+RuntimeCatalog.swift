@@ -80,7 +80,7 @@ struct RuntimeInstallContext: Sendable {
     /// Automatic selections preserve saved opt-ins even when the destination
     /// profile has no Surround binding, which makes helper pins inapplicable.
     func runtimeSelectionPreservesSurround(from current: RuntimeCatalogSnapshot, to target: RuntimeCatalogSnapshot) -> Bool {
-        GameDefinition.all.allSatisfy { game in
+        !supportsSurroundAudio || GameDefinition.all.allSatisfy { game in
             let settings = launchSettings(for: game.id)
             guard settings.surroundSound, let previous = current.selectedBundle(for: settings.backend),
                 SurroundAudio.applies(game: game.id, backend: settings.backend,
@@ -140,12 +140,23 @@ struct RuntimeInstallContext: Sendable {
         if let bundle = current.catalog.manifest.bundles.first(where: { $0.id.rawValue == id }) {
             return try current.selectingBundle(id: bundle.id, pinned: value.pinned)
         } else if let helper = current.catalog.manifest.components.first(where: { $0.id.rawValue == id }),
-            selections.helpers[helper.kind] != nil { selections.helpers[helper.kind] = value }
-        else { throw LauncherError.io("Unknown runtime selection") }
+            selections.helpers[helper.kind] != nil {
+            guard helper.kind != .surroundAudio || supportsSurroundAudio else {
+                throw LauncherError.io("Surround audio requires macOS 26 or later")
+            }
+            selections.helpers[helper.kind] = value
+        } else { throw LauncherError.io("Unknown runtime selection") }
         return try current.replacingSelections(selections)
     }
     func canUseRuntimeVersion(_ id: String) -> Bool {
         canChangeRuntimeCatalog && (try? runtimeVersionTarget(id)) != nil
+    }
+    func pairedRuntimeHelperIDs(for target: RuntimeCatalogSnapshot) -> [String] {
+        target.selections.helpers.compactMap { kind, selection in
+            guard kind != .surroundAudio || supportsSurroundAudio,
+                runtimeCatalog?.selections.helpers[kind]?.id != selection.id else { return nil }
+            return selection.id.rawValue
+        }.sorted()
     }
     /// The row owns one captured target. Unrelated backend/helper pins survive.
     func useRuntimeVersion(_ id: String, pinned: Bool? = nil) {
@@ -157,8 +168,7 @@ struct RuntimeInstallContext: Sendable {
         guard canChangeRuntimeCatalog, canBeginGameOrRuntimeOperation() else { return }
         do {
             let target = try runtimeVersionTarget(id, pinned: pinned)
-            let helpers = target.selections.helpers.filter { runtimeCatalog?.selections.helpers[$0.key]?.id != $0.value.id }
-                .values.map { $0.id.rawValue }.sorted()
+            let helpers = pairedRuntimeHelperIDs(for: target)
             let ids = [id] + helpers.filter { $0 != id }
             for id in ids { captureRuntimeInstallContext(id, manifest: target.catalog.manifest) }
             runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()

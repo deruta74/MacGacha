@@ -46,6 +46,10 @@ struct CrashHarness {
     static func main() async {
         do {
             let args = CommandLine.arguments
+            if args.count == 2, args[1] == "wait-for-inspection" {
+                try await Task.sleep(for: .seconds(30))
+                return
+            }
             if args.count == 5, args[1] == "move-game" {
                 let root = URL(fileURLWithPath: args[2])
                 let paths = AppPaths(root: root.appendingPathComponent("app"))

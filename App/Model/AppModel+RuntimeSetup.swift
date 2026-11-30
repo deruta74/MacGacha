@@ -77,7 +77,8 @@ enum RuntimeSetupItemState {
         // Launch ignores an unconfirmed Genshin unlock, so setup must not ask for its helper.
         if GenshinFps.applies(to: gameID) && !genshinFpsRiskAcknowledged { settings.unlockFPS = false }
         let profile = setupTarget?.profile(for: bundle.id)?.rawValue ?? runtimeProfile(for: settings.backend)
-        var required = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: profile)
+        var required = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: profile,
+            operatingSystemVersion: operatingSystemVersion)
         // Activation also changes installed paired helpers used by other games.
         // Absent optional preferences remain outside the installation plan.
         if setupTarget != nil, let update = dependencyConsentTargets[settings.backend] {
