@@ -147,6 +147,13 @@ struct RuntimeInstallContext: Sendable {
     func canUseRuntimeVersion(_ id: String) -> Bool {
         canChangeRuntimeCatalog && (try? runtimeVersionTarget(id)) != nil
     }
+    func pairedRuntimeHelperIDs(for target: RuntimeCatalogSnapshot) -> [String] {
+        target.selections.helpers.compactMap { kind, selection in
+            guard kind != .surroundAudio || supportsSurroundAudio,
+                runtimeCatalog?.selections.helpers[kind]?.id != selection.id else { return nil }
+            return selection.id.rawValue
+        }.sorted()
+    }
     /// The row owns one captured target. Unrelated backend/helper pins survive.
     func useRuntimeVersion(_ id: String, pinned: Bool? = nil) {
         if let task = dependencyAutoUpdateTask {
@@ -157,8 +164,7 @@ struct RuntimeInstallContext: Sendable {
         guard canChangeRuntimeCatalog, canBeginGameOrRuntimeOperation() else { return }
         do {
             let target = try runtimeVersionTarget(id, pinned: pinned)
-            let helpers = target.selections.helpers.filter { runtimeCatalog?.selections.helpers[$0.key]?.id != $0.value.id }
-                .values.map { $0.id.rawValue }.sorted()
+            let helpers = pairedRuntimeHelperIDs(for: target)
             let ids = [id] + helpers.filter { $0 != id }
             for id in ids { captureRuntimeInstallContext(id, manifest: target.catalog.manifest) }
             runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()

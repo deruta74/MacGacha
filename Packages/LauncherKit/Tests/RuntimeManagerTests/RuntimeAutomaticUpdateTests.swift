@@ -7,11 +7,41 @@ import LauncherCore
 
 @Suite struct RuntimeAutomaticUpdateTests {
     private func snapshot(pinned: Bool = false, manifestURL: URL? = nil) async throws -> RuntimeCatalogSnapshot {
+        let service = try service(manifestURL: manifestURL)
+        let old = try SafeIdentifier(SurroundAudio.bundleID)
+        return try await service.selectBundle(id: old, pinned: pinned, installedBundleIDs: [old])
+    }
+
+    private func service(manifestURL: URL? = nil) throws -> RuntimeCatalogService {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let baseline = try RuntimeManifest.load(from: manifestURL ?? root.appendingPathComponent("App/Resources/runtime-manifest.json"))
-        let service = RuntimeCatalogService(baseline: baseline)
-        let old = try SafeIdentifier("d3dmetal-wine11.20-gptk4.0b3")
-        return try await service.selectBundle(id: old, pinned: pinned, installedBundleIDs: [old])
+        return RuntimeCatalogService(baseline: baseline)
+    }
+
+    @Test func unavailableOptionalHelperMayFollowAnInstalledBundleUpgrade() async throws {
+        let service = try service()
+        let old = try SafeIdentifier(SurroundAudio.bundleID), next = try SafeIdentifier(SurroundAudio.wine1122BundleID)
+        let current = try await service.selectBundle(id: old, pinned: false, installedBundleIDs: [old])
+        let oldHelper = try #require(current.selectedHelper(for: .surroundAudio)?.id)
+        let target = try current.selectingBundle(id: next, pinned: false).selections
+        let nextHelper = try #require(target.helpers[.surroundAudio]?.id)
+        #expect(oldHelper != nextHelper)
+        await #expect(throws: (any Error).self) {
+            try await service.activate(selections: target, installedBundleIDs: [next], installedComponentIDs: [oldHelper])
+        }
+        await #expect(throws: (any Error).self) {
+            try await service.activate(selections: target, installedBundleIDs: [], installedComponentIDs: [oldHelper],
+                unavailableOptionalHelpers: [.surroundAudio])
+        }
+        var pinned = target
+        pinned.helpers[.surroundAudio] = .init(id: nextHelper, pinned: true)
+        await #expect(throws: (any Error).self) {
+            try await service.activate(selections: pinned, installedBundleIDs: [next], installedComponentIDs: [oldHelper],
+                unavailableOptionalHelpers: [.surroundAudio])
+        }
+        let activated = try await service.activate(selections: target, installedBundleIDs: [next], installedComponentIDs: [oldHelper],
+            unavailableOptionalHelpers: [.surroundAudio])
+        #expect(activated.selections == target)
     }
     @Test func updatesOnlyInstalledUnpinnedSelections() async throws {
         let current = try await snapshot()

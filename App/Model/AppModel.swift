@@ -731,8 +731,7 @@ final class AppModel {
                 let target = try runtimeVersionTarget(id, pinned: false)
                 captureRuntimeInstallContext(id, manifest: target.catalog.manifest)
                 guard let context = runtimeInstallContexts[id], context.component.kind == .d3dmetal else { return }
-                let helpers = target.selections.helpers.filter { runtimeCatalog?.selections.helpers[$0.key]?.id != $0.value.id }
-                    .values.map { $0.id.rawValue }.sorted()
+                let helpers = pairedRuntimeHelperIDs(for: target)
                 var items: [RuntimeSetupPlan.Item] = [.init(id: id, name: context.bundle?.displayName ?? Self.kindName(context.component.kind), size: nil)]
                 for helperID in helpers {
                     captureRuntimeInstallContext(helperID, manifest: target.catalog.manifest)
