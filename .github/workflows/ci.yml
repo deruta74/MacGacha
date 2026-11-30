@@ -150,6 +150,14 @@ jobs:
                   sys.exit("Legacy app exited before model startup completed")
               if any(temp.glob("MacGacha-Smoke-*")):
                   sys.exit("Legacy app left its temporary smoke directory behind")
+              failure = subprocess.run([sys.argv[1], "--macgacha-startup-smoke", "--macgacha-smoke-inject-failure"],
+                                       cwd=home, env=env, capture_output=True, timeout=45)
+              if failure.returncode != 1 or b"Injected smoke startup failure" not in failure.stderr:
+                  sys.exit(f"Legacy app did not report the injected failure: {failure.stderr!r}")
+              if b"MacGacha startup complete" in failure.stdout.splitlines():
+                  sys.exit("Legacy app reported success after a startup failure")
+              if any(temp.glob("MacGacha-Smoke-*")):
+                  sys.exit("Legacy app left its temporary smoke directory behind after failure")
           PYTHON
 
       - name: Run package tests on Sequoia

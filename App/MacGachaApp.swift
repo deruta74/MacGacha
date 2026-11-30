@@ -39,9 +39,12 @@ enum MacGachaMain {
         try files.createDirectory(at: root, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
         do {
+            if CommandLine.arguments.contains("--macgacha-smoke-inject-failure") {
+                throw LauncherError.io("Injected smoke startup failure")
+            }
             try await runSmokeModel(in: root)
         } catch {
-            try files.removeItem(at: root)
+            try? files.removeItem(at: root)
             throw error
         }
         try files.removeItem(at: root)
