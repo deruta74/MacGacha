@@ -66,9 +66,14 @@ struct HonkaiServerState: Identifiable, Equatable {
     }
 
     func editionDisplayName(_ game: LauncherGame) -> String {
-        guard let server = HonkaiImpactServer(rawValue: game.id) else { return game.name }
-        return String(localized: "\(game.name) (\(honkaiServerDescription(server)))",
-            comment: "Game title followed by its HoYoPlay server description")
+        let edition: String
+        if let server = HonkaiImpactServer(rawValue: game.id) {
+            edition = honkaiServerDescription(server)
+        } else if let definition = GameDefinition.find(game.id), definition.family == .petitPlanet {
+            edition = definition.region == .global ? String(localized: "Global") : String(localized: "Mainland China")
+        } else { return game.name }
+        return String(localized: "\(game.name) (\(edition))",
+            comment: "Game title followed by its HoYoPlay server or region")
     }
 
     func launcherArt(for id: String) -> GameArt? {

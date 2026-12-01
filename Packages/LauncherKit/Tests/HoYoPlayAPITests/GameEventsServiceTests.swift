@@ -14,7 +14,7 @@ import TestSupport
         let temp = try TempDir(), http = EventsHTTP()
         let directory = temp.url.appendingPathComponent("GameEvents")
         let games = GameDefinition.inRegion(.global)
-        #expect(games.count == 8)
+        #expect(games.count == 9)
         http.games = try JSONSerialization.data(withJSONObject: ["retcode": 0, "data": ["games": games.map {
             ["id": $0.gameID, "biz": $0.biz]
         }]])
@@ -29,12 +29,29 @@ import TestSupport
         #expect(http.requests.count == games.count + 1)
         let data = try await BlockingIO.run {
             let fs = try ContainedFileSystem(root: directory)
-            return try fs.readFile(at: SafeRelativePath("events-index.json"), maxBytes: 4 << 20)
+            return try fs.readFile(at: SafeRelativePath("events-index.json"), maxBytes: 5 << 20)
         }
         #expect(data.count > 1 << 20)
         let offline = EventsHTTP(), reloaded = GameEventsService(cacheDirectory: directory, http: offline, now: { eventsFixtureDate })
         #expect(await reloaded.loadCached() == updated)
         #expect(offline.requests.isEmpty)
+    }
+
+    @Test(arguments: [Region.global, .mainlandChina])
+    func petitPlanetEventsUseOnlyTheExactPublisherID(region: Region) async throws {
+        let temp = try TempDir(), http = EventsHTTP(region: region)
+        let id = region == .global ? "petit-planet" : "petit-planet-cn"
+        let remoteID = region == .global ? "viiywh5G2H" : "ERYDdvf0w8"
+        let biz = region == .global ? "hyg_global" : "hyg_cn"
+        http.games = try JSONSerialization.data(withJSONObject: ["retcode": 0, "data": ["games": [
+            ["id": remoteID, "biz": biz], ["id": "decoy", "biz": biz]
+        ]]])
+        let service = GameEventsService(cacheDirectory: temp.url, region: region, http: http, now: { eventsFixtureDate })
+        let result = await service.refresh()
+        #expect(Set(result.keys) == [id])
+        let requests = http.requests.filter { $0.lastPathComponent == "getGameContent" }
+        #expect(requests.count == 1)
+        #expect(requests.first?.query?.contains("game_id=\(remoteID)") == true)
     }
 
     @Test func failedEventsPublicationPreservesCachedSnapshot() async throws {
@@ -167,7 +184,7 @@ import TestSupport
     func everySupportedEditionUsesItsRemoteIDAndOneFailureIsIndependent(region: Region) async throws {
         let temp = try TempDir(), http = EventsHTTP(region: region), clock = EventsDate()
         let games = GameDefinition.inRegion(region)
-        let remoteIDs = games.enumerated().map { $0.element.honkaiImpactServer?.gameID ?? "remote-\($0.offset)" }
+        let remoteIDs = games.enumerated().map { $0.element.requiredPublisherID ?? "remote-\($0.offset)" }
         var entries: [[String: Any]] = []
         for (game, id) in zip(games, remoteIDs) {
             var entry: [String: Any] = ["biz": game.biz, "id": id]

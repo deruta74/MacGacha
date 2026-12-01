@@ -9,7 +9,7 @@ public struct WishHistoryExporter: WishHistoryExporting {
     public static func supports(_ game: GameDefinition) -> Bool {
         switch game.family {
         case .genshin, .starrail, .zzz: true
-        case .honkaiImpact: false
+        case .honkaiImpact, .petitPlanet: false
         }
     }
 

@@ -30,6 +30,9 @@ extension LauncherGame {
         case .honkaiImpact:
             name = String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
             tint = .orange; deepTint = .indigo
+        case .petitPlanet:
+            name = definition.region == .global ? String(localized: "Petit Planet", comment: "Official localized name of the Petit Planet Global edition") : String(localized: "星布谷地", comment: "Mainland China edition; keep the official Chinese name in every language")
+            tint = .mint; deepTint = .teal
         }
         return LauncherGame(id: definition.id, name: name, tint: tint, deepTint: deepTint)
     }
@@ -46,8 +49,6 @@ extension LauncherGame {
     static func cards(in region: Region, honkaiServer: HonkaiImpactServer = .europeAmericas) -> [Self] {
         var cards = games(in: region).filter { HonkaiImpactServer(rawValue: $0.id) == nil || $0.id == honkaiServer.rawValue }
         if region == .global {
-            cards.append(Self(id: CatalogGame.petitPlanet.rawValue, name: "Petit Planet",
-                tint: .mint, deepTint: .teal))
             cards.append(Self(id: CatalogGame.nexusAnima.rawValue, name: "Honkai: Nexus Anima",
                 tint: .cyan, deepTint: .indigo))
         }

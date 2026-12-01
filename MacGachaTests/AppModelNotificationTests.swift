@@ -70,6 +70,20 @@ struct AppModelNotificationTests {
         #expect(center.delivered.count == 1)
     }
 
+    @Test func petitPlanetNotificationsIdentifyBothRegions() async throws {
+        let center = TestGameNotificationCenter()
+        let model = try fixture(center)
+        for id in ["petit-planet", "petit-planet-cn"] {
+            model.notify(.updateFinished, gameID: id)
+            await model.notificationTask?.value
+        }
+        #expect(center.delivered.map(\.gameID) == ["petit-planet", "petit-planet-cn"])
+        #expect(center.delivered.first?.body.contains(String(localized: "Global")) == true)
+        #expect(center.delivered.last?.body.contains(String(localized: "Mainland China")) == true)
+        center.onResponse?("petit-planet-cn")
+        #expect(model.notificationSelection?.gameID == "petit-planet-cn")
+    }
+
     @Test func honkaiNotificationsNameAndSelectTheSpecificServer() async throws {
         let center = TestGameNotificationCenter()
         let model = try fixture(center)

@@ -70,8 +70,14 @@ enum GameShortcut {
         let fs = try ContainedFileSystem(root: directory)
         let displayName = appName(for: name)
         let server = HonkaiImpactServer(rawValue: gameID)
-        // A description can change when the localized HoYoPlay cache hydrates.
-        let base = server.map { "Honkai Impact 3rd (\($0.englishDescription))" } ?? displayName
+        // Server descriptions and region labels can change with the interface language.
+        let base: String
+        if let server {
+            base = "Honkai Impact 3rd (\(server.englishDescription))"
+        } else if let game = GameDefinition.find(gameID), game.family == .petitPlanet {
+            let region = game.region == .global ? "Global" : "CN"
+            base = "\(game.gameApplicationName) (\(region))"
+        } else { base = displayName }
         var destination = try SafeRelativePath("\(base).app")
         if server == .europeAmericas, try !isShortcut(destination, gameID: gameID, fs: fs),
             let legacy = try legacyHonkaiShortcut(in: fs, gameID: gameID) {

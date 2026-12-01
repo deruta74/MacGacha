@@ -44,20 +44,22 @@ import RuntimeManager
     @Test func visibleGamesHaveEditionNamesOrderAndSharedTints() throws {
         let model = model()
         #expect(LauncherGame.all.map(\.id) == GameDefinition.all.map(\.id))
-        #expect(model.visibleGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue))
+        #expect(model.visibleGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue) + ["petit-planet"])
         #expect(model.launcherCards.map(\.id) == [
             "genshin", "starrail", "zzz", "hi3", "petit-planet", "honkai-nexus-anima"
         ])
         model.region = .mainlandChina
-        #expect(model.visibleGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn"])
+        #expect(model.visibleGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn", "petit-planet-cn"])
         #expect(LauncherGame.cards(in: .mainlandChina) == model.visibleGames)
         #expect(model.visibleGames.allSatisfy { $0.region == .mainlandChina })
-        for (global, cn) in zip(LauncherGame.games(in: .global), model.visibleGames) {
+        for cn in model.visibleGames {
+            let global = try #require(LauncherGame.games(in: .global).first { $0.id == String(cn.id.dropLast(3)) })
             #expect(global.tint == cn.tint && global.deepTint == cn.deepTint)
         }
         #expect(model.visibleGames[0].name == "原神")
         #expect(model.visibleGames[1].name == "崩坏：星穹铁道")
         #expect(model.visibleGames[2].name == "绝区零")
+        #expect(model.visibleGames[3].name == "星布谷地")
     }
 
     @Test func legacyHonkaiImpactSelectionMigratesBeforeTheRailLoads() throws {
@@ -71,8 +73,61 @@ import RuntimeManager
         #expect(defaults.string(forKey: AppModel.honkaiServerKey) == "hi3")
         #expect(first.visibleGames.contains { $0.id == defaults.string(forKey: AppModel.selectedGameKey) })
         defaults.set("petit-planet", forKey: AppModel.selectedGameKey)
-        _ = model(defaults: defaults)
+        let relaunch = model(defaults: defaults)
         #expect(defaults.string(forKey: AppModel.selectedGameKey) == "petit-planet")
+        #expect(relaunch.visibleGames.contains { $0.id == "petit-planet" })
+        #expect(CatalogGame(rawValue: "petit-planet") == nil)
+    }
+
+    @Test func petitPlanetAdvancesFromItsPreRegistrationBackground() async throws {
+        let name = "MacGacha-PetitPlanetBackground-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("petit-planet", forKey: "selectedGame")
+        defaults.set("second", forKey: "lastBackgroundID.petit-planet")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Pre-registration cached two catalog cards and did not record an edition registry.
+        try await BlockingIO.run {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let fs = try ContainedFileSystem(root: directory)
+            let png = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+            var assets: [String: [String: Any]] = [:]
+            let backgrounds = try ["first", "second", "third"].map { id in
+                let url = "https://fastcdn.hoyoverse.com/\(id).png"
+                var hash = StreamingHasher(.sha256)
+                hash.update(Data(url.utf8))
+                let file = hash.finalize().hex + ".png"
+                try fs.writeAtomically(png, to: SafeRelativePath(file))
+                assets[url] = ["file": file, "fetchedAt": 1]
+                return ["id": id, "background": url]
+            }
+            let index: [String: Any] = [
+                "fetchedAt": 1, "language": "en-us", "region": "global", "catalogCardCount": 2,
+                "games": ["petit-planet": ["reservationOpen": true, "backgrounds": backgrounds]],
+                "assets": assets
+            ]
+            try fs.writeAtomically(JSONSerialization.data(withJSONObject: index), to: SafeRelativePath("art-index.json"))
+        }
+
+        let provider = GameArtService(cacheDirectory: directory, http: RegionHTTP())
+        let model = model(defaults: defaults, art: [.global: provider])
+        await model.loadGameArt()
+        let selected = try #require(defaults.string(forKey: AppModel.selectedGameKey))
+        let card = model.launcherGame(for: selected)
+        #expect(card.id == "petit-planet")
+        #expect(defaults.string(forKey: "lastBackgroundID.petit-planet") == "second")
+        let art = try #require(model.launcherArt(for: card.id))
+        #expect(art.backgrounds.map(\.id) == ["first", "second", "third"])
+        #expect(art.backgrounds.allSatisfy { $0.image != nil })
+        let store = UserDefaultsBackgroundSelectionStore(defaults: defaults)
+        let session = BackgroundSelectionSession(store: store)
+        var selection = BackgroundSelection(clock: ContinuousClock(), session: session)
+        selection.update(region: .global, gameID: card.id, backgrounds: art.backgrounds, animated: true, reduceMotion: false)
+        #expect(selection.slides?.current.id == "third")
+        #expect(defaults.string(forKey: "lastBackgroundID.petit-planet") == "third")
+        #expect(store.lastShownID(for: "petit-planet-cn") == nil)
     }
 
     @Test(arguments: [false, true])
