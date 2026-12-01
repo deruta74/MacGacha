@@ -35,7 +35,8 @@ extension GameLibrary {
         }
         var offered: PreDownloadPlan?
         var discoveryFailed = false
-        if let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag {
+        if saved?.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) != true,
+            let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag {
             do {
                 offered = try await discoverPreDownload(game, record: record, branch: future)
             } catch {
@@ -48,6 +49,15 @@ extension GameLibrary {
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
             var current = try scope.cache.load()
+            if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+                // The installed build can consume these parts now. Keep them even
+                // if the publisher is already offering a later campaign.
+                if promoted.withdrawn != !promoted.completed {
+                    promoted.withdrawn = !promoted.completed
+                    try scope.cache.save(promoted)
+                }
+                return try scope.cache.info(promoted, installed: installed, edition: game.id)
+            }
             if let old = current, old.plan.edition != game.id || old.plan.sourceTag != installed.tag
                 || (branches.main.tag != old.plan.sourceTag && branches.main.tag != old.plan.targetTag)
                 || branches.preDownload.map({ $0.tag != old.plan.targetTag }) == true {
@@ -76,7 +86,7 @@ extension GameLibrary {
             if let saved,
                 saved.plan.edition == game.id, saved.plan.sourceTag == installed.tag,
                 branches.main.tag == saved.plan.sourceTag || branches.main.tag == saved.plan.targetTag,
-                branches.preDownload.map({ $0.tag == saved.plan.targetTag }) ?? true,
+                branches.main.tag == saved.plan.targetTag || (branches.preDownload.map({ $0.tag == saved.plan.targetTag }) ?? true),
                 discoveryFailed || branches.main.tag == saved.plan.targetTag || offered != nil {
                 return try cache.info(saved, installed: installed, edition: game.id)
             }
@@ -105,6 +115,9 @@ extension GameLibrary {
         } else {
             guard let installed = scope.record.installed else { throw LauncherError.io("game is not installed") }
             let branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID)
+            if let saved = try scope.cache.load(), saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+                throw LauncherError.io("pre-download cache belongs to the available update")
+            }
             guard let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag else {
                 throw LauncherError.io("pre-download unavailable")
             }
@@ -218,5 +231,11 @@ extension PreDownloadStore {
         let ready = state.completed && downloaded == total && Set(plan.voices) == installed.voices
         return PreDownloadInfo(state: !valid || state.withdrawn ? .unavailable : ready ? .ready : .paused,
             version: plan.targetTag, bytes: try plan.bytes, downloaded: downloaded, planID: try plan.id, planDigest: state.planDigest, canDelete: true)
+    }
+}
+
+private extension PreDownloadPlan {
+    func matchesMain(edition: String, installed: InstalledBuild, main: GameBranch) -> Bool {
+        self.edition == edition && sourceTag == installed.tag && targetTag == main.tag
     }
 }

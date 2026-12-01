@@ -1727,6 +1727,23 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
+    @Test(arguments: [false, true]) func promotedCacheSurvivesOverlappingFutureCampaign(validFuture: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", mainTag: "2.0", futureVersion: validFuture ? 3 : 2)
+        let info = try await f.library.preDownloadInfo(game)
+        #expect(info.state == .ready && info.version == "2.0")
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
+        #expect(try cache.load() == saved)
+        try f.advertise(2, diffTags: ["1.0"])
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.update(game, approved: true))
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        try f.assertFiles(2)
+    }
+
     @Test func newCampaignPrunesOldCacheEvenWhenItsMetadataFails() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
         _ = try await libraryCollect(await f.library.preDownload(game))
@@ -1750,14 +1767,14 @@ extension GameLibraryTests {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game) throws {
-        try advertise(2, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2) throws {
+        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices)
         if enableLdiff { try advertisePatches() }
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
             "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
         cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": [["game": ["id": edition.gameID, "biz": edition.biz],
-            "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": "1.0", "categories": categories],
+            "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": mainTag, "categories": categories],
             "pre_download": ["package_id": "public-package", "password": "public-selector", "branch": "pre_download", "tag": target, "diff_tags": diffTags, "categories": categories]]]]))
     }
 }
