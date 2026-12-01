@@ -10,7 +10,7 @@
 
 > ✨ **[MacGacha 0.4.1](https://github.com/deruta74/MacGacha/releases/tag/v0.4.1) ist da.** Die Veröffentlichung enthält eine experimentelle Legacy-Version für macOS 15.4 bis einschließlich 26. Unter macOS 27 ändert sich nichts. Du nutzt bereits Version 0.3.1 oder neuer? MacGacha aktualisiert sich selbst. Etwas entdeckt? Bitte [melde es](#feedback).
 
-Ein nativer macOS-Launcher für **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** und **Honkai Impact 3rd** auf Apple Silicon. Er installiert, aktualisiert und überprüft die Spiele über die offiziellen Server von HoYoverse, verwaltet Wine / DXMT / D3DMetal und startet jedes Spiel mit einem Klick.
+Ein nativer macOS-Launcher für **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** und **Petit Planet** auf Apple Silicon. Er installiert, aktualisiert und überprüft die Spiele über die offiziellen Server von HoYoverse, verwaltet Wine / DXMT / D3DMetal und startet jedes Spiel mit einem Klick.
 
 - **macOS:** 15.4 oder neuer.
   - macOS 27 oder neuer: die Hauptversion, `MacGacha-<version>.dmg`.
@@ -55,7 +55,7 @@ Spätere Versionen erhältst du über **Nach Aktualisierungen suchen …** im Ma
 
 ## Funktionen
 
-- **Vier Spiele von offiziellen Servern.** Installiere, aktualisiere, überprüfe und repariere Genshin Impact, Honkai: Star Rail, Zenless Zone Zero und Honkai Impact 3rd (fünf Server) über die Server von HoYoverse. Je nach Spiel stehen Sprachpakete, vorzeitiges Herunterladen und kleinere Patch-Updates zur Verfügung. Die Versionen für Festlandchina sind in der Beta-Phase.
+- **Fünf Spiele von offiziellen Servern.** Installiere, aktualisiere, überprüfe und repariere Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd (fünf Server) und Petit Planet über die Server von HoYoverse. Je nach Spiel stehen Sprachpakete, vorzeitiges Herunterladen und kleinere Patch-Updates zur Verfügung. Die Versionen für Festlandchina sind in der Beta-Phase. Der Spielstart von Petit Planet wurde noch nicht überprüft.
 - **Spielstart mit einem Klick.** MacGacha richtet Wine mit DXMT oder D3DMetal für jedes Spiel ein, startet es und stellt nach dem Beenden den ursprünglichen Zustand wieder her. Beim Spielen im Vollbild ist der macOS-Spielmodus standardmäßig aktiviert. Die Laufzeitumgebungen werden im Hintergrund aktualisiert. Mit einem Klick wechselst du zurück zu einer früheren Version.
 - **Downloads nach Bedarf.** Pausiere Downloads, setze sie fort und begrenze die Geschwindigkeit. Mit **Später installieren** kannst du Installationen planen. Die Update-Warteschlange ermöglicht leise Downloads über Nacht. Auf Wunsch laufen Downloads auch beim Spielen weiter.
 - **Einstellungen pro Spiel.** Bildratenlimit, Bildschirm, Metal HUD, Surround-Sound mit 3D-Audio, 120 FPS in Star Rail und optionale Freischaltung der Bildrate in Genshin Impact.
