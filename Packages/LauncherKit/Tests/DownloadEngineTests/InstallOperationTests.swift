@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
-import Darwin
 import Foundation
 import Synchronization
 import Testing
@@ -637,34 +636,22 @@ func interruptedCleanupRetiresPlanBeforeJournalCanDisappear() async throws {
     let plan = InstallPlan(id: remote.id, objects: remote.objects, files: remote.files + [copied])
     try fs.writeAtomically(Data("old".utf8), to: remote.files[0].path)
     let cdn = MockCDN(); opServe(cdn, remote, ["new"])
-    var fixtureDirectory: Int32 = -1
-    var fixtureFiles = 0
-    defer {
-        if fixtureDirectory >= 0 {
-            for index in 0..<fixtureFiles { _ = Darwin.unlinkat(fixtureDirectory, "retained-\(index)", 0) }
-            Darwin.close(fixtureDirectory)
-        }
-    }
-    await #expect(throws: LauncherError.io("Directory entry limit exceeded")) {
-        for try await event in try opEngine(plan, temp.url, cdn).run() {
+    let fault = InjectedFileOps(.deleteUnlink)
+    let retained = try SafeRelativePath("\(opDirectory(plan))/obsolete")
+    await #expect(throws: fault.failure) {
+        for try await event in try opEngine(plan, temp.url, cdn, fileOps: fault).run() {
             if event == .phase(.cleaningUp) {
-                // Exceed the bounded directory snapshot so cleanup fails before unlinking
-                // any child, independently of readdir order. Empty files avoid large data.
-                fixtureDirectory = Darwin.open(try opDirectory(plan).resolved(against: temp.url).path, O_RDONLY | O_DIRECTORY)
-                try #require(fixtureDirectory >= 0)
-                for index in 0..<100_001 {
-                    let fd = Darwin.openat(fixtureDirectory, "retained-\(index)", O_WRONLY | O_CREAT | O_EXCL, 0o600)
-                    try #require(fd >= 0); Darwin.close(fd); fixtureFiles += 1
-                }
+                // Fail one child unlink after the plan has been durably retired,
+                // independently of the order in which the directory is read.
+                try fs.writeAtomically(Data([1]), to: retained)
             }
         }
     }
     #expect(try InstallStateMarker.load(fs: fs) == nil)
     #expect(try fs.itemType(at: opPlanPath(plan)) == nil)
+    #expect(try fs.size(at: retained) == 1)
     // Simulate a crash after recursive cleanup has removed the journal too.
     try fs.removeFile(at: opJournal(plan))
-    for index in 0..<fixtureFiles { #expect(Darwin.unlinkat(fixtureDirectory, "retained-\(index)", 0) == 0) }
-    fixtureFiles = 0
     let next = InstallPlan(id: try SafeIdentifier("after-cleanup"), objects: [:], files: [])
     _ = try await opCollect(opEngine(next, temp.url, cdn).run())
     #expect(try fs.itemType(at: opDirectory(plan)) == nil)
@@ -725,10 +712,10 @@ func opSeed(_ fs: ContainedFileSystem, _ plan: InstallPlan, commit: Bool) async 
     return journal
 }
 func opEngine(_ plan: InstallPlan, _ root: URL, _ http: any HTTPClient, bytes: Int64 = Int64.max,
-    mode: InstallOperation.Mode = .automatic) throws -> InstallOperation {
+    mode: InstallOperation.Mode = .automatic, fileOps: any FileOps = SystemFileOps()) throws -> InstallOperation {
     try InstallOperation(plan: plan, installRoot: root,
         fetcher: ChunkFetcher(http: http, retry: RetryPolicy(maxAttempts: 1), sleeper: InstantSleeper()),
-        disk: FixedDiskSpace(bytes: bytes), mode: mode)
+        disk: FixedDiskSpace(bytes: bytes), mode: mode, fileOps: fileOps)
 }
 func opCollect(_ stream: AsyncThrowingStream<OperationEvent, any Error>, onEvent: (OperationEvent) throws -> Void = { _ in }) async throws -> [OperationEvent] {
     var events: [OperationEvent] = []
