@@ -67,6 +67,8 @@ import GameLibrary
         volumeEventTask = Task { [weak self] in
             await previous?.value
             if event.isUnmount { await operation?.value }
+            // Do not publish a record before startup has reconciled completion receipts.
+            await self?.ensureGameStartup().value
             var refreshIDs = affected, expectedRevisions = revisions
             var recovered = Set<String>()
             if !event.isUnmount, let self, self.languageRestart == nil, !self.updater.isInstallingUpdate {

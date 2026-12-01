@@ -34,7 +34,10 @@ import LauncherCore
         if liveLaunchGames.contains(id) { return }
         if region != game.region { region = game.region }
         guard canPlayFromDock(id) else { shortcutEvent(id, "Shortcut opened the launcher", hidden: launchedHidden); revealLauncher(selecting: id); return }
-        play(id)
+        play(id) { [weak self] in
+            guard let self, self.launchedHidden else { return }
+            self.revealLauncher(selecting: id)
+        }
         // Play claims the launch slot synchronously. If it refused, show why.
         guard liveLaunchGames.contains(id) else { shortcutEvent(id, "Shortcut launch refused", hidden: launchedHidden); revealLauncher(selecting: id); return }
         shortcutEvent(id, "Shortcut started the game", hidden: launchedHidden)

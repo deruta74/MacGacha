@@ -352,8 +352,15 @@ final class PreviewGameServices: GameServices, Sendable {
         if value.0 == .notInstalled || value.0 == .unknown { return nil }
         let tag: String
         switch value.0 { case .installed(let t), .updateAvailable(let t, _): tag = t; default: tag = "1.0" }
+        let build = InstalledBuild(tag: tag, buildID: "preview", categories: [], voices: value.1)
+        let pending: PendingOperation?
+        if case .paused(let kind) = value.0 {
+            pending = PendingOperation(kind: kind, planID: try SafeIdentifier("preview-plan"),
+                planDigest: try Digest(algorithm: .sha256, hex: String(repeating: "0", count: 64)), target: build)
+        } else { pending = nil }
         return GameRecord(installPath: URL(fileURLWithPath: "/preview/Games/\(id)"), ownership: .created,
-            executable: try SafeRelativePath("Game.exe"), installed: InstalledBuild(tag: tag, buildID: "preview", categories: [], voices: value.1),
+            executable: try SafeRelativePath("Game.exe"), installed: pending?.kind == .install ? nil : build,
+            pending: pending, uninstalling: value.0 == .uninstallPaused,
             installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: 1))
     }
     func estimate(_ id: String, voices: Set<String>, at location: URL) async throws -> GameEstimate {

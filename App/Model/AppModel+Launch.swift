@@ -161,7 +161,9 @@ import RuntimeManager
         play(id, retryID: retryID)
     }
 
-    func play(_ id: String) { play(id, retryID: nil) }
+    func play(_ id: String, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+        play(id, retryID: nil, onInstallationChanged: onInstallationChanged)
+    }
 
     func installedRecordForPlay(_ id: String) -> GameRecord? {
         guard let record = gameRecords[id], record.installed != nil, record.pending == nil, !record.uninstalling else { return nil }
@@ -187,7 +189,7 @@ import RuntimeManager
         catch { return installedRecordForPlay(id) != nil }
     }
 
-    private func play(_ id: String, retryID: UUID?) {
+    private func play(_ id: String, retryID: UUID?, onInstallationChanged: (@MainActor () -> Void)? = nil) {
         guard installedRecordForPlay(id) != nil else { return }
         guard canBeginGameOrRuntimeOperation() else { return }
         guard !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
@@ -246,6 +248,7 @@ import RuntimeManager
                 // A local refresh can retire the installation while Play is preparing.
                 guard self.installedRecordForPlay(id) != nil,
                     let record = try await self.recheckInstalledRecordForPlay(id) else {
+                    onInstallationChanged?()
                     _ = await self.refreshLaunchSession(id)
                     return
                 }
@@ -256,7 +259,10 @@ import RuntimeManager
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
-                    if case .failed = event, !(await self.shouldShowLaunchFailure(id)) { continue }
+                    if case .failed = event, !(await self.shouldShowLaunchFailure(id)) {
+                        onInstallationChanged?()
+                        continue
+                    }
                     await self.handleLaunch(event, id: id)
                 }
                 // .restored may be delivered before the core releases its context.
@@ -273,8 +279,8 @@ import RuntimeManager
                             previous: diagnosed.previous, attempted: diagnosed.attempted)
                         self.recordLaunchFailure(LaunchFailureInfo(stage: .preflight,
                             message: launcherError(error).userMessage, hasLog: false, unverifiedBuild: false, diagnosis: diagnosis), id: id)
-                    }
-                }
+                    } else { onInstallationChanged?() }
+                } else { onInstallationChanged?() }
                 _ = await self.refreshLaunchSession(id)
             }
         }

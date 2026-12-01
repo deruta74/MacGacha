@@ -235,16 +235,19 @@ private struct GameSnapshot: Sendable {
     func loadLocalGameRecords() async {
         if let task = localGameRecordsTask { await task.value; return }
         let ids = GameDefinition.all.map(\.id).filter { !localGameRecordsRead.contains($0) }
+        guard !ids.isEmpty else { return }
         let task = Task { [weak self] in
             await withTaskGroup(of: Void.self) { group in
                 for id in ids { group.addTask { await self?.loadLocalGameRecord(id) } }
             }
+            self?.localGameRecordsTask = nil
         }
         localGameRecordsTask = task
         await task.value
     }
 
     private func loadLocalGameRecord(_ id: String) async {
+        var shouldRetry = true
         while !localGameRecordsRead.contains(id), !Task.isCancelled {
             let revision = gameRevisions[id]
             do {
@@ -257,8 +260,9 @@ private struct GameSnapshot: Sendable {
             } catch {
                 guard gameRevisions[id] == revision else { continue }
                 guard !localGameRecordsRead.contains(id) else { return }
-                applyLocalGameRecord(nil, id: id, status: .notInstalled, preserveUpdateCheck: true)
+                if shouldRetry { shouldRetry = false; continue }
                 show(error)
+                return
             }
         }
     }
@@ -268,13 +272,14 @@ private struct GameSnapshot: Sendable {
     }
 
     func refreshGames(in region: Region) async {
-        let time = now()
-        guard !gameRefreshInFlight.contains(region), gameLastRefresh[region].map({ $0.duration(to: time) >= .seconds(600) }) ?? true else { return }
-        gameRefreshInFlight.insert(region); gameLastRefresh[region] = time
-        defer { gameRefreshInFlight.remove(region) }
         await ensureGameStartup().value
         guard !Task.isCancelled, launchStartupError == nil else { return }
         await loadLocalGameRecords()
+        let time = now()
+        guard !Task.isCancelled, !gameRefreshInFlight.contains(region),
+            gameLastRefresh[region].map({ $0.duration(to: time) >= .seconds(600) }) ?? true else { return }
+        gameRefreshInFlight.insert(region); gameLastRefresh[region] = time
+        defer { gameRefreshInFlight.remove(region) }
         let revisions = gameRevisions, services = gameServices
         let editions = GameDefinition.all.filter { $0.id != gameOperation?.id }
         await withTaskGroup(of: (String, Bool, GameSnapshot).self) { group in
@@ -291,6 +296,10 @@ private struct GameSnapshot: Sendable {
             // and operations or volume events supersede older reads of that edition.
             for await (id, remote, snapshot) in group {
                 guard !Task.isCancelled, gameRevisions[id] == revisions[id], gameUpdateCheckTasks[id] == nil else { continue }
+                if !snapshot.recordReadFailed, snapshot.record != gameRecords[id] {
+                    // A changed durable record supersedes a suspended refresh of the same edition.
+                    gameRevisions[id] = UUID()
+                }
                 if remote {
                     applyGame(snapshot, id: id, activity: games[id]?.activity)
                     if let status = games[id]?.status {
@@ -298,7 +307,9 @@ private struct GameSnapshot: Sendable {
                         startAutomaticSandboxIfEligible(id, status: status, offer: snapshot.sandbox)
                     }
                 } else if let error = snapshot.error { show(error) }
-                else if gameRecords[id] != snapshot.record { applyLocalGameRecord(snapshot.record, id: id) }
+                else if gameRecords[id] != snapshot.record || !localGameRecordsRead.contains(id) {
+                    applyLocalGameRecord(snapshot.record, id: id)
+                }
             }
         }
         guard !Task.isCancelled else { return }
@@ -704,7 +715,7 @@ private struct GameSnapshot: Sendable {
         if let pending = record.pending { return .paused(pending.kind) }
         guard let installed = record.installed else { return .notInstalled }
         switch status {
-        case .notInstalled, .locationUnavailable: return .installed(tag: installed.tag)
+        case .notInstalled, .installed, .paused, .uninstallPaused, .locationUnavailable: return .installed(tag: installed.tag)
         case .updateAvailable(let from, _) where from != installed.tag: return .installed(tag: installed.tag)
         default: return status
         }
@@ -719,7 +730,7 @@ private struct GameSnapshot: Sendable {
             preDownloads[id] = nil
         }
         let shortage: GameSpaceShortage?
-        let status = Self.statusMatchingRecord(snapshot.status, gameRecords[id])
+        let status = localGameRecordsRead.contains(id) ? Self.statusMatchingRecord(snapshot.status, gameRecords[id]) : .unknown
         if case .paused = status { shortage = games[id]?.spaceShortage } else { shortage = nil }
         setGameState(id, GameState(status: status, activity: activity, spaceShortage: shortage))
         if reportError, let error = snapshot.error { show(error) }
