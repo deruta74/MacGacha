@@ -12,8 +12,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
     static func prepare(edition: String, record: GameRecord, target: InstalledBuild, plan: InstallPlan,
         fs: ContainedFileSystem, hooks: CrashHooks) throws -> PreDownloadObjectCache? {
         let cache = try PreDownloadStore(fs: fs)
-        try cache.finishDeletion()
-        guard var saved = try cache.load() else { return nil }
+        guard var saved = try cache.loadOrRetireInvalid() else { return nil }
         guard saved.plan.edition == edition, saved.plan.sourceTag == record.installed?.tag else { try cache.remove(); return nil }
         guard saved.plan.targetTag == target.tag else {
             if target.tag != record.installed?.tag { try cache.remove() }
@@ -73,8 +72,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
 
 extension PreDownloadStore {
     func reconcileInstalled(edition: String, installed: InstalledBuild) throws {
-        try finishDeletion()
-        guard let state = try load() else { return }
+        guard let state = try loadOrRetireInvalid() else { return }
         guard state.plan.edition == edition, state.plan.sourceTag == installed.tag else { try remove(); return }
         try pruneUnreferencedParts(state)
         let known = Set(GameDefinition.find(edition)?.voices.map(\.code) ?? [])

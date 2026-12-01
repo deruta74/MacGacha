@@ -1918,6 +1918,31 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
+    @Test(arguments: ["stale-directory", "released-link", "patch-directory", "invalid-state", "partial-directory"])
+    func malformedCacheDoesNotBlockUpdate(damage: String) async throws {
+        let f = try LibraryFixture(), patch = damage == "patch-directory"
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: patch)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        let object = try #require(saved.plan.containers.values.first?.object)
+        if damage == "invalid-state" {
+            try f.fs.writeAtomically(Data("invalid".utf8), to: PreDownloadStore.statePath)
+        } else {
+            let path = try damage == "partial-directory" ? cache.transferPart(object) : cache.part(object)
+            try f.fs.removeFile(at: path)
+            if damage == "released-link" {
+                try FileManager.default.createSymbolicLink(at: path.resolved(against: f.install), withDestinationURL: f.base)
+            } else { try f.fs.createDirectory(at: path) }
+        }
+        let version = damage == "stale-directory" ? 3 : 2
+        try f.advertise(version, enableLdiff: patch, diffTags: ["1.0"])
+        if patch { try f.advertisePatches() }
+        let events = try await libraryCollect(await f.library.update(game, approved: true))
+        #expect(events.last == .phase(.completed))
+        try f.assertFiles(version)
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
     @Test(arguments: ["state-directory", "state-link", "marker-directory", "root-link", "root-file"], [false, true])
     func malformedCacheCanBeDeletedOrUninstalled(damage: String, uninstall: Bool) async throws {
         let f = try LibraryFixture()

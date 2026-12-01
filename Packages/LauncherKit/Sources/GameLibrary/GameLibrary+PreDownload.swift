@@ -24,7 +24,9 @@ extension GameLibrary {
         guard let record = try await store.load(game.id), let installed = record.installed, !record.uninstalling else { return .unavailable }
         try locationProbe.requireAvailable(at: record.installPath)
         let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, expectedRootIdentity: record.installIdentity))
-        let saved = try cache.load()
+        let saved: PreDownloadState?
+        do { saved = try cache.load() }
+        catch LauncherError.journalCorrupt { return PreDownloadInfo(state: .unavailable, canDelete: true) }
         if !refresh { return try cache.info(saved, installed: installed, edition: game.id) }
         if record.pending != nil { return PreDownloadInfo(state: .unavailable, canDelete: saved != nil) }
         let branches: (main: GameBranch, preDownload: GameBranch?)
@@ -48,7 +50,7 @@ extension GameLibrary {
             let scope = try await preDownloadScope(game)
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
-            var current = try scope.cache.load()
+            var current = try scope.cache.loadOrRetireInvalid()
             if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
                 // The installed build can consume these parts now. Keep them even
                 // if the publisher is already offering a later campaign.
@@ -107,7 +109,7 @@ extension GameLibrary {
         defer { withExtendedLifetime(scope) {} }
         var state: PreDownloadState
         if resume {
-            guard let saved = try scope.cache.load(), saved.plan.edition == game.id,
+            guard let saved = try scope.cache.loadOrRetireInvalid(), saved.plan.edition == game.id,
                 saved.plan.sourceTag == scope.record.installed?.tag, !saved.withdrawn else { throw LauncherError.io("pre-download plan unavailable") }
             let savedID = try saved.plan.id
             guard expected == nil || expected == savedID else { throw LauncherError.io("pre-download plan changed") }
@@ -115,7 +117,7 @@ extension GameLibrary {
         } else {
             guard let installed = scope.record.installed else { throw LauncherError.io("game is not installed") }
             let branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID)
-            if let saved = try scope.cache.load(), saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+            if let saved = try scope.cache.loadOrRetireInvalid(), saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
                 throw LauncherError.io("pre-download cache belongs to the available update")
             }
             guard let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag else {

@@ -29,20 +29,42 @@ struct PreDownloadStore: Sendable {
     }
 
     func load() throws -> PreDownloadState? {
+        do { return try readState() }
+        catch LauncherError.unsafePath { throw LauncherError.journalCorrupt("invalid pre-download path") }
+        catch LauncherError.fileTooLarge { throw LauncherError.journalCorrupt("oversized pre-download state") }
+    }
+
+    /// Only callers holding the mutation lease may discard a malformed cache.
+    func loadOrRetireInvalid() throws -> PreDownloadState? {
+        try finishDeletion()
+        do { return try load() }
+        catch LauncherError.journalCorrupt { try remove(); return nil }
+    }
+
+    private func readState() throws -> PreDownloadState? {
         if try fs.size(at: Self.deleting) != nil { return nil }
         guard try fs.itemType(at: Self.statePath) != nil else { return nil }
         var state: PreDownloadState
-        do { state = try JSONDecoder().decode(PreDownloadState.self, from: fs.readFile(at: Self.statePath, maxBytes: Self.maximumBytes)) }
+        let bytes = try fs.readFile(at: Self.statePath, maxBytes: Self.maximumBytes)
+        do {
+            state = try JSONDecoder().decode(PreDownloadState.self, from: bytes)
+            try state.validate()
+        }
         catch { throw LauncherError.journalCorrupt("invalid pre-download state") }
-        try state.validate()
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
+        // Unknown siblings can remain after replacement. Probe the exact saved
+        // paths without walking the cache or trusting a nonregular payload.
+        var completeChunks = Set<String>()
+        for entry in state.plan.containers.values {
+            let size = try fs.size(at: part(entry.object))
+            if state.plan.kind == .chunks {
+                _ = try fs.size(at: transferPart(entry.object))
+                if size == entry.object.transferSize { completeChunks.insert(entry.object.id) }
+            }
+        }
         if state.plan.kind == .chunks {
-            // Probe only the saved descriptors. Interrupted replacement can leave
-            // unrelated files, and a campaign can exceed the general walk limit.
-            state.verified = try Set(state.plan.containers.values.compactMap { entry in
-                try fs.size(at: part(entry.object)) == entry.object.transferSize ? entry.object.id : nil
-            })
-            state.completed = state.completed && state.verified.count == state.plan.containers.count
+            state.verified = completeChunks
+            state.completed = state.completed && completeChunks.count == state.plan.containers.count
         }
         return state
     }
