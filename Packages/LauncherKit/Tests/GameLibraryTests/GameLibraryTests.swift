@@ -1639,9 +1639,10 @@ extension GameLibraryTests {
         try f.assertFiles(1)
     }
 
-    @Test func preDownloadPauseDrainsExclusionAndLeavesASeparatePlan() async throws {
-        let gate = LibraryRequestGate(pathSuffix: "diffs/base"), f = try LibraryFixture(requestGate: gate)
-        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true]) func preDownloadPauseDrainsExclusionAndLeavesASeparatePlan(ldiff: Bool) async throws {
+        let payload = ldiff ? "diffs/base" : "chunks/" + md5Library(Data("edit-2".utf8)).hex
+        let gate = LibraryRequestGate(pathSuffix: payload), f = try LibraryFixture(requestGate: gate)
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
         let before = try await f.store.load(game.id)
         let library = f.library
         let task = Task { try await libraryCollect(await library.preDownload(game)) }
@@ -1660,9 +1661,9 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
-    @Test(arguments: [false, true]) func preDownloadRequiresEnabledConfigAndSupportedSource(enabled: Bool) async throws {
+    @Test(arguments: [false, true]) func preDownloadRequiresSupportedSource(enabled: Bool) async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
-        try f.advertisePreDownload(enableLdiff: enabled, diffTags: enabled ? ["0.9"] : ["1.0"])
+        try f.advertisePreDownload(enableLdiff: enabled, diffTags: ["0.9"])
         let start = f.cdn.requestLog.count
         #expect(try await f.library.preDownloadInfo(game).state == .unavailable)
         await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
@@ -1695,8 +1696,8 @@ extension GameLibraryTests {
         #expect(ready.state == .ready && ready.canDelete && ready.planID != nil)
     }
 
-    @Test func preDownloadResumeUsesExactSavedDescriptorsWithoutDiscovery() async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true]) func preDownloadResumeUsesExactSavedDescriptorsWithoutDiscovery(ldiff: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
         for try await event in await f.library.preDownload(game) {
             if case .progress(let downloaded, _, _, _) = event, downloaded > 0 { break }
         }
@@ -1709,8 +1710,8 @@ extension GameLibraryTests {
         #expect(try await restart.preDownloadInfo(game, refresh: false).state == .ready)
     }
 
-    @Test func withdrawnCacheIsDeleteOnlyAndStaleCampaignIsPruned() async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true]) func withdrawnCacheIsDeleteOnlyAndStaleCampaignIsPruned(ldiff: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
         _ = try await libraryCollect(await f.library.preDownload(game))
         try f.advertise(1, enableLdiff: true)
         let withdrawn = try await f.library.preDownloadInfo(game)
@@ -1745,8 +1746,8 @@ extension GameLibraryTests {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0") throws {
-        try advertise(2, enableLdiff: enableLdiff)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false) throws {
+        try advertise(2, enableLdiff: enableLdiff, changedVoices: changedVoices)
         try advertisePatches()
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
@@ -1758,6 +1759,57 @@ private extension LibraryFixture {
 }
 
 extension GameLibraryTests {
+    @Test(arguments: [false, true]) func chunkPreDownloadUsesOnlyDeltaAndInstalledVoices(voice: Bool) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1)
+        let voices: Set<String> = voice ? ["en-us"] : []
+        _ = try await libraryCollect(await f.library.install(game, voices: voices, at: f.install, approved: true))
+        let installed = try await f.store.load(game.id)
+        try f.advertisePreDownload(enableLdiff: false, changedVoices: true)
+        let pieces = ["v2!!!", "edit-2"] + (voice ? ["voice-1-v2"] : [])
+        let ids = Set(pieces.map { md5Library(Data($0.utf8)).hex })
+        let bytes = Int64(pieces.reduce(0) { $0 + rawZstd(Data($1.utf8)).count })
+        let start = f.cdn.requestLog.count
+        let info = try await f.library.preDownloadInfo(game)
+        try #require(info.state == .available)
+        #expect(info.bytes == bytes && info.version == "2.0")
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        let events = try await libraryCollect(await f.library.preDownload(game))
+        #expect(events.last == .phase(.completed))
+        let requests = f.cdn.requestLog.dropFirst(start).map(\.path)
+        #expect(requests.filter { $0.hasPrefix("chunks/") }.sorted() == ids.map { "chunks/" + $0 }.sorted())
+        #expect(!requests.contains { $0.hasSuffix("getPatchBuild") || $0.hasPrefix("diffs/") })
+        let ready = try await f.library.preDownloadInfo(game, refresh: false)
+        #expect(ready.state == .ready && ready.downloaded == bytes)
+        #expect(try await f.store.load(game.id) == installed)
+        #expect(try f.fs.readFile(at: SafeRelativePath("GenshinImpact.exe"), maxBytes: 100) == Data("commonv1!!!".utf8))
+
+        try f.advertise(2, buildID: "released", diffTags: ["1.0"], changedVoices: true)
+        let release = f.cdn.requestLog.count, hashes = Mutex([String: Int]())
+        let update = try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
+            try await libraryCollect(await f.library.update(game, approved: true))
+        }
+        #expect(update.last == .phase(.completed))
+        #expect(hashes.withLock { $0 } == Dictionary(uniqueKeysWithValues: ids.map { ($0, 1) }))
+        #expect(!f.cdn.requestLog.dropFirst(release).contains { $0.path.hasPrefix("chunks/") })
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+        #expect(try await f.store.load(game.id)?.installed?.buildID == "released")
+        if voice {
+            #expect(try f.fs.readFile(at: SafeRelativePath("audio/en1"), maxBytes: 100) == Data("voice-1-v2".utf8))
+        }
+    }
+
+    @Test func chunkPreDownloadRejectsCorruptPayloadWithoutCompressedMD5() async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: false)
+        let id = md5Library(Data("edit-2".utf8)).hex
+        f.cdn.serve("chunks/" + id, data: rawZstd(Data("broken".utf8)))
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
+        let state = try #require(try PreDownloadStore(fs: f.fs).load())
+        #expect(!state.completed && !state.verified.contains(id))
+        #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .paused)
+    }
+
     @Test func releaseDayMovesMatchingContainersAcrossChangedBuildAndPatchIDs() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
         _ = try await libraryCollect(await f.library.preDownload(game))
