@@ -1160,10 +1160,10 @@ private struct LibraryFixture: ~Copyable {
     func assertFiles(_ version: Int, changedFiles: Int = 1) throws {
         for (path, body) in syntheticFiles(version, changedFiles: changedFiles) { #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data(body.utf8)) }
     }
-    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false, reuseVoice: Bool = false) throws {
-        let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
+    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english) throws {
+        let groups = voiceSources.groups
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
-            "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
+            "type": id.hasPrefix("voice") ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
         cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": games.map { game in ["game": ["id": "test", "biz": game.biz],
             "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": "\(version).0", "diff_tags": diffTags, "categories": categories]] }]))
         cdn.serve("hyp/hyp-connect/api/getGameConfigs", data: try jsonData(["launch_configs": games.map { game in ["game": ["id": "test", "biz": game.biz], "installation_dir": "TestGame", "exe_file_name": "GenshinImpact.exe", "enable_ldiff": enableLdiff] }]))
@@ -1173,9 +1173,14 @@ private struct LibraryFixture: ~Copyable {
             var manifest = ProtobufWriter()
             var files = syntheticFiles(version, sharedAcrossFiles: sharedAcrossFiles, changedFiles: changedFiles, changedVoices: changedVoices)
             if reuseVoice { files["data/01"] = "voice-1" }
+            if voiceSources == .independent {
+                files["audio/ja1"] = "japanese-source"
+                if reuseVoice { files["data/02"] = "japanese-source" }
+            }
             for (path, body) in files.sorted(by: { $0.key < $1.key }) {
                 let belongs = id == "base" ? (path == "GenshinImpact.exe" || (path.hasPrefix("data/") && Int(path.suffix(2))! < 10)) :
-                    id == "extra" ? (path == "shared.bin" || (path.hasPrefix("data/") && Int(path.suffix(2))! >= 10)) : (path.hasPrefix("audio/") || path == "shared.bin")
+                    id == "extra" ? (path == "shared.bin" || (path.hasPrefix("data/") && Int(path.suffix(2))! >= 10)) : id == "voice-ja" ? (path == (voiceSources == .shared ? "audio/en1" : "audio/ja1")) :
+                    (path.hasPrefix("audio/en") || path == "shared.bin")
                 if !belongs { continue }
                 let pieces: [String]
                 if sharedAcrossFiles && (path == "data/01" || path == "data/02") { pieces = ["common", String(body.dropFirst(6))] }
@@ -1790,13 +1795,21 @@ extension GameLibraryTests {
     }
 }
 
+private enum FixtureVoiceSources: Sendable {
+    case english, shared, independent
+
+    var groups: [(String, String)] {
+        [("base", "game"), ("extra", "extra"), ("voice", "en-us")] + (self == .english ? [] : [("voice-ja", "ja-jp")])
+    }
+}
+
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false) throws {
-        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english) throws {
+        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice, voiceSources: voiceSources)
         if enableLdiff { try advertisePatches() }
-        let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
+        let groups = voiceSources.groups
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
-            "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
+            "type": id.hasPrefix("voice") ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
         cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": [["game": ["id": edition.gameID, "biz": edition.biz],
             "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": mainTag, "categories": categories],
             "pre_download": ["package_id": "public-package", "password": "public-selector", "branch": "pre_download", "tag": target, "diff_tags": diffTags, "categories": categories]]]]))
@@ -2008,6 +2021,29 @@ extension GameLibraryTests {
         #expect(try f.fs.size(at: cache.part(gameObject)) == gameObject.transferSize)
         #expect(try f.fs.size(at: cache.part(voiceObject)) == nil)
         #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .ready)
+    }
+
+    @Test(arguments: [FixtureVoiceSources.shared, .independent])
+    fileprivate func removingVoiceKeepsCacheWhileEveryLocalSourceHasAnOwner(sources: FixtureVoiceSources) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1, voiceSources: sources)
+        _ = try await libraryCollect(await f.library.install(game, voices: ["en-us", "ja-jp"], at: f.install, approved: true))
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: sources)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .ready)
+        _ = try await libraryCollect(await f.library.setVoices(game, ["ja-jp"]))
+        let afterRemoval = try await f.library.preDownloadInfo(game, refresh: false)
+        #expect(afterRemoval.state == (sources == .shared ? .ready : .unavailable))
+        if sources == .shared {
+            #expect(try f.fs.readFile(at: SafeRelativePath("audio/en1"), maxBytes: 100) == Data("voice-1".utf8))
+            _ = try await libraryCollect(await f.library.setVoices(game, []))
+            #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .unavailable)
+        }
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.resumePreDownload(game)) }
+        #expect(try await f.library.preDownloadInfo(game).state == .paused)
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.resumePreDownload(game))
+        #expect(f.cdn.requestLog.dropFirst(start).map(\.path) == ["chunks/" + md5Library(Data("voice-1".utf8)).hex])
     }
 
     @Test func removingLocalVoiceSourceRequiresFreshChunkPlan() async throws {

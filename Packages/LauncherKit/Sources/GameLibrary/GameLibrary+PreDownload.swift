@@ -213,20 +213,20 @@ extension GameLibrary {
         }
         let changed = Dictionary(uniqueKeysWithValues: delta.files.map { ($0.path, $0) })
         let categories = try target.map { entry in
-            var ids = Set<String>(), voices = Set<String>()
+            var ids = Set<String>(), ownerGroups = Set<Set<String>>()
             for file in entry.manifest.files {
                 try Task.checkCancellation()
                 for chunk in file.chunks where needed.contains(chunk.id) { ids.insert(chunk.id) }
                 if let task = changed[file.path] {
                     for extent in task.extents {
-                        if case .local(let source, _) = extent.source, let owners = sourceVoices[source] { voices.formUnion(owners) }
+                        if case .local(let source, _) = extent.source, let owners = sourceVoices[source] { ownerGroups.insert(owners) }
                     }
                 } else if let owners = sourceVoices[file.path] {
-                    voices.formUnion(owners) // The delta retains the existing whole file.
+                    ownerGroups.insert(owners) // The delta retains the existing whole file.
                 }
             }
             return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted(),
-                localSourceVoices: voices.sorted())
+                localSourceOwnerGroups: ownerGroups.map { $0.sorted() })
         }
         return try PreDownloadPlan(edition: game.id, region: game.region, installation: installation, sourceTag: installed.tag,
             targetTag: full.tag, buildID: full.buildID, patchID: nil, kind: .chunks, categories: categories, voices: installed.voices, containers: objects)

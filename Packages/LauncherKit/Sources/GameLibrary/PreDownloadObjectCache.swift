@@ -81,12 +81,11 @@ extension PreDownloadStore {
         let voices = Set(state.plan.voices).intersection(installed.voices)
         guard categories != state.plan.categories || voices != Set(state.plan.voices) else { return }
         let old = state.plan
-        let removed = Set(old.voices).subtracting(voices)
-        let needsDiscovery = old.kind == .chunks && !removed.isEmpty && categories.contains { category in
-            category.localSourceVoices.map { !removed.isDisjoint(with: $0) } ?? true
-        }
-        for index in categories.indices {
-            categories[index].localSourceVoices?.removeAll(where: removed.contains)
+        var needsDiscovery = false
+        if old.kind == .chunks && voices.count < old.voices.count {
+            for index in categories.indices {
+                if !categories[index].retainSourceOwners(in: voices) { needsDiscovery = true }
+            }
         }
         let plan = try PreDownloadPlan(edition: old.edition, region: old.region, installation: old.installation, sourceTag: old.sourceTag,
             targetTag: old.targetTag, buildID: old.buildID, patchID: old.patchID, kind: old.kind, categories: categories, voices: voices,

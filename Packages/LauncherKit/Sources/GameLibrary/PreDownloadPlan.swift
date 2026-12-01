@@ -9,8 +9,26 @@ struct PreDownloadCategory: Codable, Sendable, Hashable {
     let id: String
     let matchingField: String
     let containers: [String]
-    // Nil on older plans whose local sources were not recorded.
+    // Older chunk plans recorded the union of all owners, or no provenance.
     var localSourceVoices: [String]? = nil
+    // Each reused source path needs at least one of its voice owners.
+    var localSourceOwnerGroups: [[String]]? = nil
+
+    static func canonicalGroups(_ groups: [[String]]) -> [[String]] {
+        Set(groups.map { Set($0).sorted() }).sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    /// Called only after voice removal. Return whether every required source survives.
+    mutating func retainSourceOwners(in voices: Set<String>) -> Bool {
+        if let groups = localSourceOwnerGroups {
+            let surviving = groups.map { $0.filter(voices.contains) }
+            localSourceOwnerGroups = Self.canonicalGroups(surviving.filter { !$0.isEmpty })
+            return !surviving.contains(where: \.isEmpty)
+        }
+        guard let legacy = localSourceVoices else { return false }
+        localSourceVoices = legacy.filter(voices.contains)
+        return localSourceVoices == legacy
+    }
 }
 struct PreDownloadContainer: Codable, Sendable, Hashable {
     let rawID: String
@@ -39,7 +57,11 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
         self.deliveryKind = kind == .patch ? nil : kind
         self.edition = edition; self.region = region; self.installation = installation
         self.sourceTag = sourceTag; self.targetTag = targetTag; self.buildID = buildID; self.patchID = patchID
-        self.categories = categories.map { PreDownloadCategory(id: $0.id, matchingField: $0.matchingField, containers: $0.containers.sorted(), localSourceVoices: $0.localSourceVoices?.sorted()) }.sorted { $0.id < $1.id }
+        self.categories = categories.map {
+            PreDownloadCategory(id: $0.id, matchingField: $0.matchingField, containers: $0.containers.sorted(),
+                localSourceVoices: $0.localSourceVoices?.sorted(),
+                localSourceOwnerGroups: $0.localSourceOwnerGroups.map(PreDownloadCategory.canonicalGroups))
+        }.sorted { $0.id < $1.id }
         self.voices = voices.sorted(); self.containers = containers
         try validate()
     }
@@ -66,6 +88,11 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
             if let sources = category.localSourceVoices {
                 guard kind == .chunks, sources.count <= 32, sources == sources.sorted(),
                     Set(sources).isSubset(of: voices) else { throw LauncherError.io("invalid pre-download voice sources") }
+            }
+            if let groups = category.localSourceOwnerGroups {
+                guard kind == .chunks, category.localSourceVoices == nil,
+                    groups.allSatisfy({ !$0.isEmpty && $0.count <= voices.count && Set($0).isSubset(of: voices) }),
+                    groups == PreDownloadCategory.canonicalGroups(groups) else { throw LauncherError.io("invalid pre-download source owners") }
             }
             referenced.formUnion(category.containers)
         }

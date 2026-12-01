@@ -35,6 +35,20 @@ import TestSupport
         #expect(try fs.size(at: cache.part(object)) == nil)
     }
 
+    @Test func voiceSourceEncodingPreservesOlderDescriptorsAndCanonicalizesGroups() throws {
+        let legacyJSON = Data(#"{"id":"game","matchingField":"game","containers":[],"localSourceVoices":["en-us","ja-jp"]}"#.utf8)
+        var legacy = try JSONDecoder().decode(PreDownloadCategory.self, from: legacyJSON)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let canonical = try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: legacyJSON), options: [.sortedKeys])
+        #expect(try encoder.encode(legacy) == canonical)
+        let survives = legacy.retainSourceOwners(in: ["en-us"])
+        #expect(!survives)
+        #expect(legacy.localSourceVoices == ["en-us"])
+        let groups = [["ja-jp", "en-us"], ["en-us"], ["en-us", "ja-jp"]]
+        #expect(PreDownloadCategory.canonicalGroups(groups) == [["en-us"], ["en-us", "ja-jp"]])
+    }
+
     @Test func descriptorIdentityIsCanonicalAndChangesWithSelectors() throws {
         let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
         let a = try cachePlan(fs: fs), b = try cachePlan(fs: fs, build: "promoted")
