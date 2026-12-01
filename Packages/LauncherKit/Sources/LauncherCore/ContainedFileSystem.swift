@@ -1642,32 +1642,54 @@ extension ContainedFileSystem {
 }
 
 extension ContainedFileSystem {
-    /// Only the identity-verified, discarded side of a move may have its directory
-    /// permissions relaxed. The authoritative source/destination is never changed.
-    package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
-        func empty(_ descriptor: Int32, depth: Int, budget: inout Int) throws {
-            try checkAvailability()
-            guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
-            var info = stat()
-            guard fstat(descriptor, &info) == 0, fchmod(descriptor, info.st_mode & 0o7777 | 0o700) == 0 else {
-                throw LauncherError.fileSystemFailure("Cannot prepare discarded move directory")
+    /// Removes an owned leaf of any type. Directories are opened without
+    /// following links, and removal streams their children under the pinned parent.
+    package func removeOwnedItem(at path: SafeRelativePath) throws {
+        guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return }
+        defer { close(parent) }
+        let name = path.components.last!
+        if let info = try entry(name, parent: parent) {
+            let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+            if isDirectory {
+                let child = openat(parent, name, Self.directoryFlags)
+                guard child >= 0 else { throw accessError("owned directory") }
+                defer { close(child) }
+                try emptyDiscardedDirectory(child, depth: 0, checkAvailability: { try Task.checkCancellation() })
             }
-            for name in try names(in: descriptor, budget: &budget) {
-                try checkAvailability()
-                guard let childInfo = try entry(name, parent: descriptor) else { continue }
-                if childInfo.st_mode & S_IFMT == S_IFDIR {
-                    let child = openat(descriptor, name, Self.directoryFlags)
-                    guard child >= 0 else { throw accessError("move cleanup") }
-                    defer { close(child) }
-                    try empty(child, depth: depth + 1, budget: &budget)
-                    try fileOps.unlink(name, in: descriptor, isDirectory: true)
-                } else { try fileOps.unlink(name, in: descriptor, isDirectory: false) }
-            }
-            try synchronize(descriptor)
+            try fileOps.unlink(name, in: parent, isDirectory: isDirectory)
         }
+        try synchronize(parent)
+    }
+
+    /// Permissions may be relaxed only after the caller establishes ownership
+    /// and decides to discard the directory. Symbolic links are unlinked as leaves.
+    private func emptyDiscardedDirectory(_ descriptor: Int32, depth: Int, checkAvailability: () throws -> Void) throws {
+        try checkAvailability()
+        guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, fchmod(descriptor, info.st_mode & 0o7777 | 0o700) == 0 else {
+            throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
+        }
+        try visitRawNames(in: descriptor) { bytes in
+            try checkAvailability()
+            guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
+            guard let childInfo = try entry(name, parent: descriptor) else { return true }
+            let isDirectory = childInfo.st_mode & S_IFMT == S_IFDIR
+            if isDirectory {
+                let child = openat(descriptor, name, Self.directoryFlags)
+                guard child >= 0 else { throw accessError("discarded directory") }
+                defer { close(child) }
+                try emptyDiscardedDirectory(child, depth: depth + 1, checkAvailability: checkAvailability)
+            }
+            try fileOps.unlink(name, in: descriptor, isDirectory: isDirectory)
+            return true
+        }
+        try synchronize(descriptor)
+    }
+
+    package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
         guard pinnedRoot != nil else { throw LauncherError.io("Move root is not pinned") }
-        var budget = Self.entryLimit
-        try withRootDirectoryDescriptor { try empty($0, depth: 0, budget: &budget) }
+        try withRootDirectoryDescriptor { try emptyDiscardedDirectory($0, depth: 0, checkAvailability: checkAvailability) }
         try checkAvailability()
         try removePinnedRoot(onlyIfEmpty: true)
     }

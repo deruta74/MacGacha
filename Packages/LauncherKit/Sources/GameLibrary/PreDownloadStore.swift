@@ -82,20 +82,18 @@ struct PreDownloadStore: Sendable {
         try fs.pruneFlatDirectory(at: Self.objects, keeping: keep)
     }
     func remove() throws {
-        guard try fs.itemType(at: Self.directory) != nil else { return }
-        try fs.writeAtomically(Data([1]), to: Self.deleting)
-        // Retire resumability durably before an unordered recursive walk can
-        // unlink the tombstone. Absence of state also identifies partial cleanup.
-        try fs.removeFile(at: Self.statePath)
-        if try fs.itemType(at: Self.objects, allowingLeafSymlink: true) == .directory {
-            try fs.pruneFlatDirectory(at: Self.objects, keeping: [])
+        guard let type = try fs.itemType(at: Self.directory, allowingLeafSymlink: true) else { return }
+        if type == .directory {
+            // Retire resumability durably first. A missing state also identifies
+            // interrupted deletion, including stores with a malformed tombstone.
+            try fs.removeOwnedItem(at: Self.statePath)
         }
-        try fs.removeItem(at: Self.directory)
-        try fs.synchronizeParentDirectory(of: Self.directory)
+        try fs.removeOwnedItem(at: Self.directory)
     }
     func finishDeletion() throws {
-        if try fs.size(at: Self.deleting) != nil ||
-            (fs.itemType(at: Self.directory) != nil && fs.itemType(at: Self.statePath) == nil) { try remove() }
+        guard let type = try fs.itemType(at: Self.directory, allowingLeafSymlink: true) else { return }
+        if try type != .directory || fs.itemType(at: Self.deleting, allowingLeafSymlink: true) != nil
+            || fs.itemType(at: Self.statePath, allowingLeafSymlink: true) != .regularFile { try remove() }
     }
 }
 

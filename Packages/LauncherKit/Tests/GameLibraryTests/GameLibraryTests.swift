@@ -1918,6 +1918,41 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
+    @Test(arguments: ["state-directory", "state-link", "marker-directory", "root-link", "root-file"], [false, true])
+    func malformedCacheCanBeDeletedOrUninstalled(damage: String, uninstall: Bool) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: false)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let outside = f.base.appendingPathComponent("outside"), fm = FileManager.default
+        try fm.createDirectory(at: outside, withIntermediateDirectories: false)
+        let sentinel = outside.appendingPathComponent("keep")
+        try Data([42]).write(to: sentinel)
+        let path: SafeRelativePath
+        switch damage {
+        case "root-file", "root-link": path = PreDownloadStore.directory
+        case "marker-directory": path = try SafeRelativePath(".macgacha-predownload/deleting")
+        default: path = PreDownloadStore.statePath
+        }
+        try f.fs.removeItem(at: path)
+        if damage.hasSuffix("link") {
+            try fm.createSymbolicLink(at: path.resolved(against: f.install), withDestinationURL: outside)
+        } else if damage == "root-file" {
+            try f.fs.writeAtomically(Data([1]), to: path)
+        } else {
+            try f.fs.createDirectory(at: path)
+            try fm.createSymbolicLink(at: path.resolved(against: f.install).appendingPathComponent("link"), withDestinationURL: outside)
+        }
+        if uninstall {
+            try await f.library.uninstall(game)
+            #expect(try await f.store.load(game.id) == nil)
+        } else {
+            try await f.library.deletePreDownload(game)
+            #expect(try f.fs.itemType(at: PreDownloadStore.directory, allowingLeafSymlink: true) == nil)
+            try f.assertFiles(1)
+        }
+        #expect(try Data(contentsOf: sentinel) == Data([42]))
+    }
+
     @Test(arguments: [false, true]) func uninstallRemovesPreDownloadIncludingAdoptedInstall(adopted: Bool) async throws {
         let f = try LibraryFixture(); try f.advertise(1)
         if adopted {
