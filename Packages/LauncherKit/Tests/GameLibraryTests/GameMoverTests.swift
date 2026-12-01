@@ -271,6 +271,36 @@ import TestSupport
         #expect(try Data(contentsOf: f.final.appendingPathComponent("game.bin")) == Data("game bytes".utf8))
     }
 
+    @Test func largeFlatChunkCacheSurvivesMoveAndDeletion() async throws {
+        let root = try TempDir(), f = try MoveFixture(root: root.url)
+        try await f.save()
+        let fs = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: fs)
+        let plan = try cachePlan(fs: fs, chunk: true)
+        var state = try cache.replace(plan)
+        let object = try #require(plan.containers.values.first).object
+        try fs.writeAtomically(rawZstd(Data("cache".utf8)), to: cache.part(object))
+        state.verified = [object.id]; state.completed = true; try cache.save(state)
+
+        // Leftover parts are legal after interrupted replacement. Cross the real
+        // filesystem walk limit without creating a campaign-sized JSON fixture.
+        let directory = f.source.appendingPathComponent(".macgacha-predownload/objects")
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        for index in 0..<100_001 {
+            let child = openat(fd, String(index), O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            guard child >= 0 else { throw POSIXError(.EIO) }
+            close(child)
+        }
+        #expect(try cache.load() == state)
+        #expect(throws: LauncherError.self) { try fs.inspectTree() }
+        try await f.mover(crossVolume: false).move(f.game, to: f.destination)
+        let target = try ContainedFileSystem(root: f.final), moved = try PreDownloadStore(fs: target)
+        #expect(try moved.load() == state)
+        try moved.remove()
+        #expect(try target.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
     @Test(arguments: [false, true], [false, true]) func predownloadRemainsLoadableAndResumable(crossVolume: Bool, chunk: Bool) async throws {
         let temp = try TempDir(), f = try MoveFixture(root: temp.url)
         try await f.save()

@@ -10,7 +10,7 @@ struct PreDownloadStore: Sendable {
     static let directory = try! SafeRelativePath(".macgacha-predownload")
     static let statePath = try! SafeRelativePath(".macgacha-predownload/state.json")
     private static let deleting = try! SafeRelativePath(".macgacha-predownload/deleting")
-    private static let objects = try! SafeRelativePath(".macgacha-predownload/objects")
+    static let objects = try! SafeRelativePath(".macgacha-predownload/objects")
     let fs: ContainedFileSystem
     init(fs: ContainedFileSystem) throws { self.fs = try fs.pinRoot() }
     func part(_ object: ChunkObject) throws -> SafeRelativePath {

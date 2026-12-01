@@ -632,13 +632,14 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// hard links with names outside this tree are refused by default. Owned runtime
     /// mirrors may explicitly allow them; untrusted archive/import callers must not.
     /// Bounded like other tree operations.
-    package func inspectTree(at path: SafeRelativePath? = nil, allowingExternalHardLinks: Bool = false) throws -> [TreeEntry] {
+    package func inspectTree(at path: SafeRelativePath? = nil, allowingExternalHardLinks: Bool = false,
+        flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil) throws -> [TreeEntry] {
         guard let fd = try directory(path?.components ?? [], create: false) else { throw LauncherError.io("Directory is missing") }
         defer { close(fd) }
         var budget = Self.entryLimit
         var result: [TreeEntry] = []
         var hardlinks: [String: (count: Int, expected: Int)] = [:]
-        try walkTree(fd, prefix: [], depth: 0, budget: &budget) { parent, name, components, info in
+        try walkTree(fd, prefix: [], depth: 0, budget: &budget, flatDirectoryAllowance: flatDirectoryAllowance) { parent, name, components, info in
             let relative = try SafeRelativePath(components.joined(separator: "/"))
             let type = info.st_mode & S_IFMT
             var target: String?
@@ -840,9 +841,19 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func walkTree(_ fd: Int32, prefix: [String], depth: Int, budget: inout Int,
+        flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil,
         visit: (Int32, String, [String], stat) throws -> Void) throws {
         guard depth < 128 else { throw LauncherError.io("Directory depth exceeds limit") }
-        for name in try names(in: fd, budget: &budget) {
+        // Only immediate names at the designated path use this separate budget.
+        // All descendants still traverse with the ordinary shared tree limit.
+        let children: [String]
+        if let allowance = flatDirectoryAllowance, prefix == allowance.path.components {
+            var flatBudget = allowance.limit
+            children = try names(in: fd, budget: &flatBudget)
+        } else {
+            children = try names(in: fd, budget: &budget)
+        }
+        for name in children {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             guard let info = try entry(name, parent: fd) else { throw LauncherError.io("Tree entry disappeared") }
             let components = prefix + [name]
@@ -851,7 +862,8 @@ public struct ContainedFileSystem: Sendable, Hashable {
                 let child = openat(fd, name, Self.directoryFlags)
                 guard child >= 0 else { throw accessError(name) }
                 defer { close(child) }
-                try walkTree(child, prefix: components, depth: depth + 1, budget: &budget, visit: visit)
+                try walkTree(child, prefix: components, depth: depth + 1, budget: &budget,
+                    flatDirectoryAllowance: flatDirectoryAllowance, visit: visit)
             }
         }
     }

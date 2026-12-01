@@ -56,7 +56,7 @@ public struct GameMover: Sendable {
                 throw LauncherError.io("Move destination exists")
             }
             try requireNoRecovery(game.id, record: record, source: source)
-            let entries = try source.inspectTree(allowingExternalHardLinks: true)
+            let entries = try inspectMoveTree(source)
             try validateLinks(entries)
             let cache = try PreDownloadStore(fs: source).load()
             let sourceParent = try ContainedFileSystem(root: record.installPath.deletingLastPathComponent(), fileOps: fileOps).pinRoot()
@@ -317,6 +317,12 @@ private extension GameMover {
         try destination.synchronizeParentDirectory(of: SafeRelativePath(journal.destination.lastPathComponent))
     }
 
+    func inspectMoveTree(_ source: ContainedFileSystem) throws -> [ContainedFileSystem.TreeEntry] {
+        // Each descriptor can own a verified payload and a partial transfer.
+        try source.inspectTree(allowingExternalHardLinks: true,
+            flatDirectoryAllowance: (PreDownloadStore.objects, 2 * InstallPlan.maximumObjects))
+    }
+
     func validateLinks(_ entries: [ContainedFileSystem.TreeEntry]) throws {
         let links = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in entry.linkTarget.map { (entry.path.description, $0) } })
         for entry in entries where entry.linkTarget != nil {
@@ -360,7 +366,7 @@ private extension GameMover {
     func verify(_ entries: [ContainedFileSystem.TreeEntry], source: ContainedFileSystem, target: ContainedFileSystem,
         original: URL, destination: URL, progress: @Sendable (OperationEvent) -> Void) throws {
         // A fresh snapshot also catches files added or removed during the copy.
-        let after = try source.inspectTree(allowingExternalHardLinks: true)
+        let after = try inspectMoveTree(source)
         guard entries.map(\.path) == after.map(\.path), entries.map(\.linkTarget) == after.map(\.linkTarget) else {
             throw LauncherError.io("Move source changed")
         }
