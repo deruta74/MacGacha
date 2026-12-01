@@ -501,7 +501,10 @@ final class AppModel {
         } else { state.timing = nil }
         games[id] = state
     }
-    func setGameRecord(_ id: String, _ record: GameRecord?) { gameRecords[id] = record }
+    func setGameRecord(_ id: String, _ record: GameRecord?) {
+        gameRecords[id] = record
+        if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
+    }
     func setRosetta(_ status: RosettaStatus) { rosetta = status }
     func setRosettaInstallInProgress(_ inProgress: Bool) { rosettaInstallInProgress = inProgress }
     func setArtCacheState(_ state: ArtCacheState, in region: Region) {

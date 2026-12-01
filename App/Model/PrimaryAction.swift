@@ -64,13 +64,14 @@ enum PrimaryAction: Sendable, Equatable {
         case nil: break
         }
         switch state.status {
+        case .unknown: return .preparing
         case .locationUnavailable: return .locationUnavailable
         case .notInstalled: return .install
         case .paused: return .resume
         case .uninstallPaused: return .finishUninstall
         case .updateAvailable(_, let to): return .update(to: to)
         case .installed where rosetta == .missing: return .needsRosetta
-        case .installed, .unknown: return runtimesReady && !missingComponents ? .play : .setUpRuntimes
+        case .installed: return runtimesReady && !missingComponents ? .play : .setUpRuntimes
         }
     }
 }

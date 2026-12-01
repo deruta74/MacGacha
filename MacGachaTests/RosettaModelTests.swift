@@ -24,6 +24,8 @@ import RuntimeManager
 
     @Test func playRefreshesAndRefusesMissingRosetta() async throws {
         let probe = ModelRosettaProbe(.missing), model = fixture(probe)
+        let records = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1"))])
+        model.setGameRecord("genshin", try await records.record("genshin"))
         #expect(model.rosetta == .unknown)
         model.play("genshin")
         await model.launchTasks["genshin"]?.value

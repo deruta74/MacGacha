@@ -202,6 +202,8 @@ struct AppModelLaunchTests {
 
     @Test func frameRateNoteDoesNotFailLaunchAndClearsOnNextPlay() async throws {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
+        let records = PreviewGameServices(states: ["starrail": GameState(status: .installed(tag: "1"))])
+        fixture.model.setGameRecord("starrail", try await records.record("starrail"))
         fixture.model.launchStates["starrail"] = .running
         await fixture.model.handleLaunch(.note(.starRailSettingsMissing), id: "starrail")
         #expect(fixture.model.launchNotes["starrail"] == .starRailSettingsMissing)
@@ -505,6 +507,8 @@ struct AppModelLaunchTests {
 
     @Test func startupFindingAnotherLiveGameClearsAbandonedPlayState() async throws {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
+        let records = PreviewGameServices(states: ["zzz": GameState(status: .installed(tag: "1"))])
+        fixture.model.setGameRecord("zzz", try await records.record("zzz"))
         await fixture.services.setSession(try fixture.session(state: .running))
         fixture.model.play("zzz")
         let requested = fixture.model.launchTasks["zzz"]
@@ -909,6 +913,10 @@ extension AppModelLaunchTests {
         let gate = LaunchStartupGate(), services = LaunchModelServices(gate: gate)
         let model = AppModel(paths: f.paths, manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(),
             defaults: nil, launchServices: services)
+        let records = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1")),
+            "zzz": GameState(status: .installed(tag: "1"))])
+        model.setGameRecord("genshin", try await records.record("genshin"))
+        model.setGameRecord("zzz", try await records.record("zzz"))
         model.play("genshin")
         #expect(model.launchSlotOwner == "genshin")
         #expect(model.liveSessionGameName == String(localized: "Genshin Impact"))
@@ -923,8 +931,11 @@ extension AppModelLaunchTests {
             #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
         }
         #expect(asked)
+        // A refresh can remove the cached installation during preparation.
+        model.setGameRecord("genshin", nil)
         await gate.release(); await model.launchTasks["genshin"]?.value
-        // No record means preflight fails with no child and releases the reservation.
+        #expect(model.launchState(for: "genshin") == nil)
+        #expect(model.launchFailures["genshin"] == nil)
         #expect(model.launchSlotOwner == nil); #expect(model.liveSessionGameName == nil)
         await services.setSession(try f.session(state: .recoveryPending)); await services.setEnded(true)
         await model.handleLaunch(.ended(normal: true), id: "genshin")

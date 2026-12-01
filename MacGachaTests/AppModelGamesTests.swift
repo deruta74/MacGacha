@@ -16,6 +16,76 @@ import Launch
 
 @Suite(.serialized) @MainActor
 struct AppModelGamesTests {
+    @Test(arguments: [false, true])
+    func playWithoutInstalledBuildIsRefusedQuietly(hasUnfinishedRecord: Bool) async throws {
+        let launches = LocationLaunchSpy()
+        let (model, fake, _) = try gameFixture(launches: launches)
+        let id = "genshin"
+        if hasUnfinishedRecord {
+            fake.setStatus(.paused(.install), for: id)
+            var record = try #require(try await fake.record(id))
+            record.pending = PendingOperation(kind: .install, planID: try SafeIdentifier("pending-install"),
+                planDigest: try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)), target: try #require(record.installed))
+            record.installed = nil
+            fake.setRecord(record, for: id)
+        }
+        await model.refreshGames()
+        #expect((model.gameRecord(id) != nil) == hasUnfinishedRecord)
+        model.play(id)
+        #expect(model.launchTasks[id] == nil)
+        await model.launchTasks[id]?.value
+        #expect(model.launchState(for: id) == nil)
+        #expect(model.launchFailures[id] == nil)
+        #expect(model.launchSlotOwner == nil)
+        #expect(model.lastError == nil)
+        #expect(launches.count == 0)
+    }
+
+    @Test func installClearsOnlyThatEditionsLaunchFailureAtStart() async throws {
+        let (model, fake, _) = try gameFixture(); defer { fake.finish() }
+        await model.refreshGames()
+        let diagnosis = LaunchDiagnosis(reason: .unknown, previous: nil, attempted: nil)
+        let failure = LaunchFailure(stage: .preflight, message: "Test failure", logURL: nil,
+            unverifiedBuild: false, diagnosis: diagnosis)
+        await model.handleLaunch(.failed(failure), id: "genshin")
+        await model.handleLaunch(.failed(failure), id: "starrail")
+        #expect(model.hasLaunchDetails("genshin"))
+        #expect(model.launchFailures["genshin"] != nil)
+
+        model.installGame("genshin", voices: [], at: gameLocation, approved: false)
+        let operation = try #require(model.gameTask)
+        #expect(model.launchState(for: "genshin") == nil)
+        #expect(model.launchFailures["genshin"] == nil)
+        #expect(!model.hasLaunchDetails("genshin"))
+        #expect(model.hasLaunchDetails("starrail"))
+        model.pauseGame("genshin")
+        await operation.value
+    }
+
+    @Test func installedFailureSurvivesRefreshUntilTheRecordDisappears() async throws {
+        let (model, fake, _) = try gameFixture()
+        let id = "genshin"
+        fake.setStatus(.installed(tag: "1.0"), for: id)
+        await model.refreshGames()
+        let failure = LaunchFailure(stage: .preflight, message: "Test failure", logURL: nil,
+            unverifiedBuild: false, diagnosis: LaunchDiagnosis(reason: .unknown, previous: nil, attempted: nil))
+        await model.handleLaunch(.failed(failure), id: id)
+        let failedState = try #require(model.launchState(for: id))
+
+        model.gameLastRefresh = [:]
+        await model.refreshGames()
+        #expect(model.launchState(for: id) == failedState)
+        #expect(model.hasLaunchDetails(id))
+
+        fake.setStatus(.notInstalled, for: id)
+        model.gameLastRefresh = [:]
+        await model.refreshGames()
+        #expect(model.gameRecord(id) == nil)
+        #expect(model.launchState(for: id) == nil)
+        #expect(model.launchFailures[id] == nil)
+        #expect(!model.hasLaunchDetails(id))
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: ["install", "update"], [false, true])
     func playDuringInitialResolutionPreservesExactUserRequest(action: String, changedSource: Bool) async throws {
         let gate = GameReadGate(), fake = FakeGameServices(startGate: gate)

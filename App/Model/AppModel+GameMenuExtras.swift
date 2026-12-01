@@ -87,8 +87,8 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func canPlayFromDock(_ id: String) -> Bool {
-        guard visibleGames.contains(where: { $0.id == id }), let state = games[id], gameRecords[id]?.installed != nil,
-            gameRecords[id]?.uninstalling == false, !isStarting, launchStartupError == nil,
+        guard visibleGames.contains(where: { $0.id == id }), let state = games[id], installedRecordForPlay(id) != nil,
+            !isStarting, launchStartupError == nil,
             prefixResetGame == nil, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
             !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
             canPlayAlongsideGameOperation(id) else { return false }

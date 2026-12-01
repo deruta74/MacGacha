@@ -106,6 +106,7 @@ private struct GameSnapshot: Sendable {
     let record: GameRecord?
     var error: LauncherError? = nil
     var sandbox: Result<SandboxState?, LauncherError> = .success(nil)
+    var recordReadFailed = false
 }
 @concurrent private func readSandbox(_ services: any GameServices, id: String, status: GameStatus, record: GameRecord?) async -> Result<SandboxState?, LauncherError> {
     guard record?.installed != nil else { return .success(nil) }
@@ -129,8 +130,7 @@ private struct GameSnapshot: Sendable {
     if draining {
         do { try await services.waitUntilIdle(id) }
         catch {
-            let error = launcherError(error)
-            return GameSnapshot(status: await services.status(id), record: try? await services.record(id), error: error, sandbox: .failure(error))
+            return await readGameAfterError(services, id: id, status: await services.status(id), error: launcherError(error))
         }
     }
     let status = await services.status(id)
@@ -138,7 +138,7 @@ private struct GameSnapshot: Sendable {
         return try await readGameDetails(services, id: id, status: status)
     } catch {
         let error = launcherError(error)
-        return GameSnapshot(status: status, record: nil, error: error, sandbox: .failure(error))
+        return GameSnapshot(status: status, record: nil, error: error, sandbox: .failure(error), recordReadFailed: true)
     }
 }
 
@@ -156,8 +156,16 @@ private struct GameSnapshot: Sendable {
         else { sandbox = .failure(.cancelled) }
         return GameSnapshot(status: status, record: record, sandbox: sandbox)
     } catch {
-        let error = launcherError(error)
-        return GameSnapshot(status: previousStatus, record: try? await services.record(id), error: error, sandbox: .failure(error))
+        return await readGameAfterError(services, id: id, status: previousStatus, error: launcherError(error))
+    }
+}
+
+@concurrent private func readGameAfterError(_ services: any GameServices, id: String, status: GameStatus, error operationError: LauncherError) async -> GameSnapshot {
+    do {
+        let record = try await services.record(id)
+        return GameSnapshot(status: status, record: record, error: operationError, sandbox: .failure(operationError))
+    } catch {
+        return GameSnapshot(status: status, record: nil, error: operationError, sandbox: .failure(operationError), recordReadFailed: true)
     }
 }
 
@@ -264,8 +272,8 @@ private struct GameSnapshot: Sendable {
         }
         guard !Task.isCancelled else { return }
         for (id, record, error) in records where gameRevisions[id] == revisions[id] {
-            setGameRecord(id, record)
             if let error { show(error) }
+            else { setGameRecord(id, record) }
         }
     }
 
@@ -417,6 +425,10 @@ private struct GameSnapshot: Sendable {
         let destination: URL? = if case .move(let folder) = request { folder } else { nil }
         guard let token = reserveGame(id, activity: request.isUninstall ? .working(.deleting, fraction: nil, bytesPerSecond: nil) : .resolving,
             kind: request.activity(record: gameRecords[id]), isVerification: { if case .verify = request { true } else { false } }(), isUninstall: request.isUninstall, installPath: request.installPath ?? gameRecords[id]?.installPath, isMoving: request.isMoving, isSandbox: request.isSandbox, automaticSandboxVersion: request.automaticSandboxVersion, moveDestination: destination, notificationCompletion: request.notificationCompletion(record: gameRecords[id]), isDownload: request.isDownload(record: gameRecords[id]), unplannedDownload: request.unplannedDownload(record: gameRecords[id]), queued: queued) else { return nil }
+        switch request {
+        case .install, .update, .resume, .verify, .uninstall, .move: clearLaunchFailure(id)
+        default: break
+        }
         previousPreDownload?.cancel()
         let services = gameServices, startup = ensureGameStartup()
         let queueOwner = updateQueue.entries.first(where: { $0.id == id })?.ownershipID
@@ -643,9 +655,10 @@ private struct GameSnapshot: Sendable {
     }
 
     private func applyGame(_ snapshot: GameSnapshot, id: String, activity: GameActivity?, reportError: Bool = true) {
-        setGameRecord(id, snapshot.record)
+        // A failed read cannot confirm that an installation has disappeared.
+        if !snapshot.recordReadFailed { setGameRecord(id, snapshot.record) }
         if case .success(let state) = snapshot.sandbox { sandboxStates[id] = state }
-        if snapshot.record?.installed == nil {
+        if gameRecords[id]?.installed == nil {
             preDownloadRevisions[id] = UUID()
             preDownloads[id] = nil
         }

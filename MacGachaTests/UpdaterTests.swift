@@ -106,6 +106,8 @@ import RuntimeManager
         let updater = FakeAppUpdater(), services = FakeRuntimeServices()
         let model = AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/updates")),
             manifest: try await BundledRuntimeManifest.load(), services: services, defaults: nil, updater: updater)
+        let records = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1"))])
+        model.setGameRecord("genshin", try await records.record("genshin"))
         updater.isInstallingUpdate = true
         let actions: [() -> Void] = [
             { model.play("genshin") }, { model.verifyGame("genshin") },
