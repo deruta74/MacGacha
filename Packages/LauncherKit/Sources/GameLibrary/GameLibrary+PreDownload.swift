@@ -199,13 +199,31 @@ extension GameLibrary {
         // extents contribute to the campaign size and transfer descriptors.
         let needed = InstallPlan.primaryObjectIDs(in: delta.files)
         let objects = delta.objects.filter { needed.contains($0.key) }.mapValues { PreDownloadContainer(rawID: $0.id, object: $0) }
+        // A file shared with a base category survives voice removal. Only
+        // paths owned exclusively by voice categories can invalidate local reuse.
+        var sourceVoices: [SafeRelativePath: Set<String>] = [:]
+        for entry in installedCategories where installed.voices.contains(entry.category.matchingField) {
+            for file in entry.manifest.files { sourceVoices[file.path, default: []].insert(entry.category.matchingField) }
+        }
+        for entry in installedCategories where !installed.voices.contains(entry.category.matchingField) {
+            for file in entry.manifest.files { sourceVoices.removeValue(forKey: file.path) }
+        }
+        let changed = Dictionary(uniqueKeysWithValues: delta.files.map { ($0.path, $0) })
         let categories = try target.map { entry in
-            var ids = Set<String>()
+            var ids = Set<String>(), voices = Set<String>()
             for file in entry.manifest.files {
                 try Task.checkCancellation()
                 for chunk in file.chunks where needed.contains(chunk.id) { ids.insert(chunk.id) }
+                if let task = changed[file.path] {
+                    for extent in task.extents {
+                        if case .local(let source, _) = extent.source, let owners = sourceVoices[source] { voices.formUnion(owners) }
+                    }
+                } else if let owners = sourceVoices[file.path] {
+                    voices.formUnion(owners) // The delta retains the existing whole file.
+                }
             }
-            return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted())
+            return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted(),
+                localSourceVoices: voices.sorted())
         }
         return try PreDownloadPlan(edition: game.id, region: game.region, installation: installation, sourceTag: installed.tag,
             targetTag: full.tag, buildID: full.buildID, patchID: nil, kind: .chunks, categories: categories, voices: installed.voices, containers: objects)

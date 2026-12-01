@@ -9,6 +9,8 @@ struct PreDownloadCategory: Codable, Sendable, Hashable {
     let id: String
     let matchingField: String
     let containers: [String]
+    // Nil on older plans whose local sources were not recorded.
+    var localSourceVoices: [String]? = nil
 }
 struct PreDownloadContainer: Codable, Sendable, Hashable {
     let rawID: String
@@ -37,7 +39,7 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
         self.deliveryKind = kind == .patch ? nil : kind
         self.edition = edition; self.region = region; self.installation = installation
         self.sourceTag = sourceTag; self.targetTag = targetTag; self.buildID = buildID; self.patchID = patchID
-        self.categories = categories.map { PreDownloadCategory(id: $0.id, matchingField: $0.matchingField, containers: $0.containers.sorted()) }.sorted { $0.id < $1.id }
+        self.categories = categories.map { PreDownloadCategory(id: $0.id, matchingField: $0.matchingField, containers: $0.containers.sorted(), localSourceVoices: $0.localSourceVoices?.sorted()) }.sorted { $0.id < $1.id }
         self.voices = voices.sorted(); self.containers = containers
         try validate()
     }
@@ -61,6 +63,10 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
             guard !category.id.isEmpty, category.id.utf8.count <= 256, !category.matchingField.isEmpty,
                 category.matchingField.utf8.count <= 256, category.containers == category.containers.sorted(),
                 Set(category.containers).count == category.containers.count else { throw LauncherError.io("invalid pre-download category") }
+            if let sources = category.localSourceVoices {
+                guard kind == .chunks, sources.count <= 32, sources == sources.sorted(),
+                    Set(sources).isSubset(of: voices) else { throw LauncherError.io("invalid pre-download voice sources") }
+            }
             referenced.formUnion(category.containers)
         }
         guard referenced == Set(containers.keys) else { throw LauncherError.io("orphan pre-download container") }

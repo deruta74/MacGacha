@@ -55,7 +55,7 @@ struct PreDownloadStore: Sendable {
         try fs.createDirectoryDurably(at: Self.objects)
         try fs.writeAtomically(data, to: Self.statePath)
     }
-    @discardableResult func replace(_ plan: PreDownloadPlan) throws -> PreDownloadState {
+    @discardableResult func replace(_ plan: PreDownloadPlan, updating: (inout PreDownloadState) -> Void = { _ in }) throws -> PreDownloadState {
         if try fs.size(at: Self.deleting) != nil { try remove() }
         let old = try load()
         var state = try PreDownloadState(plan: plan)
@@ -66,6 +66,7 @@ struct PreDownloadStore: Sendable {
             })
             state.completed = old.completed && state.verified == Set(plan.containers.keys)
         }
+        updating(&state)
         // Publication precedes pruning: a crash leaves harmless extra parts,
         // never a resumable plan whose required parts were removed first.
         try save(state)

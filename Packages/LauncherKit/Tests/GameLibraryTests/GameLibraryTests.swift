@@ -1160,7 +1160,7 @@ private struct LibraryFixture: ~Copyable {
     func assertFiles(_ version: Int, changedFiles: Int = 1) throws {
         for (path, body) in syntheticFiles(version, changedFiles: changedFiles) { #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data(body.utf8)) }
     }
-    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false) throws {
+    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false, reuseVoice: Bool = false) throws {
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
             "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
@@ -1171,7 +1171,9 @@ private struct LibraryFixture: ~Copyable {
         var descriptors: [[String: Any]] = []
         for (id, matching) in groups {
             var manifest = ProtobufWriter()
-            for (path, body) in syntheticFiles(version, sharedAcrossFiles: sharedAcrossFiles, changedFiles: changedFiles, changedVoices: changedVoices).sorted(by: { $0.key < $1.key }) {
+            var files = syntheticFiles(version, sharedAcrossFiles: sharedAcrossFiles, changedFiles: changedFiles, changedVoices: changedVoices)
+            if reuseVoice { files["data/01"] = "voice-1" }
+            for (path, body) in files.sorted(by: { $0.key < $1.key }) {
                 let belongs = id == "base" ? (path == "GenshinImpact.exe" || (path.hasPrefix("data/") && Int(path.suffix(2))! < 10)) :
                     id == "extra" ? (path == "shared.bin" || (path.hasPrefix("data/") && Int(path.suffix(2))! >= 10)) : (path.hasPrefix("audio/") || path == "shared.bin")
                 if !belongs { continue }
@@ -1767,8 +1769,8 @@ extension GameLibraryTests {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2) throws {
-        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false) throws {
+        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice)
         if enableLdiff { try advertisePatches() }
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
@@ -1924,6 +1926,28 @@ extension GameLibraryTests {
         #expect(try f.fs.size(at: cache.part(gameObject)) == gameObject.transferSize)
         #expect(try f.fs.size(at: cache.part(voiceObject)) == nil)
         #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .ready)
+    }
+
+    @Test func removingLocalVoiceSourceRequiresFreshChunkPlan() async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), old = try #require(try cache.load())
+        let voiceChunk = md5Library(Data("voice-1".utf8)).hex
+        #expect(old.completed && old.plan.containers[voiceChunk] == nil)
+        _ = try await libraryCollect(await f.library.setVoices(game, []))
+        #expect(try await f.library.preDownloadInfo(game, refresh: false).state != .ready)
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.resumePreDownload(game)) }
+        let offer = try await f.library.preDownloadInfo(game)
+        #expect(offer.state == .paused)
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: offer.planID))
+        #expect(f.cdn.requestLog.dropFirst(start).map(\.path) == ["chunks/" + voiceChunk])
+        try f.advertise(2, diffTags: ["1.0"], reuseVoice: true)
+        let release = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.update(game, approved: true))
+        #expect(!f.cdn.requestLog.dropFirst(release).contains { $0.path.hasPrefix("chunks/") })
+        #expect(try f.fs.readFile(at: SafeRelativePath("data/01"), maxBytes: 100) == Data("voice-1".utf8))
     }
 
     @Test func voiceAddedAfterCacheDownloadsItsContainerOnlyOnUpdate() async throws {

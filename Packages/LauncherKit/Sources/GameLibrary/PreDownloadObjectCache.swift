@@ -78,14 +78,24 @@ extension PreDownloadStore {
         guard state.plan.edition == edition, state.plan.sourceTag == installed.tag else { try remove(); return }
         try pruneUnreferencedParts(state)
         let known = Set(GameDefinition.find(edition)?.voices.map(\.code) ?? [])
-        let categories = state.plan.categories.filter { !known.contains($0.matchingField) || installed.voices.contains($0.matchingField) }
+        var categories = state.plan.categories.filter { !known.contains($0.matchingField) || installed.voices.contains($0.matchingField) }
         let needed = Set(categories.flatMap(\.containers))
         let voices = Set(state.plan.voices).intersection(installed.voices)
         guard categories != state.plan.categories || voices != Set(state.plan.voices) else { return }
         let old = state.plan
+        let removed = Set(old.voices).subtracting(voices)
+        let needsDiscovery = old.kind == .chunks && !removed.isEmpty && categories.contains { category in
+            category.localSourceVoices.map { !removed.isDisjoint(with: $0) } ?? true
+        }
+        for index in categories.indices {
+            categories[index].localSourceVoices?.removeAll(where: removed.contains)
+        }
         let plan = try PreDownloadPlan(edition: old.edition, region: old.region, installation: old.installation, sourceTag: old.sourceTag,
             targetTag: old.targetTag, buildID: old.buildID, patchID: old.patchID, kind: old.kind, categories: categories, voices: voices,
             containers: old.containers.filter { needed.contains($0.key) })
-        var next = try replace(plan); next.withdrawn = state.withdrawn; try save(next)
+        try replace(plan) { next in
+            next.withdrawn = state.withdrawn || needsDiscovery
+            if needsDiscovery { next.completed = false }
+        }
     }
 }
