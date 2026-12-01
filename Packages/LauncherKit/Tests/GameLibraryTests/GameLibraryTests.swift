@@ -73,10 +73,15 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
     @Test(arguments: ["hi3", "petit-planet", "petit-planet-cn"])
     func publisherPinnedEditionsUseTheirExactRecordAcrossTheGameLifecycle(id: String) async throws {
         let game = try #require(GameDefinition.find(id))
-        let f = try LibraryFixture(region: game.region)
+        let host = switch id {
+        case "petit-planet": "autopatchos.hygxbgd.com"
+        case "petit-planet-cn": "autopatchcn.hygxbgd.com"
+        default: "cdn.hoyoverse.com"
+        }
+        let f = try LibraryFixture(region: game.region, pinnedDeliveryHost: host)
         let executable = try SafeRelativePath(game.executableName)
         let voices: Set<String> = game.voices.isEmpty ? [] : ["en-us"]
-        try f.advertisePublisherPinnedEdition(game, version: "1.0.0")
+        try f.advertisePublisherPinnedEdition(game, host: host, version: "1.0.0")
         let estimate = try await f.library.estimate(game, voices: voices, at: f.install)
         #expect(estimate.download > 0)
         let installed = try await libraryCollect(await f.library.install(game, voices: voices, at: f.install, approved: true))
@@ -88,7 +93,7 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
             #expect(try f.fs.readFile(at: SafeRelativePath("audio/en-us"), maxBytes: 100) == Data("synthetic voice".utf8))
         }
 
-        try f.advertisePublisherPinnedEdition(game, version: "1.1.0", diffTags: ["1.0.0"])
+        try f.advertisePublisherPinnedEdition(game, host: host, version: "1.1.0", diffTags: ["1.0.0"])
         #expect(try await f.library.checkForUpdate(game) == .updateAvailable(from: "1.0.0", to: "1.1.0"))
         let start = f.cdn.requestLog.count
         let updated = try await libraryCollect(await f.library.update(game, approved: true))
@@ -1102,13 +1107,15 @@ private struct LibraryFixture: ~Copyable {
     let disk: any DiskSpaceProbe
     var fs: ContainedFileSystem { get throws { try ContainedFileSystem(root: install) } }
     init(disk: any DiskSpaceProbe = FixedDiskSpace(bytes: Int64.max), purgeable: any PurgeableSpaceProbe = LibraryPurgeable(bytes: nil), metadataGate: LibraryMetadataGate? = nil, requestGate: LibraryRequestGate? = nil,
-        fileOps: any FileOps = SystemFileOps(), log: EventLog? = nil, region: Region = .global) throws {
+        fileOps: any FileOps = SystemFileOps(), log: EventLog? = nil, region: Region = .global, pinnedDeliveryHost: String? = nil) throws {
         temp = try TempDir(); base = temp.url; paths = AppPaths(root: base.appendingPathComponent("App"))
         install = base.appendingPathComponent("Install"); store = GameRecordStore(directory: paths.games, fileOps: fileOps)
         cdn = MockCDN(); self.disk = disk
         let http: any HTTPClient
         if let requestGate { http = LibraryGatedHTTP(cdn: cdn, gate: requestGate) }
-        else if let metadataGate { http = LibraryDelayedHTTP(cdn: cdn, gate: metadataGate) } else { http = cdn }
+        else if let metadataGate { http = LibraryDelayedHTTP(cdn: cdn, gate: metadataGate) }
+        else if let pinnedDeliveryHost { http = PublisherPinnedHTTP(cdn: cdn, region: region, deliveryHost: pinnedDeliveryHost) }
+        else { http = cdn }
         library = GameLibrary(paths: paths, api: DeliveryAPI(http: http, region: region), runner: OperationRunner(store: store,
             fetcher: ChunkFetcher(http: http, retry: RetryPolicy(maxAttempts: 1), sleeper: InstantSleeper()), disk: disk, log: log),
             store: store, disk: disk, log: log, fileOps: fileOps, purgeable: purgeable, sandboxExtractor: SandboxArchiveExtractor())
@@ -1120,7 +1127,7 @@ private struct LibraryFixture: ~Copyable {
     }
     func installGame() async throws { _ = try await libraryCollect(await library.install(game, voices: ["en-us"], at: install, approved: true)) }
 
-    func advertisePublisherPinnedEdition(_ edition: GameDefinition, version: String, diffTags: [String] = []) throws {
+    func advertisePublisherPinnedEdition(_ edition: GameDefinition, host: String, version: String, diffTags: [String] = []) throws {
         let wrong = ["id": edition.honkaiImpactServer == nil ? "other-publisher-id" : HonkaiImpactServer.japan.gameID,
             "biz": edition.biz]
         let correct = ["id": edition.gameID, "biz": edition.biz]
@@ -1145,11 +1152,6 @@ private struct LibraryFixture: ~Copyable {
             ["game": correct, "installation_dir": edition.defaultInstallDirectoryName, "exe_file_name": edition.executableName, "enable_ldiff": false]
         ]]))
 
-        let deliveryHost = switch (edition.family, edition.region) {
-        case (.petitPlanet, .global): "autopatchos.hygxbgd.com"
-        case (.petitPlanet, .mainlandChina): "synthetic-cdn.hygxbgd.com"
-        default: "cdn.hoyoverse.com"
-        }
         let descriptors: [[String: Any]] = files.map { entry in
             let decoded = Data(entry.body.utf8), checksum = md5Library(decoded), compressed = rawZstd(decoded)
             cdn.serve("pinned-chunks/\(checksum.hex)", data: compressed)
@@ -1166,8 +1168,8 @@ private struct LibraryFixture: ~Copyable {
                 "category_id": entry.category, "matching_field": entry.matching,
                 "manifest": ["id": manifestID, "checksum": md5Library(manifest.data).hex,
                     "compressed_size": String(manifestBody.count), "uncompressed_size": String(manifest.data.count)],
-                "manifest_download": ["url_prefix": "https://\(deliveryHost)/pinned-manifests", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""],
-                "chunk_download": ["url_prefix": "https://\(deliveryHost)/pinned-chunks", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""],
+                "manifest_download": ["url_prefix": "https://\(host)/pinned-manifests", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""],
+                "chunk_download": ["url_prefix": "https://\(host)/pinned-chunks", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""],
                 "stats": ["compressed_size": String(compressed.count), "uncompressed_size": String(decoded.count)]
             ]
         }
@@ -1266,6 +1268,31 @@ private struct LibraryFixture: ~Copyable {
         cdn.serve("downloader/sophon_chunk/api/getPatchBuild", data: try jsonData(["build_id": buildID, "patch_id": patchID, "tag": tag, "manifests": descriptors]))
     }
 }
+private struct PublisherPinnedHTTP: HTTPClient {
+    let cdn: MockCDN
+    let region: Region
+    let deliveryHost: String
+
+    func get(_ url: URL, byteRangeFrom offset: Int64?) async throws -> (HTTPResponseHead, HTTPBody) {
+        let expectedHost = switch url.lastPathComponent {
+        case "getGameBranches", "getGameConfigs": region.hypAPIHost
+        case "getBuild": region.sophonBuildHost
+        default: deliveryHost
+        }
+        guard url.host == expectedHost else { throw LauncherError.io("Unexpected delivery host") }
+        if expectedHost == region.hypAPIHost {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            #expect(query?.contains(URLQueryItem(name: "launcher_id", value: region.launcherID)) == true)
+        }
+        return try await cdn.get(url, byteRangeFrom: offset)
+    }
+
+    func post(_ url: URL) async throws -> (HTTPResponseHead, HTTPBody) {
+        Issue.record("Unexpected patch request")
+        return try await cdn.post(url)
+    }
+}
+
 private func syntheticFiles(_ version: Int, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, changedVoices: Bool = false) -> [String: String] {
     var files = ["GenshinImpact.exe": "commonv\(version)!!!", "shared.bin": "shared-resource", "audio/en1": "voice-1", "audio/en2": "voice-2"]
     for i in 1...17 { files[String(format: "data/%02d", i)] = i == 1 ? "edit-\(version)" : (i <= changedFiles ? "edit-\(version)-\(i)" : "file-\(i)") }

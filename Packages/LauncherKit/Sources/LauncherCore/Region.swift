@@ -24,11 +24,11 @@ public enum Region: String, Sendable, Codable, CaseIterable {
         case .mainlandChina: "downloader-api.mihoyo.com"
         }
     }
-    /// Exact domains and their subdomains. Both regional policies allow yuanshen.com and hygxbgd.com.
+    /// Exact domains and their subdomains. Both regional policies allow yuanshen.com.
     public var deliveryDomains: [String] {
         switch self {
-        case .global: ["hoyoverse.com", "yuanshen.com", "starrails.com", "zenlesszonezero.com", "hygxbgd.com"]
-        case .mainlandChina: ["mihoyo.com", "yuanshen.com", "bhsr.com", "juequling.com", "hygxbgd.com"]
+        case .global: ["hoyoverse.com", "yuanshen.com", "starrails.com", "zenlesszonezero.com"]
+        case .mainlandChina: ["mihoyo.com", "yuanshen.com", "bhsr.com", "juequling.com"]
         }
     }
     /// Global art uses *.hoyoverse.com; CN art uses these two exact CDN hosts.

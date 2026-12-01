@@ -21,13 +21,15 @@ import LauncherCore
     }
 
     @Test(arguments: [Region.global, .mainlandChina])
-    func petitPlanetDeliveryUsesThePublisherDomain(region: Region) {
-        for url in ["https://autopatchos.hygxbgd.com/chunk", "https://hygxbgd.com/manifest",
-            "https://synthetic-cdn.hygxbgd.com/manifest"] {
+    func petitPlanetDeliveryUsesOnlyItsRegionalHTTPSHost(region: Region) {
+        let host = region == .global ? "autopatchos.hygxbgd.com" : "autopatchcn.hygxbgd.com"
+        let other = region == .global ? "autopatchcn.hygxbgd.com" : "autopatchos.hygxbgd.com"
+        for url in ["https://\(host)/chunk", "https://\(host):443/manifest"] {
             #expect(DeliveryHostPolicy.allows(URL(string: url)!, region: region))
         }
-        for url in ["https://autopatchos.hygxbgd.com.evil.test/chunk", "https://nothygxbgd.com/chunk",
-            "http://autopatchos.hygxbgd.com/chunk", "https://user@autopatchos.hygxbgd.com/chunk"] {
+        for url in ["https://\(other)/chunk", "https://\(host):8443/manifest", "https://hygxbgd.com/manifest",
+            "https://sub.\(host)/chunk", "https://\(host).evil.test/chunk", "https://nothygxbgd.com/chunk",
+            "http://\(host)/chunk", "https://user@\(host)/chunk"] {
             #expect(!DeliveryHostPolicy.allows(URL(string: url)!, region: region))
         }
     }
@@ -37,9 +39,11 @@ import LauncherCore
         client.invalidate()
     }
 
-    @Test(arguments: [Region.global, .mainlandChina], [false, true]) func redirectsCannotCrossRegion(region: Region, post: Bool) async throws {
+    @Test(arguments: [(Region.global, "cdn.hoyoverse.com"), (.mainlandChina, "cdn.mihoyo.com"),
+        (.global, "autopatchos.hygxbgd.com"), (.mainlandChina, "autopatchcn.hygxbgd.com")], [false, true])
+    func redirectsCannotCrossRegion(source: (Region, String), post: Bool) async throws {
+        let (region, host) = source
         let client = redirectClient(region: region); defer { client.invalidate() }
-        let host = region == .global ? "cdn.hoyoverse.com" : "cdn.mihoyo.com"
         let (head, _) = try await (post ? client.post(URL(string: "https://\(host)/other-region")!) : client.get(URL(string: "https://\(host)/other-region")!, byteRangeFrom: nil))
         #expect(head.status == 302)
         #expect(DeliveryRedirectStub.requests.withLock { $0.map(\.host) } == [host])
@@ -103,7 +107,13 @@ private final class DeliveryRedirectStub: URLProtocol, @unchecked Sendable {
         Self.requests.withLock { $0.append(url) }
         let location: String?
         switch url.path {
-        case "/other-region": location = url.host == "cdn.mihoyo.com" ? "https://cdn.hoyoverse.com/ok" : "https://cdn.mihoyo.com/ok"
+        case "/other-region":
+            location = switch url.host {
+            case "autopatchcn.hygxbgd.com": "https://autopatchos.hygxbgd.com/ok"
+            case "autopatchos.hygxbgd.com": "https://autopatchcn.hygxbgd.com/ok"
+            case "cdn.mihoyo.com": "https://cdn.hoyoverse.com/ok"
+            default: "https://cdn.mihoyo.com/ok"
+            }
         case "/foreign": location = "https://evil.test/target"
         case "/http": location = "http://cdn.hoyoverse.com/target"
         case "/relative": location = "/ok"
