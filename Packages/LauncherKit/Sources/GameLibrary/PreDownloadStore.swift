@@ -13,16 +13,38 @@ struct PreDownloadStore: Sendable {
     private static let objects = try! SafeRelativePath(".macgacha-predownload/objects")
     let fs: ContainedFileSystem
     init(fs: ContainedFileSystem) throws { self.fs = try fs.pinRoot() }
-    func part(_ object: ChunkObject) throws -> SafeRelativePath { try SafeRelativePath(".macgacha-predownload/objects/\(object.partFileName)") }
+    func part(_ object: ChunkObject) throws -> SafeRelativePath {
+        var name = object.partFileName
+        if object.codec == .zstd {
+            // A publisher can reuse an opaque ID. Bind complete and partial files to
+            // the exact payload, independently of URL, campaign and build identifiers.
+            name += ".\(object.decodedDigest.hex).\(object.decodedSize).\(object.transferSize).\(object.transferDigest?.hex ?? "decoded").verified"
+        }
+        return try SafeRelativePath(".macgacha-predownload/objects/\(name)")
+    }
+
+    func transferPart(_ object: ChunkObject) throws -> SafeRelativePath {
+        let final = try part(object)
+        return object.codec == .zstd ? try SafeRelativePath(final.description + ".partial") : final
+    }
 
     func load() throws -> PreDownloadState? {
         if try fs.size(at: Self.deleting) != nil { return nil }
         guard try fs.itemType(at: Self.statePath) != nil else { return nil }
-        let state: PreDownloadState
+        var state: PreDownloadState
         do { state = try JSONDecoder().decode(PreDownloadState.self, from: fs.readFile(at: Self.statePath, maxBytes: Self.maximumBytes)) }
         catch { throw LauncherError.journalCorrupt("invalid pre-download state") }
         try state.validate()
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
+        if state.plan.kind == .chunks {
+            // A synced rename is the per-chunk receipt. Enumerate it once so neither
+            // transfer nor promotion rewrites a campaign-sized JSON file per chunk.
+            let resident = Set(try fs.contentsOfDirectory(at: Self.objects))
+            state.verified = try Set(state.plan.containers.values.compactMap { entry in
+                try resident.contains(part(entry.object)) ? entry.object.id : nil
+            })
+            state.completed = state.completed && state.verified.count == state.plan.containers.count
+        }
         return state
     }
     func save(_ state: PreDownloadState) throws {
@@ -41,7 +63,7 @@ struct PreDownloadStore: Sendable {
         if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag, old.plan.targetTag == plan.targetTag {
             state.verified = Set(old.verified.filter { id in
                 guard let a = old.plan.containers[id]?.object, let b = plan.containers[id]?.object else { return false }
-                return a.transferSize == b.transferSize && a.decodedDigest == b.decodedDigest
+                return a.hasSamePreDownloadPayload(as: b)
             })
             state.completed = old.completed && state.verified == Set(plan.containers.keys)
         }
@@ -52,7 +74,11 @@ struct PreDownloadStore: Sendable {
         return state
     }
     func pruneUnreferencedParts(_ state: PreDownloadState) throws {
-        let keep = try Set(state.plan.containers.values.map { try part($0.object) })
+        var keep = Set<SafeRelativePath>()
+        for entry in state.plan.containers.values {
+            try keep.insert(part(entry.object))
+            if state.plan.kind == .chunks { try keep.insert(transferPart(entry.object)) }
+        }
         for path in try fs.contentsOfDirectory(at: Self.objects) where !keep.contains(path) { try fs.removeItem(at: path) }
     }
     func remove() throws {
@@ -67,5 +93,13 @@ struct PreDownloadStore: Sendable {
     func finishDeletion() throws {
         if try fs.size(at: Self.deleting) != nil ||
             (fs.itemType(at: Self.directory) != nil && fs.itemType(at: Self.statePath) == nil) { try remove() }
+    }
+}
+
+
+extension ChunkObject {
+    func hasSamePreDownloadPayload(as other: Self) -> Bool {
+        id == other.id && codec == other.codec && transferSize == other.transferSize && transferDigest == other.transferDigest
+            && decodedSize == other.decodedSize && decodedDigest == other.decodedDigest
     }
 }

@@ -19,29 +19,31 @@ struct PreDownloadObjectCache: InstallObjectCache {
             if target.tag != record.installed?.tag { try cache.remove() }
             return nil
         }
-        let needed = Set(plan.files.compactMap { $0.recipe?.containerID })
+        let needed = saved.plan.kind == .chunks ? InstallPlan.primaryObjectIDs(in: plan.files) : Set(plan.files.compactMap { $0.recipe?.containerID })
         // A chunk plan is not evidence of replacement patch metadata: ldiff may
         // be disabled or discovery may have failed. Keep cache ownership until
         // durable completion rather than deleting it before space preflight.
         guard !needed.isEmpty else { return nil }
         let matching = Set(saved.plan.containers.compactMap { id, container -> String? in
-            guard needed.contains(id), let target = plan.objects[id], target.codec == .identity,
-                target.transferSize == container.object.transferSize, target.decodedDigest == container.object.decodedDigest else { return nil }
+            guard needed.contains(id), let target = plan.objects[id], target.hasSamePreDownloadPayload(as: container.object) else { return nil }
             return id
         })
         let removed = Set(saved.plan.containers.keys).subtracting(matching)
         if !removed.isEmpty {
             saved.verified.subtract(removed); saved.completed = false; try cache.save(saved)
-            for id in removed { try cache.fs.removeFile(at: cache.part(saved.plan.containers[id]!.object)) }
+            for id in removed {
+                let object = saved.plan.containers[id]!.object
+                try cache.fs.removeFile(at: cache.part(object))
+                if saved.plan.kind == .chunks { try cache.fs.removeFile(at: cache.transferPart(object)) }
+            }
         }
         return PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
     }
 
     func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool {
         try await BlockingIO.run {
-            guard try fs.rootIdentity() == plan.installation, let cached = plan.containers[object.id]?.object,
-                cached.transferSize == object.transferSize, cached.decodedDigest == object.decodedDigest,
-                object.codec == .identity else { return false }
+            guard let cached = plan.containers[object.id]?.object, cached.hasSamePreDownloadPayload(as: object),
+                try fs.rootIdentity() == plan.installation else { return false }
             let source = try cache.part(cached)
             // A previous process can die after the move and before its engine
             // receipt. This owned staging destination is still verified once.
@@ -49,13 +51,13 @@ struct PreDownloadObjectCache: InstallObjectCache {
                 try await ChunkFetcher.verifiedPart(object, fs: fs, part: destination) { return true }
             guard try cache.fs.size(at: source) == object.transferSize else { return false }
             guard try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: source) else {
-                if var state = try cache.load() {
+                if plan.kind == .patch, var state = try cache.load() {
                     state.verified.remove(object.id); state.completed = false; try cache.save(state)
                 }
                 try cache.fs.removeFile(at: source)
                 return false
             }
-            if var state = try cache.load() {
+            if plan.kind == .patch, var state = try cache.load() {
                 state.verified.remove(object.id); state.completed = false; try cache.save(state)
             }
             // Both locations are inside the same pinned installation. Rename
@@ -81,7 +83,7 @@ extension PreDownloadStore {
         guard categories != state.plan.categories || voices != Set(state.plan.voices) else { return }
         let old = state.plan
         let plan = try PreDownloadPlan(edition: old.edition, region: old.region, installation: old.installation, sourceTag: old.sourceTag,
-            targetTag: old.targetTag, buildID: old.buildID, patchID: old.patchID, categories: categories, voices: voices,
+            targetTag: old.targetTag, buildID: old.buildID, patchID: old.patchID, kind: old.kind, categories: categories, voices: voices,
             containers: old.containers.filter { needed.contains($0.key) })
         var next = try replace(plan); next.withdrawn = state.withdrawn; try save(next)
     }

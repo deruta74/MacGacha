@@ -23,13 +23,18 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
     let sourceTag: String
     let targetTag: String
     let buildID: String
-    let patchID: String
+    enum Kind: String, Codable { case patch, chunks }
+    // Omitting the discriminator on patch plans preserves their canonical digest and restart ID.
+    private let deliveryKind: Kind?
+    var kind: Kind { deliveryKind ?? .patch }
+    let patchID: String?
     let categories: [PreDownloadCategory]
     let voices: [String]
     let containers: [String: PreDownloadContainer]
 
     init(edition: String, region: Region, installation: FileSystemIdentity, sourceTag: String, targetTag: String,
-        buildID: String, patchID: String, categories: [PreDownloadCategory], voices: Set<String>, containers: [String: PreDownloadContainer]) throws {
+        buildID: String, patchID: String?, kind: Kind = .patch, categories: [PreDownloadCategory], voices: Set<String>, containers: [String: PreDownloadContainer]) throws {
+        self.deliveryKind = kind == .patch ? nil : kind
         self.edition = edition; self.region = region; self.installation = installation
         self.sourceTag = sourceTag; self.targetTag = targetTag; self.buildID = buildID; self.patchID = patchID
         self.categories = categories.map { PreDownloadCategory(id: $0.id, matchingField: $0.matchingField, containers: $0.containers.sorted()) }.sorted { $0.id < $1.id }
@@ -45,7 +50,8 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
 
     func validate() throws {
         guard GameDefinition.find(edition)?.region == region,
-            [sourceTag, targetTag, buildID, patchID].allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 && !$0.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) }),
+            (kind == .patch) == (patchID != nil),
+            [sourceTag, targetTag, buildID, patchID].compactMap({ $0 }).allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 && !$0.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) }),
             sourceTag != targetTag, categories.count <= 256, voices.count <= 32,
             voices == voices.sorted(), Set(voices).count == voices.count,
             categories.map(\.id) == categories.map(\.id).sorted(), Set(categories.map(\.id)).count == categories.count,
@@ -59,14 +65,23 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
         }
         guard referenced == Set(containers.keys) else { throw LauncherError.io("orphan pre-download container") }
         for (id, container) in containers {
-            let object = container.object, name = try SafeRelativePath(container.rawID)
-            guard name.components.count == 1, container.rawID.utf8.count <= ChunkObject.maximumIDBytes,
-                id == object.id, id == SophonPlanner.patchContainerIdentity(id: container.rawID, digest: object.decodedDigest),
-                object.codec == .identity, object.transferSize > 0, object.transferSize == object.decodedSize,
-                object.decodedDigest.algorithm == .md5, object.transferDigest == object.decodedDigest,
+            let object = container.object
+            guard id == object.id, !id.isEmpty, id.utf8.count <= ChunkObject.maximumIDBytes,
+                object.transferSize > 0, object.decodedSize > 0, object.decodedDigest.algorithm == .md5,
                 !object.urls.isEmpty, object.urls.count <= InstallPlan.maximumURLsPerObject,
                 object.urls.allSatisfy({ DeliveryHostPolicy.allows($0, region: region) }) else {
-                throw LauncherError.io("invalid pre-download container")
+                throw LauncherError.io("invalid pre-download object")
+            }
+            switch kind {
+            case .patch:
+                let name = try SafeRelativePath(container.rawID)
+                guard name.components.count == 1, container.rawID.utf8.count <= ChunkObject.maximumIDBytes,
+                    id == SophonPlanner.patchContainerIdentity(id: container.rawID, digest: object.decodedDigest),
+                    object.codec == .identity, object.transferSize == object.decodedSize,
+                    object.transferDigest == object.decodedDigest else { throw LauncherError.io("invalid pre-download container") }
+            case .chunks:
+                guard id == container.rawID, object.codec == .zstd,
+                    object.transferDigest.map({ $0.algorithm == .md5 }) ?? true else { throw LauncherError.io("invalid pre-download chunk") }
             }
         }
         _ = try bytes

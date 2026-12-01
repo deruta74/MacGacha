@@ -379,7 +379,7 @@ public actor GameLibrary {
         if kind == .update {
             let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, fileOps: fileOps, expectedRootIdentity: record.installIdentity))
             if let saved = try cache.load() {
-                requiresPatchMetadata = saved.plan.edition == game.id && saved.plan.sourceTag == installed.tag && saved.plan.targetTag == target.build.tag
+                requiresPatchMetadata = saved.plan.kind == .patch && saved.plan.edition == game.id && saved.plan.sourceTag == installed.tag && saved.plan.targetTag == target.build.tag
             }
         }
         let patch = kind == .update ? try await patchPlan(game, id: id, target: target, installed: installed, snapshot: snapshot,
@@ -491,7 +491,7 @@ public actor GameLibrary {
         return value
     }
 
-    private func planned(_ categories: [BuildCategory], game: GameDefinition) async throws -> [PlannedCategory] {
+    func planned(_ categories: [BuildCategory], game: GameDefinition) async throws -> [PlannedCategory] {
         let cache: ContainedFileSystem?
         do {
             cache = try ContainedFileSystem(root: await store.manifestCache(for: game.id), fileOps: fileOps)

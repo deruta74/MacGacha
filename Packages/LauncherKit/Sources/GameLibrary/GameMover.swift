@@ -387,7 +387,7 @@ private extension GameMover {
     func rebind(_ state: PreDownloadState, to fs: ContainedFileSystem) throws {
         let plan = state.plan
         let rebound = try PreDownloadPlan(edition: plan.edition, region: plan.region, installation: fs.rootIdentity(),
-            sourceTag: plan.sourceTag, targetTag: plan.targetTag, buildID: plan.buildID, patchID: plan.patchID,
+            sourceTag: plan.sourceTag, targetTag: plan.targetTag, buildID: plan.buildID, patchID: plan.patchID, kind: plan.kind,
             categories: plan.categories, voices: Set(plan.voices), containers: plan.containers)
         var result = try PreDownloadState(plan: rebound)
         result.verified = state.verified; result.completed = state.completed; result.withdrawn = state.withdrawn

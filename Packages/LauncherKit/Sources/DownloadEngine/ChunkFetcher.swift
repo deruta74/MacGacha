@@ -27,7 +27,7 @@ public actor ChunkFetcher {
     /// The stager can retry decoded corruption at the mirror after the one actually used,
     /// including when transfer-level retries already advanced through earlier mirrors.
     package func fetch(_ object: ChunkObject, fs: ContainedFileSystem, part: SafeRelativePath,
-        startingMirror: Int, progress: @escaping @Sendable (Int64) -> Void) async throws -> Int {
+        startingMirror: Int, verifyDecodedIfNeeded: Bool = false, progress: @escaping @Sendable (Int64) -> Void) async throws -> Int {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         try object.validate()
         guard object.urls.indices.contains(startingMirror) else { throw LauncherError.io("Invalid chunk mirror index") }
@@ -36,7 +36,7 @@ public actor ChunkFetcher {
         defer { activeParts.remove(key) }
         return try await BlockingIO.run { [http, retry, sleeper] in
             try await Self.performFetch(object, http: http, retry: retry, sleeper: sleeper,
-                fs: fs, part: part, startingMirror: startingMirror, progress: progress)
+                fs: fs, part: part, startingMirror: startingMirror, verifyDecodedIfNeeded: verifyDecodedIfNeeded, progress: progress)
         }
     }
 
@@ -45,7 +45,7 @@ public actor ChunkFetcher {
     @concurrent
     private static func performFetch(_ object: ChunkObject, http: any HTTPClient, retry: RetryPolicy,
         sleeper: any Sleeper, fs: ContainedFileSystem, part: SafeRelativePath,
-        startingMirror: Int, progress: @Sendable (Int64) -> Void) async throws -> Int {
+        startingMirror: Int, verifyDecodedIfNeeded: Bool, progress: @Sendable (Int64) -> Void) async throws -> Int {
         var attempt = 1
         var mirror = startingMirror
         var unavailable = Set<Int>()
@@ -55,6 +55,13 @@ public actor ChunkFetcher {
             let url = object.urls[selected]
             do {
                 try await fetchAttempt(object, from: url, http: http, fs: fs, part: part, progress: progress)
+                if verifyDecodedIfNeeded, object.transferDigest == nil {
+                    do { try verifyDecoded(object, fs: fs, part: part) }
+                    catch is CorruptObjectError {
+                        try fs.removeFile(at: part)
+                        throw LauncherError.transport("Invalid compressed chunk")
+                    }
+                }
                 return selected
             } catch {
                 let normalized = LauncherError.normalizingFileSystemError(error)
@@ -207,16 +214,26 @@ public actor ChunkFetcher {
         if let digest = object.transferDigest ?? (object.codec == .identity ? object.decodedDigest : nil) {
             return try await Self.digest(objectID: object.id, fs: fs, part: part, size: object.transferSize, algorithm: digest.algorithm) == digest
         }
+        do {
+            try verifyDecoded(object, fs: fs, part: part)
+            return true
+        } catch is CorruptObjectError { return false }
+        catch let error as LauncherError {
+            switch error {
+            case .sizeMismatch, .digestMismatch: return false
+            default: throw error
+            }
+        }
+    }
+
+    private static func verifyDecoded(_ object: ChunkObject, fs: ContainedFileSystem, part: SafeRelativePath) throws {
         let input = try fs.openForReading(at: part)
         defer { try? input.close() }
         OperationWork.objectHashObserver?(object.id)
-        do {
-            return try Zstd.decodedDigest(input, encodedSize: object.transferSize, decodedSize: object.decodedSize,
-                algorithm: object.decodedDigest.algorithm) == object.decodedDigest
-        } catch is CorruptObjectError { return false }
-        catch let error as LauncherError {
-            if case .sizeMismatch = error { return false }
-            throw error
+        let digest = try Zstd.decodedDigest(input, encodedSize: object.transferSize, decodedSize: object.decodedSize,
+            algorithm: object.decodedDigest.algorithm)
+        guard digest == object.decodedDigest else {
+            throw LauncherError.digestMismatch(path: object.id, expected: object.decodedDigest.hex, actual: digest.hex)
         }
     }
 

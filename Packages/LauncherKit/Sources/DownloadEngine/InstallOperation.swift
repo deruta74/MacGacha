@@ -105,7 +105,7 @@ private actor CommitSession {
     private var batchingPrepared = false
     private var recoveringCommit = false
     private var operationStager: OperationStager?
-    private let verifiedContainers = VerifiedContainers()
+    private let verifiedParts = VerifiedParts()
     private var batchIndex = 0
     private var staging: AsyncThrowingStream<OperationEvent, any Error>.Iterator?
     private var step = Step.start
@@ -346,7 +346,8 @@ private actor CommitSession {
                 if try fs.size(at: part) != nil { try fs.removeFile(at: part) }
             }
             if let objectCache {
-                let ids = Set(plan.files.filter { !state.committedFiles.contains($0.path) && !state.stagedFiles.contains($0.path) }.compactMap { $0.recipe?.containerID })
+                let remaining = plan.files.lazy.filter { !self.state.committedFiles.contains($0.path) && !self.state.stagedFiles.contains($0.path) }
+                let ids = InstallPlan.primaryObjectIDs(in: remaining)
                 for id in ids.sorted() {
                     try Task.checkCancellation()
                     let object = plan.objects[id]!, destination = try paths.object(object)
@@ -354,7 +355,7 @@ private actor CommitSession {
                     if try await objectCache.adopt(object, to: destination, fs: fs) {
                         try await record(.objectVerified(id: id))
                         crashHooks.reach(.afterObjectVerified)
-                        verifiedContainers.insert(destination, digest: object.decodedDigest)
+                        verifiedParts.insert(destination, digest: object.decodedDigest)
                     }
                 }
             }
@@ -382,7 +383,7 @@ private actor CommitSession {
                 }
             }
             operationStager = try Stager(plan: plan, fs: fs, fetcher: fetcher,
-                journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedContainers(verifiedContainers).forOperation()
+                journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedParts(verifiedParts).forOperation()
             let previous = max(state.currentBatch ?? -1, state.commitStartedBatches.max() ?? -1)
             guard previous < Int.max else { throw LauncherError.journalCorrupt("Batch index overflow") }
             nextCommitIndex = previous + 1
@@ -469,7 +470,7 @@ private actor CommitSession {
                 try fs.fullSync(at: file.path)
             } else {
                 try await record(.fileUnstaged(path: file.path))
-                let stager = try Stager(plan: plan, fs: fs, fetcher: fetcher, journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedContainers(verifiedContainers).forRecovery()
+                let stager = try Stager(plan: plan, fs: fs, fetcher: fetcher, journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedParts(verifiedParts).forRecovery()
                 let recovery = try stager.forOperation()
                 for try await _ in recovery.stage(files: [file], holding: lock, retaining: retainedOwner) {}
                 try await refresh()
