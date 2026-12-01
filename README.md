@@ -10,7 +10,7 @@
 
 > ✨ **[MacGacha 0.4.1](https://github.com/deruta74/MacGacha/releases/tag/v0.4.1) is out**: an experimental legacy build for macOS 15.4 through 26. On macOS 27 nothing changes. Already on 0.3.1 or later? MacGacha updates itself. Found something? Please [report it](#feedback).
 
-A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** and **Honkai Impact 3rd** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
+A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** and **Petit Planet** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
 
 - **macOS:** 15.4 or later.
   - macOS 27 or later: the main build, `MacGacha-<version>.dmg`.

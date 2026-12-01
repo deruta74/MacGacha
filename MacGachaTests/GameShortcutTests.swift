@@ -13,6 +13,32 @@ struct GameShortcutTests {
         #expect(GameShortcut.gameID(from: url) == server.rawValue)
     }
 
+    @Test(arguments: [false, true])
+    func petitPlanetShortcutsSeparateIdenticalNamesAndKeepStableDestinations(cnFirst: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PetitPlanetShortcuts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let existing = directory.appendingPathComponent("星布谷地.app")
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+        let marker = existing.appendingPathComponent("owned-by-another-app")
+        try Data("other app".utf8).write(to: marker)
+        let ids = cnFirst ? ["petit-planet-cn", "petit-planet"] : ["petit-planet", "petit-planet-cn"]
+        var destinations: [URL] = []
+        for id in ids {
+            let shortcut = try GameShortcut.write(gameID: id, name: "星布谷地", icns: nil,
+                hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+            let updated = try GameShortcut.write(gameID: id, name: "Changed display name", icns: nil,
+                hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+            #expect(updated == shortcut)
+            let plist = try Data(contentsOf: updated.appendingPathComponent("Contents/Info.plist"))
+            let info = try #require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
+            #expect(info[GameShortcut.gameIDKey] as? String == id)
+            #expect(info["CFBundleDisplayName"] as? String == "Changed display name")
+            destinations.append(shortcut)
+        }
+        #expect(Set(destinations).count == 2)
+        #expect(try Data(contentsOf: marker) == Data("other app".utf8))
+    }
+
     @Test func honkaiShortcutReusesItsDestinationWhenTheDescriptionChanges() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HI3Shortcuts-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

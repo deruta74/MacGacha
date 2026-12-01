@@ -79,6 +79,26 @@ import RuntimeManager
         #expect(CatalogGame(rawValue: "petit-planet") == nil)
     }
 
+    @Test func petitPlanetAdvancesFromItsPreRegistrationBackground() throws {
+        let name = "MacGacha-PetitPlanetBackground-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("petit-planet", forKey: AppModel.selectedGameKey)
+        defaults.set("second", forKey: "lastBackgroundID.petit-planet")
+        let model = model(defaults: defaults)
+        let card = model.launcherGame(for: "petit-planet")
+        let slides = ["first", "second", "third"].map { GameBackground(id: $0, image: URL(filePath: "/inert/\($0).png")) }
+        model.applyArt([card.id: GameArt(backgrounds: slides)], in: .global)
+        let art = try #require(model.launcherArt(for: card.id))
+        let store = UserDefaultsBackgroundSelectionStore(defaults: defaults)
+        let session = BackgroundSelectionSession(store: store)
+        var selection = BackgroundSelection(clock: ContinuousClock(), session: session)
+        selection.update(region: .global, gameID: card.id, backgrounds: art.backgrounds, animated: true, reduceMotion: false)
+        #expect(selection.slides?.current.id == "third")
+        #expect(store.lastShownID(for: card.id) == "third")
+        #expect(store.lastShownID(for: "petit-planet-cn") == nil)
+    }
+
     @Test(arguments: [false, true])
     func legacyHonkaiBackgroundMigratesIndependentlyOfSelectedGame(hasCurrent: Bool) throws {
         let name = "MacGacha-HI3Background-\(UUID())"
