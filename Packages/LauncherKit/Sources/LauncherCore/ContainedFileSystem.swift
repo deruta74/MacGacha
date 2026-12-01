@@ -929,6 +929,24 @@ public struct ContainedFileSystem: Sendable, Hashable {
         return result
     }
 
+    /// Streams an exclusively owned flat object directory. Only retained names
+    /// occupy memory; an interrupted prune can restart from its published plan.
+    package func pruneFlatDirectory(at path: SafeRelativePath, keeping names: Set<String>) throws {
+        guard let fd = try directory(path.components, create: false) else { return }
+        defer { close(fd) }
+        var subtreeBudget = Self.entryLimit
+        let parentDisplay = display(path.components)
+        try visitRawNames(in: fd) { bytes in
+            guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
+            if !names.contains(name) {
+                try removeEntry(name, parent: fd, display: parentDisplay + "/" + name,
+                    insideTree: true, depth: 1, budget: &subtreeBudget)
+            }
+            return true
+        }
+        try synchronize(fd)
+    }
+
     /// Returns immediate children as paths relative to this filesystem's root.
     public func contentsOfDirectory(at path: SafeRelativePath) throws -> [SafeRelativePath] {
         let result = try contentsOfDirectoryReportingInvalid(at: path)
@@ -1057,6 +1075,17 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func rawNames(in fd: Int32, budget: inout Int, maximumEntries: Int? = nil) throws -> [[UInt8]] {
+        var result: [[UInt8]] = []
+        try visitRawNames(in: fd) { name in
+            guard budget > 0 else { throw LauncherError.io("Directory entry limit exceeded") }
+            budget -= 1
+            result.append(name)
+            return maximumEntries.map { result.count < $0 } ?? true
+        }
+        return result
+    }
+
+    private func visitRawNames(in fd: Int32, _ visit: ([UInt8]) throws -> Bool) throws {
         let duplicate = dup(fd)
         guard duplicate >= 0 else { throw LauncherError.io("Cannot duplicate directory descriptor") }
         guard let stream = fdopendir(duplicate) else {
@@ -1064,7 +1093,6 @@ public struct ContainedFileSystem: Sendable, Hashable {
             throw LauncherError.io("Cannot open directory stream")
         }
         defer { closedir(stream) }
-        var result: [[UInt8]] = []
         while true {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             errno = 0
@@ -1074,12 +1102,8 @@ public struct ContainedFileSystem: Sendable, Hashable {
             }
             let name = withUnsafeBytes(of: item.pointee.d_name) { Array($0.prefix { $0 != 0 }) }
             if name == [0x2e] || name == [0x2e, 0x2e] { continue }
-            guard budget > 0 else { throw LauncherError.io("Directory entry limit exceeded") }
-            budget -= 1
-            result.append(name)
-            if let maximumEntries, result.count >= maximumEntries { break }
+            if try !visit(name) { break }
         }
-        return result
     }
 
     private func synchronize(_ fd: Int32) throws {

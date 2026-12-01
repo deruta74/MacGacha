@@ -37,11 +37,10 @@ struct PreDownloadStore: Sendable {
         try state.validate()
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
         if state.plan.kind == .chunks {
-            // A synced rename is the per-chunk receipt. Enumerate it once so neither
-            // transfer nor promotion rewrites a campaign-sized JSON file per chunk.
-            let resident = Set(try fs.contentsOfDirectory(at: Self.objects))
+            // Probe only the saved descriptors. Interrupted replacement can leave
+            // unrelated files, and a campaign can exceed the general walk limit.
             state.verified = try Set(state.plan.containers.values.compactMap { entry in
-                try resident.contains(part(entry.object)) ? entry.object.id : nil
+                try fs.size(at: part(entry.object)) == entry.object.transferSize ? entry.object.id : nil
             })
             state.completed = state.completed && state.verified.count == state.plan.containers.count
         }
@@ -74,12 +73,12 @@ struct PreDownloadStore: Sendable {
         return state
     }
     func pruneUnreferencedParts(_ state: PreDownloadState) throws {
-        var keep = Set<SafeRelativePath>()
+        var keep = Set<String>()
         for entry in state.plan.containers.values {
-            try keep.insert(part(entry.object))
-            if state.plan.kind == .chunks { try keep.insert(transferPart(entry.object)) }
+            try keep.insert(part(entry.object).components.last!)
+            if state.plan.kind == .chunks { try keep.insert(transferPart(entry.object).components.last!) }
         }
-        for path in try fs.contentsOfDirectory(at: Self.objects) where !keep.contains(path) { try fs.removeItem(at: path) }
+        try fs.pruneFlatDirectory(at: Self.objects, keeping: keep)
     }
     func remove() throws {
         guard try fs.itemType(at: Self.directory) != nil else { return }
@@ -87,6 +86,9 @@ struct PreDownloadStore: Sendable {
         // Retire resumability durably before an unordered recursive walk can
         // unlink the tombstone. Absence of state also identifies partial cleanup.
         try fs.removeFile(at: Self.statePath)
+        if try fs.itemType(at: Self.objects, allowingLeafSymlink: true) == .directory {
+            try fs.pruneFlatDirectory(at: Self.objects, keeping: [])
+        }
         try fs.removeItem(at: Self.directory)
         try fs.synchronizeParentDirectory(of: Self.directory)
     }

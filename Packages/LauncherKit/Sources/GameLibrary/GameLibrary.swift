@@ -220,6 +220,9 @@ public actor GameLibrary {
             try await store.save(record, for: game.id) // 1. Persist intent before removal.
             try checkLocation(record.installPath, records: records, game: game)
             if let fs {
+                if try fs.itemType(at: PreDownloadStore.directory, allowingLeafSymlink: true) == .directory {
+                    try PreDownloadStore(fs: fs).remove()
+                }
                 if record.ownership == .created {
                     try fs.removePinnedRoot(onlyIfEmpty: false)
                 } else {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
 import Foundation
 import Synchronization
 import Testing
@@ -32,6 +33,30 @@ import TestSupport
         #expect(adopted && hashes.withLock { $0 } == 1)
         #expect(try fs.regularFileIdentity(at: destination) == identity)
         #expect(try fs.size(at: cache.part(object)) == nil)
+    }
+
+    @Test func largeFlatChunkCacheLoadsAndCanBeDeleted() throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), cache = try PreDownloadStore(fs: fs)
+        let plan = try cachePlan(fs: fs, chunk: true)
+        var state = try cache.replace(plan)
+        let object = try #require(plan.containers.values.first).object
+        try fs.writeAtomically(rawZstd(Data("cache".utf8)), to: cache.part(object))
+        state.verified = [object.id]; state.completed = true; try cache.save(state)
+
+        // Leftover parts are legal after interrupted replacement. Cross the real
+        // filesystem walk limit without creating a campaign-sized JSON fixture.
+        let directory = root.url.appendingPathComponent(".macgacha-predownload/objects")
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        for index in 0..<100_001 {
+            let child = openat(fd, String(index), O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            guard child >= 0 else { throw POSIXError(.EIO) }
+            close(child)
+        }
+        #expect(try cache.load() == state)
+        try cache.remove()
+        #expect(try fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
     @Test func descriptorIdentityIsCanonicalAndChangesWithSelectors() throws {
