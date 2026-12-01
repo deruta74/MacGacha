@@ -183,7 +183,8 @@ private final class UpdateCheckServices: GameServices, Sendable {
     }
     private let state = Mutex(State())
     private let gate: UpdateCheckGate?
-    private let backend = PreviewGameServices()
+    private let backend = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1.0")),
+        "zzz": GameState(status: .installed(tag: "1.0"))])
     init(gate: UpdateCheckGate? = nil) { self.gate = gate }
     var normalReads: [String] { state.withLock { $0.normal } }
     var freshReads: [String] { state.withLock { $0.fresh } }
@@ -199,7 +200,10 @@ private final class UpdateCheckServices: GameServices, Sendable {
         await gate?.wait()
         return try result.get()
     }
-    func record(_ id: String) async throws -> GameRecord? { state.withLock { $0.records[id] } }
+    func record(_ id: String) async throws -> GameRecord? {
+        if let record = state.withLock({ $0.records[id] }) { return record }
+        return try await backend.record(id)
+    }
     func setRecord(_ record: GameRecord, for id: String) { state.withLock { $0.records[id] = record } }
     func pendingRecord() throws -> GameRecord {
         GameRecord(installPath: URL(fileURLWithPath: "/inert/Game"), ownership: .created,

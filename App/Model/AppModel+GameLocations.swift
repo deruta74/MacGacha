@@ -67,6 +67,9 @@ import GameLibrary
         volumeEventTask = Task { [weak self] in
             await previous?.value
             if event.isUnmount { await operation?.value }
+            // Do not publish a record before startup has reconciled completion receipts.
+            await self?.ensureGameStartup().value
+            guard self != nil, self?.launchStartupError == nil else { return }
             var refreshIDs = affected, expectedRevisions = revisions
             var recovered = Set<String>()
             if !event.isUnmount, let self, self.languageRestart == nil, !self.updater.isInstallingUpdate {
@@ -88,8 +91,17 @@ import GameLibrary
             }
             for id in refreshIDs {
                 guard !Task.isCancelled else { return }
+                let previousRecord = self?.gameRecords[id]
                 do {
-                    guard let record = try await services.record(id), recovered.contains(id) || Self.volumeEvent(event, affects: record.installPath) else { continue }
+                    guard let record = try await services.record(id) else {
+                        if let self, self.gameRevisions[id] == expectedRevisions[id],
+                            self.gameRecords[id] == previousRecord,
+                            self.gameRecords[id] != nil || !self.localGameRecordsRead.contains(id) {
+                            self.applyLocalGameRecord(nil, id: id)
+                        }
+                        continue
+                    }
+                    guard recovered.contains(id) || Self.volumeEvent(event, affects: record.installPath) else { continue }
                     // Broad discovery is safe for uncached records. Cancellation
                     // needs the captured destination or this verified record.
                     if event.isUnmount, let token = active, token.id == id, token.installPath == nil,
@@ -98,11 +110,9 @@ import GameLibrary
                         await consumer?.value
                     }
                     let status = try await services.locationStatus(id)
-                    guard let self, self.gameRevisions[id] == expectedRevisions[id] else { continue }
-                    self.setGameRecord(id, record)
-                    var state = self.games[id] ?? GameState(status: status)
-                    state.status = status
-                    self.setGameState(id, state)
+                    guard let self, self.gameRevisions[id] == expectedRevisions[id],
+                        self.gameRecords[id] == previousRecord || self.gameRecords[id] == record else { continue }
+                    self.applyLocalGameRecord(record, id: id, status: status)
                 } catch { self?.show(error) }
             }
         }

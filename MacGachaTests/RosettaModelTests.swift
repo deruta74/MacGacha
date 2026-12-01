@@ -23,7 +23,9 @@ import RuntimeManager
     }
 
     @Test func playRefreshesAndRefusesMissingRosetta() async throws {
-        let probe = ModelRosettaProbe(.missing), model = fixture(probe)
+        let records = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1"))])
+        let probe = ModelRosettaProbe(.missing), model = fixture(probe, gameServices: records)
+        model.setGameRecord("genshin", try await records.record("genshin"))
         #expect(model.rosetta == .unknown)
         model.play("genshin")
         await model.launchTasks["genshin"]?.value
@@ -210,9 +212,10 @@ import RuntimeManager
     private var paths: AppPaths { AppPaths(root: URL(fileURLWithPath: "/inert/Rosetta")) }
     private func fixture(_ probe: ModelRosettaProbe, clock: NativeWindowClock = NativeWindowClock(), timeout: Duration = .seconds(300),
         center: NotificationCenter = NotificationCenter(),
+        gameServices: any GameServices = PreviewGameServices(),
         open: @escaping @MainActor @Sendable () async throws -> Void = {}) -> AppModel {
         AppModel(paths: paths, manifest: try? RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: nil,
-            rosettaProbe: probe, activationCenter: center, rosettaClock: clock, rosettaPollTimeout: timeout, rosettaPrompt: open)
+            gameServices: gameServices, rosettaProbe: probe, activationCenter: center, rosettaClock: clock, rosettaPollTimeout: timeout, rosettaPrompt: open)
     }
 }
 

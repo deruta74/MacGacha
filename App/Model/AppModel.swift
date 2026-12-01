@@ -122,6 +122,8 @@ final class AppModel {
     }
     private(set) var games: [String: GameState] = Dictionary(uniqueKeysWithValues: GameDefinition.all.map { ($0.id, GameState(status: .unknown)) })
     private(set) var gameRecords: [String: GameRecord] = [:]
+    private(set) var localGameRecordsRead: Set<String> = []
+    @ObservationIgnored var localGameRecordsTask: Task<Void, Never>?
     var honkaiServerPreference: HonkaiImpactServer?
     private(set) var honkaiServerDescriptions: [String: String]
     var preDownloads: [String: PreDownloadOverlay] = [:]
@@ -181,6 +183,7 @@ final class AppModel {
     private(set) var logLines: [String] = []
     private(set) var isExporting = false
     private(set) var isStarting = true
+    private(set) var localLaunchReady = false
     private(set) var installRoot: URL
 
     @ObservationIgnored let paths: AppPaths
@@ -479,10 +482,10 @@ final class AppModel {
         volumeObservation = volumeEvents.observe { [weak self] event in self?.receiveVolumeEvent(event) }
     }
 
-    func setGameState(_ id: String, _ state: GameState) {
+    func setGameState(_ id: String, _ state: GameState, preserveUpdateCheck: Bool = false) {
         // A status application or operation transition supersedes a manual
         // check, including one still waiting for its remote response.
-        gameUpdateCheck[id] = nil
+        if !preserveUpdateCheck { gameUpdateCheck[id] = nil }
         var state = state
         state.sandboxPhase = gameOperation?.id == id ? gameProgress.sandboxPhase : nil
         state.isAutomaticSandboxUpdate = state.activity != nil && gameOperation?.id == id && gameOperation?.automaticSandboxVersion != nil
@@ -501,7 +504,18 @@ final class AppModel {
         } else { state.timing = nil }
         games[id] = state
     }
-    func setGameRecord(_ id: String, _ record: GameRecord?) { gameRecords[id] = record }
+    func setGameRecord(_ id: String, _ record: GameRecord?) {
+        gameRecords[id] = record
+        localGameRecordsRead.insert(id)
+        if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
+    }
+    func markGameRecordUnread(_ id: String) {
+        if localGameRecordsRead.remove(id) != nil { gameRevisions[id] = UUID() }
+        if var state = games[id] {
+            state.status = .unknown
+            setGameState(id, state)
+        }
+    }
     func setRosetta(_ status: RosettaStatus) { rosetta = status }
     func setRosettaInstallInProgress(_ inProgress: Bool) { rosettaInstallInProgress = inProgress }
     func setArtCacheState(_ state: ArtCacheState, in region: Region) {
@@ -645,6 +659,7 @@ final class AppModel {
         refreshConnectedDisplays()
         await loadUpdateQueue()
         await ensureGameStartup().value
+        await loadLocalGameRecords()
         await continueLanguageRestart(arguments: launchArguments)
         await refreshRosetta()
         do {
@@ -664,6 +679,9 @@ final class AppModel {
             try? await refreshAutomaticRetention()
             await refreshLogs()
         } catch { show(error) }
+        localLaunchReady = true
+        let waiters = startupWaiters; startupWaiters = []
+        for waiter in waiters { waiter.resume() }
         await refreshGames()
         await eventsHydration.value
         scheduleRuntimeCatalogRefresh()
@@ -671,13 +689,11 @@ final class AppModel {
         startupFinished = true
         startUpdateQueueMonitoring()
         evaluateUpdateQueue()
-        let waiters = startupWaiters; startupWaiters = []
-        for waiter in waiters { waiter.resume() }
     }
 
-    /// Returns once `start()` has completed, whoever called it.
+    /// Waits for local launch prerequisites. Remote game metadata refreshes separately.
     func waitForStartup() async {
-        guard !startupFinished else { return }
+        guard isStarting, !localLaunchReady else { return }
         await withCheckedContinuation { startupWaiters.append($0) }
     }
 
@@ -1208,10 +1224,14 @@ extension AppModel {
         logLines: [String] = ["Runtime manager ready", "D3DMetal requires acceptance of Apple's license terms"],
         games: [String: GameState] = sampleGameStates, region: Region = .global) -> AppModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Preview-\(UUID().uuidString)")
+        let gameServices = PreviewGameServices(states: games)
         let model = AppModel(paths: AppPaths(root: root), manifest: try? RuntimeManifest(components: []),
-            services: PreviewRuntimeServices(), defaults: nil, gameServices: PreviewGameServices(states: games))
+            services: PreviewRuntimeServices(), defaults: nil, gameServices: gameServices)
         model.regionLoadingEnabled = false; model.region = region; model.games = [:]
-        for (id, state) in games { model.setGameState(id, state) }
+        for (id, state) in games {
+            model.setGameRecord(id, try? gameServices.previewRecord(id))
+            model.setGameState(id, state)
+        }
         model.rows = rows; model.consentRequest = consent; model.importState = importState
         model.installed = rows.compactMap { row in
             guard case .installed(let source) = row.state,

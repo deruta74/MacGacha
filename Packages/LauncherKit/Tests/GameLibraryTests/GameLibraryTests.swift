@@ -636,6 +636,10 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
     @Test func offlineStatusUsesCachedBranch() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertise(2)
         #expect(await f.library.status(game) == .updateAvailable(from: "1.0", to: "2.0"))
+        let record = try #require(try await f.store.load(game.id))
+        let offline = MockCDN()
+        #expect(await f.restarted(http: offline).cachedStatus(game, record: record) == .updateAvailable(from: "1.0", to: "2.0"))
+        #expect(offline.requestLog.isEmpty)
         f.cdn.enqueueFault("hyp/hyp-connect/api/getGameBranches", .transportError)
         #expect(await f.restarted().status(game) == .updateAvailable(from: "1.0", to: "2.0"))
     }

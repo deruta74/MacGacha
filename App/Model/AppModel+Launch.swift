@@ -149,7 +149,8 @@ import RuntimeManager
     }
 
     func canRetrySuccessfulLaunch(_ id: String) -> Bool {
-        guard case .failed(let failure) = launchStates[id], failure.diagnosis?.retryID != nil else { return false }
+        guard installedRecordForPlay(id) != nil,
+            case .failed(let failure) = launchStates[id], failure.diagnosis?.retryID != nil else { return false }
         return canBeginGameOrRuntimeOperation() && launchSlotOwner == nil && launchTasks.isEmpty &&
             !runtimeCatalogUnavailable && runtimeCatalogMutationID == nil && canPlayAlongsideGameOperation(id)
     }
@@ -160,9 +161,39 @@ import RuntimeManager
         play(id, retryID: retryID)
     }
 
-    func play(_ id: String) { play(id, retryID: nil) }
+    func play(_ id: String, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+        play(id, retryID: nil, onInstallationChanged: onInstallationChanged)
+    }
 
-    private func play(_ id: String, retryID: UUID?) {
+    func installedRecordForPlay(_ id: String) -> GameRecord? {
+        guard localGameRecordsRead.contains(id), let record = gameRecords[id],
+            record.installed != nil, record.pending == nil, !record.uninstalling else { return nil }
+        return record
+    }
+
+    private func recheckInstalledRecordForPlay(_ id: String) async -> GameRecord? {
+        while !Task.isCancelled {
+            let previous = gameRecords[id], revision = gameRevisions[id]
+            do {
+                let record = try await gameServices.record(id)
+                if record != gameRecords[id] || !localGameRecordsRead.contains(id) {
+                    // Retry a superseded read instead of refusing a still-launchable game.
+                    guard gameRevisions[id] == revision, gameRecords[id] == previous else { continue }
+                    gameRevisions[id] = UUID()
+                    applyLocalGameRecord(record, id: id)
+                }
+                return installedRecordForPlay(id)
+            } catch {
+                guard gameRevisions[id] == revision, gameRecords[id] == previous else { continue }
+                markGameRecordUnread(id)
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func play(_ id: String, retryID: UUID?, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+        guard installedRecordForPlay(id) != nil else { return }
         guard canBeginGameOrRuntimeOperation() else { return }
         guard !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
             canPlayAlongsideGameOperation(id),
@@ -208,7 +239,6 @@ import RuntimeManager
                     return
                 }
                 try await self.flushLaunchSettings()
-                guard let record = self.gameRecords[id] else { throw LauncherError.io("Game is not installed") }
                 try await self.recheckGameLocation(id)
                 // Preferences can change during startup/location/settings reads.
                 // Join a toggle's stop before crossing the actual launch boundary.
@@ -218,6 +248,13 @@ import RuntimeManager
                         try await self.pauseDownloadForPlay(operation)
                     }
                 }
+                // A local refresh can retire the installation while Play is preparing.
+                guard self.installedRecordForPlay(id) != nil,
+                    let record = await self.recheckInstalledRecordForPlay(id) else {
+                    onInstallationChanged?()
+                    _ = await self.refreshLaunchSession(id)
+                    return
+                }
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)
                 } else {
@@ -225,6 +262,10 @@ import RuntimeManager
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
+                    if case .failed = event, await self.recheckInstalledRecordForPlay(id) == nil {
+                        onInstallationChanged?()
+                        continue
+                    }
                     await self.handleLaunch(event, id: id)
                 }
                 // .restored may be delivered before the core releases its context.
@@ -234,11 +275,15 @@ import RuntimeManager
                 self.liveLaunchGames.remove(id)
                 if self.launchSlotOwner == id { self.launchSlotOwner = nil }
             } catch {
-                let diagnosed = await services.diagnose(game: id, gameBuild: self.gameRecords[id]?.installed?.tag ?? "unknown", gameBuildID: self.gameRecords[id]?.installed?.buildID, reason: .classify(error))
-                let diagnosis = retryID == nil ? diagnosed : LaunchDiagnosis(reason: diagnosed.reason,
-                    previous: diagnosed.previous, attempted: diagnosed.attempted)
-                self.recordLaunchFailure(LaunchFailureInfo(stage: .preflight,
-                    message: launcherError(error).userMessage, hasLog: false, unverifiedBuild: false, diagnosis: diagnosis), id: id)
+                if let installed = await self.recheckInstalledRecordForPlay(id)?.installed {
+                    let diagnosed = await services.diagnose(game: id, gameBuild: installed.tag, gameBuildID: installed.buildID, reason: .classify(error))
+                    if self.installedRecordForPlay(id) != nil {
+                        let diagnosis = retryID == nil ? diagnosed : LaunchDiagnosis(reason: diagnosed.reason,
+                            previous: diagnosed.previous, attempted: diagnosed.attempted)
+                        self.recordLaunchFailure(LaunchFailureInfo(stage: .preflight,
+                            message: launcherError(error).userMessage, hasLog: false, unverifiedBuild: false, diagnosis: diagnosis), id: id)
+                    } else { onInstallationChanged?() }
+                } else { onInstallationChanged?() }
                 _ = await self.refreshLaunchSession(id)
             }
         }
@@ -288,6 +333,11 @@ import RuntimeManager
                 cause: failure.cause, diagnosis: failure.diagnosis), id: id)
             _ = await refreshLaunchSession(id)
         }
+    }
+
+    func clearLaunchFailure(_ id: String) {
+        launchFailures[id] = nil
+        if case .failed = launchStates[id] { launchStates[id] = nil }
     }
 
     private func recordLaunchFailure(_ failure: LaunchFailureInfo, id: String) {

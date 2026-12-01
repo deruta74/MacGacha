@@ -111,6 +111,8 @@ struct GameShortcutTests {
         #expect(!model.launchedHidden)
         #expect(model.notificationSelection?.gameID == "zzz")
         #expect(reveals == 1)
+        #expect(model.launchState(for: "zzz") == nil)
+        #expect(model.launchFailures["zzz"] == nil)
     }
 
     @Test func otherURLsDoNothing() async {

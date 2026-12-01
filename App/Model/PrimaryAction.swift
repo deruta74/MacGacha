@@ -50,7 +50,8 @@ enum PrimaryAction: Sendable, Equatable {
     }
 
     static func resolve(_ state: GameState, runtimesReady: Bool,
-        launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown) -> Self {
+        launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown,
+        localRecordKnown: Bool = true) -> Self {
         switch launch {
         case .starting: return .launching
         case .running, .ready: return .playing
@@ -63,6 +64,7 @@ enum PrimaryAction: Sendable, Equatable {
         case .needsApproval: return .continueInParts
         case nil: break
         }
+        guard localRecordKnown else { return .preparing }
         switch state.status {
         case .locationUnavailable: return .locationUnavailable
         case .notInstalled: return .install

@@ -287,6 +287,8 @@ import RuntimeManager
         #expect(model.runtimeCatalogUnavailable == unreadable)
         if unreadable {
             #expect(model.effectiveRuntimeManifest == nil)
+            let records = PreviewGameServices(states: ["genshin": GameState(status: .installed(tag: "1"))])
+            model.setGameRecord("genshin", try await records.record("genshin"))
             model.play("genshin"); #expect(model.launchSlotOwner == nil)
             disk.withLock { $0.unreadable = false; $0.fail = false }
             await model.reconcileRuntimeCatalog()

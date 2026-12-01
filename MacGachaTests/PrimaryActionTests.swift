@@ -100,10 +100,13 @@ struct PrimaryActionTests {
                 #expect(PrimaryAction.resolve(GameState(status: status), runtimesReady: ready) == expected)
             }
         }
-        for status in [GameStatus.installed(tag: "1"), .unknown] {
-            #expect(PrimaryAction.resolve(GameState(status: status), runtimesReady: false) == .setUpRuntimes)
-            #expect(PrimaryAction.resolve(GameState(status: status), runtimesReady: true) == .play)
-        }
+        let installed = GameState(status: .installed(tag: "1"))
+        #expect(PrimaryAction.resolve(installed, runtimesReady: false) == .setUpRuntimes)
+        #expect(PrimaryAction.resolve(installed, runtimesReady: true) == .play)
+        let unknown = GameState(status: .unknown)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: true, localRecordKnown: false) == .preparing)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: false, localRecordKnown: false) == .preparing)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: true, localRecordKnown: true) == .play)
     }
 
     @Test func spaceVerdictBoundaries() {

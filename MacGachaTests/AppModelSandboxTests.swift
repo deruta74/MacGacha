@@ -178,6 +178,23 @@ import RuntimeManager
         #expect(fake.actions.isEmpty)
     }
 
+    @Test func automaticSandboxUpdateKeepsLaunchFailure() async throws {
+        let fake = SandboxModelServices(), model = try await fixture(fake)
+        defer { fake.finish() }
+        let id = "genshin"
+        let failure = LaunchFailure(stage: .preflight, message: "Earlier failure", logURL: nil, unverifiedBuild: false)
+        await model.handleLaunch(.failed(failure), id: id)
+        let previous = try #require(model.launchFailures[id])
+        model.automaticSandboxAttempts[id] = nil
+        await model.refreshGames()
+        let operation = try #require(model.gameTask)
+        await fake.waitForOpen()
+        #expect(model.isAutomaticallyUpdatingSandbox(id))
+        #expect(model.launchState(for: id) == .failed(previous))
+        fake.emit(.phase(.completed)); fake.finish(); await operation.value
+        #expect(model.launchFailures[id] == previous)
+    }
+
     @Test(.timeLimit(.minutes(1))) func automaticFailureIsQuietAndLimitedPerVersion() async throws {
         let fake = SandboxModelServices(), model = try await fixture(fake, allowAutomatic: true)
         defer { fake.finish() }

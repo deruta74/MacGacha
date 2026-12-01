@@ -165,6 +165,8 @@ import Launch
         #expect(!model.canBeginGameOrRuntimeOperation())
         #expect(!model.canChangeRuntimeCatalog)
         #expect(!model.canRemoveRuntime("wine-1"))
+        let other = try #require(GameDefinition.find("zzz"))
+        model.setGameRecord(other.id, fixture.record(game: other, root: fixture.paths.games))
         model.play("zzz")
         #expect(model.launchSlotOwner == nil)
         await gate.release()
