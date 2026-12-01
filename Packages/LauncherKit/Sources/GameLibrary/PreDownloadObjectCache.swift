@@ -18,6 +18,13 @@ struct PreDownloadObjectCache: InstallObjectCache {
             if target.tag != record.installed?.tag { try cache.remove() }
             return nil
         }
+        let adapter = PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
+        if saved.plan.kind == .chunks, plan.files.contains(where: { $0.recipe != nil }) {
+            // Patch recipes can displace previously downloaded chunks. Keep those
+            // parts until the installed record advances. For a mixed release the
+            // engine still requests primary chunks for files without a recipe.
+            return plan.files.contains(where: { $0.recipe == nil }) ? adapter : nil
+        }
         let needed = saved.plan.kind == .chunks ? InstallPlan.primaryObjectIDs(in: plan.files) : Set(plan.files.compactMap { $0.recipe?.containerID })
         // A chunk plan is not evidence of replacement patch metadata: ldiff may
         // be disabled or discovery may have failed. Keep cache ownership until
@@ -37,7 +44,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
             }
         }
         guard !matching.isEmpty else { return nil }
-        return PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
+        return adapter
     }
 
     func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool {

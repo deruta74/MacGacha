@@ -1214,10 +1214,10 @@ private struct LibraryFixture: ~Copyable {
         cdn.serve("downloader/sophon_chunk/api/getBuild", data: try jsonData(["build_id": buildID ?? "build-\(version)", "tag": "\(version).0", "manifests": descriptors]))
     }
 
-    func advertisePatches(tag: String = "2.0", buildID: String = "build-2", omitVoice: Bool = false, changedVoices: Bool = false, patchID: String = "patch-2") throws {
+    func advertisePatches(tag: String = "2.0", buildID: String = "build-2", omitVoice: Bool = false, changedVoices: Bool = false, patchID: String = "patch-2", chunkOnlyVoice: Bool = false) throws {
         let old = syntheticFiles(1), target = syntheticFiles(2, changedVoices: changedVoices)
         var descriptors: [[String: Any]] = []
-        for (id, matching, paths) in [("base", "game", ["GenshinImpact.exe", "data/01"]), ("extra", "extra", []), ("voice", "en-us", ["audio/en1"])] {
+        for (id, matching, paths) in [("base", "game", ["GenshinImpact.exe", "data/01"]), ("extra", "extra", []), ("voice", "en-us", chunkOnlyVoice ? [] : ["audio/en1"])] {
             if omitVoice && id == "voice" { continue }
             var manifest = ProtobufWriter(), container = Data("pad".utf8)
             var patchEntries: [(ProtobufWriter, ProtobufWriter)] = []
@@ -1542,6 +1542,36 @@ extension GameLibraryTests {
             _ = try await libraryCollect(await f.library.update(game, approved: true))
         }
         #expect(try cache.load() == saved)
+    }
+
+    @Test(arguments: [false, true])
+    func patchReleaseKeepsCachedRecipeFallbackChunksThroughPreflight(chunkOnlyVoice: Bool) async throws {
+        let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
+        try f.advertise(1)
+        try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false, changedVoices: true)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs)
+        let before = try #require(try cache.load())
+        try f.advertise(2, enableLdiff: true, diffTags: ["1.0"], changedVoices: true)
+        try f.advertisePatches(changedVoices: true, chunkOnlyVoice: chunkOnlyVoice)
+        disk.bytes.withLock { $0 = 0 }
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.update(game, approved: true)) }
+        let plan = try #require(try await f.store.loadPlan(for: game.id))
+        let voicePath = try SafeRelativePath("audio/en1")
+        #expect(Set(plan.files.filter { $0.recipe == nil }.map(\.path)) == (chunkOnlyVoice ? [voicePath] : []))
+        let voiceID = md5Library(Data("voice-1-v2".utf8)).hex
+        for entry in before.plan.containers.values {
+            let object = entry.object
+            let path = try chunkOnlyVoice && object.id == voiceID ? StagingLayout(id: plan.id).object(object) : cache.part(object)
+            #expect(try f.fs.size(at: path) == object.transferSize)
+        }
+        if !chunkOnlyVoice { #expect(try cache.load() == before) }
+        disk.bytes.withLock { $0 = Int64.max }
+        let start = f.cdn.requestLog.count
+        #expect(try await libraryCollect(await f.library.resume(game, approved: true)).last == .phase(.completed))
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
     @Test func disabledLdiffChunkPreflightKeepsMatchingCacheUntilDurableCompletion() async throws {
