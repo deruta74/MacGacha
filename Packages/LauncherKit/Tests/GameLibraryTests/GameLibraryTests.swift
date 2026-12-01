@@ -1160,7 +1160,7 @@ private struct LibraryFixture: ~Copyable {
     func assertFiles(_ version: Int, changedFiles: Int = 1) throws {
         for (path, body) in syntheticFiles(version, changedFiles: changedFiles) { #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data(body.utf8)) }
     }
-    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english) throws {
+    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english, rechunkBase: Bool = false) throws {
         let groups = voiceSources.groups
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
             "type": id.hasPrefix("voice") ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
@@ -1172,6 +1172,7 @@ private struct LibraryFixture: ~Copyable {
         for (id, matching) in groups {
             var manifest = ProtobufWriter()
             var files = syntheticFiles(version, sharedAcrossFiles: sharedAcrossFiles, changedFiles: changedFiles, changedVoices: changedVoices)
+            if rechunkBase { files["audio/en1"] = "file" }
             if reuseVoice { files["data/01"] = "voice-1" }
             if voiceSources == .independent {
                 files["audio/ja1"] = "japanese-source"
@@ -1184,6 +1185,7 @@ private struct LibraryFixture: ~Copyable {
                 if !belongs { continue }
                 let pieces: [String]
                 if sharedAcrossFiles && (path == "data/01" || path == "data/02") { pieces = ["common", String(body.dropFirst(6))] }
+                else if rechunkBase && path == "data/02" { pieces = ["file", "-2"] }
                 else { pieces = path == "GenshinImpact.exe" ? ["common", "v\(version)!!!"] : [body] }
                 var file = ProtobufWriter(); file.string(1, path); var offset: UInt64 = 0
                 for piece in pieces {
@@ -1822,8 +1824,8 @@ private enum FixtureVoiceSources: Sendable {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english) throws {
-        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice, voiceSources: voiceSources)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english, rechunkBase: Bool = false) throws {
+        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice, voiceSources: voiceSources, rechunkBase: rechunkBase)
         if enableLdiff { try advertisePatches() }
         let groups = voiceSources.groups
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
@@ -2025,6 +2027,27 @@ extension GameLibraryTests {
         #expect(try root.itemType(at: SafeRelativePath("Install/.macgacha-predownload")) == nil)
         if adopted { #expect(try f.fs.readFile(at: SafeRelativePath("unmanaged"), maxBytes: 4) == Data("keep".utf8)) }
         #expect(try await f.store.load(game.id) == nil)
+    }
+
+    @Test func removingVoiceDropsChunkAlsoMentionedByUnchangedBaseFile() async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1)
+        try await f.installGame()
+        // The target splits the unchanged base file "file-2" into "file" and "-2".
+        // Only the changed voice file downloads "file".
+        try f.advertisePreDownload(enableLdiff: false, rechunkBase: true)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs)
+        let before = try #require(try cache.load())
+        let voiceID = md5Library(Data("file".utf8)).hex
+        let voiceObject = try #require(before.plan.containers[voiceID]?.object)
+        _ = try await libraryCollect(await f.library.setVoices(game, []))
+        let after = try #require(try cache.load())
+        #expect(after.plan.containers[voiceID] == nil)
+        #expect(try f.fs.size(at: cache.part(voiceObject)) == nil)
+        let info = try await f.library.preDownloadInfo(game, refresh: false)
+        #expect(info.state == .ready)
+        #expect(info.bytes == Int64(rawZstd(Data("v2!!!".utf8)).count + rawZstd(Data("edit-2".utf8)).count))
     }
 
     @Test(arguments: [false, true]) func voiceRemovalPrunesOnlyUnreferencedCachedObjects(ldiff: Bool) async throws {

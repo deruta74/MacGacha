@@ -225,10 +225,13 @@ extension GameLibrary {
             var ids = Set<String>(), ownerGroups = Set<Set<String>>()
             for file in entry.manifest.files {
                 try Task.checkCancellation()
-                for chunk in file.chunks where needed.contains(chunk.id) { ids.insert(chunk.id) }
                 if let task = changed[file.path] {
                     for extent in task.extents {
-                        if case .local(let source, _) = extent.source, let owners = sourceVoices[source] { ownerGroups.insert(owners) }
+                        switch extent.source {
+                        case .chunk(let id): ids.insert(id)
+                        case .local(let source, _):
+                            if let owners = sourceVoices[source] { ownerGroups.insert(owners) }
+                        }
                     }
                 } else if let owners = sourceVoices[file.path] {
                     ownerGroups.insert(owners) // The delta retains the existing whole file.
