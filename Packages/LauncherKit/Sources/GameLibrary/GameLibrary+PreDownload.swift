@@ -26,7 +26,16 @@ extension GameLibrary {
         let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, expectedRootIdentity: record.installIdentity))
         let saved: PreDownloadState?
         do { saved = try cache.load() }
-        catch LauncherError.journalCorrupt { return PreDownloadInfo(state: .unavailable, canDelete: true) }
+        catch LauncherError.journalCorrupt {
+            let deleteOnly = PreDownloadInfo(state: .unavailable, canDelete: true)
+            guard refresh, record.pending == nil else { return deleteOnly }
+            do {
+                let scope = try await preDownloadScope(game)
+                defer { withExtendedLifetime(scope) {} }
+                guard scope.record == record else { return deleteOnly }
+                saved = try scope.cache.loadOrRetireInvalid()
+            } catch LauncherError.busy { return deleteOnly }
+        }
         if !refresh { return try cache.info(saved, installed: installed, edition: game.id) }
         if record.pending != nil { return PreDownloadInfo(state: .unavailable, canDelete: saved != nil) }
         let branches: (main: GameBranch, preDownload: GameBranch?)

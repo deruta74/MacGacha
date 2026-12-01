@@ -1773,6 +1773,24 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
+    @Test func refreshRetiresMalformedCacheUnderExclusionAndDiscoversOffer() async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        let corrupt = Data("malformed state".utf8)
+        try f.fs.writeAtomically(corrupt, to: PreDownloadStore.statePath)
+        let deleteOnly = PreDownloadInfo(state: .unavailable, canDelete: true)
+        #expect(try await f.library.preDownloadInfo(game, refresh: false) == deleteOnly)
+        do {
+            let lease = try await f.store.acquireOperationLease()
+            defer { withExtendedLifetime(lease) {} }
+            #expect(try await f.library.preDownloadInfo(game) == deleteOnly)
+            #expect(try f.fs.readFile(at: PreDownloadStore.statePath, maxBytes: 100) == corrupt)
+        }
+        let info = try await f.library.preDownloadInfo(game)
+        #expect(info.state == .available && info.version == "2.0" && !info.canDelete)
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
     @Test func newCampaignPrunesOldCacheEvenWhenItsMetadataFails() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
         _ = try await libraryCollect(await f.library.preDownload(game))
