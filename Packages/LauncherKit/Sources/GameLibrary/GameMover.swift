@@ -56,7 +56,11 @@ public struct GameMover: Sendable {
                 throw LauncherError.io("Move destination exists")
             }
             try requireNoRecovery(game.id, record: record, source: source)
-            let cache = try PreDownloadStore(fs: source).loadOrRetireInvalid()
+            let cacheStore = try PreDownloadStore(fs: source)
+            let cache = try cacheStore.loadOrRetireInvalid()
+            // Interrupted replacement can leave old campaigns alongside the
+            // active one. Move only the objects named by the published plan.
+            if let cache { try cacheStore.pruneUnreferencedParts(cache) }
             let entries = try inspectMoveTree(source)
             try validateLinks(entries)
             let sourceParent = try ContainedFileSystem(root: record.installPath.deletingLastPathComponent(), fileOps: fileOps).pinRoot()

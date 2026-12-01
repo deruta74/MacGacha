@@ -307,8 +307,13 @@ import TestSupport
         try source.writeAtomically(payload, to: cache.part(object))
         saved.verified = [object.id]
         try cache.save(saved)
+        // Replacement can be interrupted after publication, leaving objects
+        // outside the saved plan (and therefore outside its entry budget).
+        let orphan = try SafeRelativePath(".macgacha-predownload/objects/superseded.part")
+        try source.writeAtomically(Data([1]), to: orphan)
         try await f.mover(crossVolume: crossVolume).move(f.game, to: f.destination)
         let target = try ContainedFileSystem(root: f.final), movedCache = try PreDownloadStore(fs: target)
+        #expect(try target.size(at: orphan) == nil)
         let state = try #require(try movedCache.load())
         #expect(state.plan.installation == (try target.rootIdentity()))
         #expect(state.verified == saved.verified && !state.completed)
