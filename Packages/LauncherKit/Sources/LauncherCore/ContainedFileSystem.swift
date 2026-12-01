@@ -363,11 +363,17 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Returns nil when missing; non-regular leaves and symlink ancestors are refused.
     public func size(at path: SafeRelativePath) throws -> Int64? {
+        try size(at: path, requiringSingleLink: false)
+    }
+
+    package func size(at path: SafeRelativePath, requiringSingleLink: Bool) throws -> Int64? {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return nil }
         defer { close(parent) }
         guard let info = try entry(path.components.last!, parent: parent) else { return nil }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw LauncherError.unsafePath(display(path.components)) }
+        guard info.st_mode & S_IFMT == S_IFREG, !requiringSingleLink || info.st_nlink == 1 else {
+            throw LauncherError.unsafePath(display(path.components))
+        }
         guard info.st_size >= 0 else { throw LauncherError.io("Invalid file size") }
         return info.st_size
     }

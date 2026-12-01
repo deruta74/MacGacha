@@ -1931,14 +1931,17 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
-    @Test(arguments: ["stale-directory", "released-link", "patch-directory", "invalid-state", "partial-directory"])
+    @Test(arguments: ["stale-directory", "released-link", "patch-directory", "invalid-state", "partial-directory", "linked-payload"])
     func malformedCacheDoesNotBlockUpdate(damage: String) async throws {
         let f = try LibraryFixture(), patch = damage == "patch-directory"
         try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: patch)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
         let object = try #require(saved.plan.containers.values.first?.object)
-        if damage == "invalid-state" {
+        if damage == "linked-payload" {
+            let source = try cache.part(object).resolved(against: f.install)
+            try FileManager.default.linkItem(at: source, to: f.base.appendingPathComponent("second-name"))
+        } else if damage == "invalid-state" {
             try f.fs.writeAtomically(Data("invalid".utf8), to: PreDownloadStore.statePath)
         } else {
             let path = try damage == "partial-directory" ? cache.transferPart(object) : cache.part(object)

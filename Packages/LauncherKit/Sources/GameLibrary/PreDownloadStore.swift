@@ -49,16 +49,18 @@ struct PreDownloadStore: Sendable {
         do {
             state = try JSONDecoder().decode(PreDownloadState.self, from: bytes)
             try state.validate()
-        }
-        catch { throw LauncherError.journalCorrupt("invalid pre-download state") }
+        } catch { throw LauncherError.journalCorrupt("invalid pre-download state") }
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
         // Unknown siblings can remain after replacement. Probe the exact saved
         // paths without walking the cache or trusting a nonregular payload.
+        if let type = try fs.itemType(at: Self.objects), type != .directory {
+            throw LauncherError.journalCorrupt("invalid pre-download object directory")
+        }
         var completeChunks = Set<String>()
         for entry in state.plan.containers.values {
-            let size = try fs.size(at: part(entry.object))
+            let size = try fs.size(at: part(entry.object), requiringSingleLink: true)
             if state.plan.kind == .chunks {
-                _ = try fs.size(at: transferPart(entry.object))
+                _ = try fs.size(at: transferPart(entry.object), requiringSingleLink: true)
                 if size == entry.object.transferSize { completeChunks.insert(entry.object.id) }
             }
         }
