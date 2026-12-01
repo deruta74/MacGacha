@@ -49,6 +49,73 @@ import TestSupport
         #expect(PreDownloadCategory.canonicalGroups(groups) == [["en-us"], ["en-us", "ja-jp"]])
     }
 
+    @Test(arguments: [false, true]) func onlyPatchReceiptsAreListedInSavedState(chunk: Bool) throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), store = try PreDownloadStore(fs: fs)
+        let plan = try cachePlan(fs: fs, chunk: chunk), object = try #require(plan.containers.values.first?.object)
+        var state = try store.replace(plan)
+        let payload = chunk ? rawZstd(Data("cache".utf8)) : Data("cache".utf8)
+        try fs.writeAtomically(payload, to: store.part(object))
+        state.verified.insert(object.id)
+        for completed in [false, true] {
+            state.completed = completed
+            try store.save(state)
+            let bytes = try fs.readFile(at: PreDownloadStore.statePath, maxBytes: PreDownloadStore.maximumBytes)
+            var json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+            #expect(json["verified"] as? [String] == (chunk ? nil : [object.id]))
+            #expect(try store.load() == state)
+            if chunk {
+                json["verified"] = [object.id] // Legacy states serialized chunk receipts.
+                try fs.writeAtomically(JSONSerialization.data(withJSONObject: json), to: PreDownloadStore.statePath)
+                #expect(try store.load() == state)
+            }
+        }
+        try fs.removeFile(at: store.part(object))
+        if chunk {
+            let loaded = try #require(try store.load())
+            #expect(loaded.verified.isEmpty && !loaded.completed)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SCALE_PREDOWNLOAD"] == "1"))
+    func maximumChunkCampaignCanPublishReadyAndReloadAllReceipts() throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), store = try PreDownloadStore(fs: fs)
+        let bytes = Data("cache".utf8), payload = rawZstd(bytes), md5 = cacheDigest(bytes)
+        var descriptors: [String: PreDownloadContainer] = [:]
+        for index in 0..<PreDownloadPlan.maximumChunks {
+            let id = md5.hex + "-" + String(format: "%016x", index)
+            let url = try #require(URL(string: "https://cdn.hoyoverse.com/chunks/" + id))
+            let object = ChunkObject(id: id, urls: [url], transferSize: Int64(payload.count),
+                decodedSize: Int64(bytes.count), decodedDigest: md5, codec: .zstd)
+            descriptors[id] = PreDownloadContainer(rawID: id, object: object)
+        }
+        let category = PreDownloadCategory(id: "base", matchingField: "game", containers: Array(descriptors.keys))
+        let plan = try PreDownloadPlan(edition: "zzz", region: .global, installation: fs.rootIdentity(), sourceTag: "1.0",
+            targetTag: "2.0", buildID: "future", patchID: nil, kind: .chunks, categories: [category], voices: [], containers: descriptors)
+        var state = try PreDownloadState(plan: plan)
+        try store.save(state)
+        let initialSize = try #require(try fs.size(at: PreDownloadStore.statePath))
+        #expect(initialSize > 64 << 20)
+        let fd = open(PreDownloadStore.objects.resolved(against: root.url).path, O_RDONLY | O_DIRECTORY)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        for entry in descriptors.values {
+            let name = try store.part(entry.object).components.last!
+            let child = openat(fd, name, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            guard child >= 0 else { throw POSIXError(.EIO) }
+            let count = payload.withUnsafeBytes { Darwin.write(child, $0.baseAddress, $0.count) }
+            close(child)
+            guard count == payload.count else { throw POSIXError(.EIO) }
+        }
+        state.verified = Set(descriptors.keys)
+        state.completed = true
+        try store.save(state)
+        let finalSize = try #require(try fs.size(at: PreDownloadStore.statePath))
+        #expect(finalSize <= initialSize)
+        let reloaded = try #require(try store.load())
+        #expect(reloaded.completed && reloaded.verified.count == PreDownloadPlan.maximumChunks)
+        try store.remove()
+    }
+
     @Test func descriptorIdentityIsCanonicalAndChangesWithSelectors() throws {
         let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
         let a = try cachePlan(fs: fs), b = try cachePlan(fs: fs, build: "promoted")

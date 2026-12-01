@@ -6,7 +6,7 @@ import DownloadEngine
 
 /// Caller owns the operation lease and drained game exclusion for every mutation.
 struct PreDownloadStore: Sendable {
-    static let maximumBytes = 64 << 20
+    static let maximumBytes = InstallPlan.maximumEncodedBytes
     static let directory = try! SafeRelativePath(".macgacha-predownload")
     static let statePath = try! SafeRelativePath(".macgacha-predownload/state.json")
     private static let deleting = try! SafeRelativePath(".macgacha-predownload/deleting")
@@ -48,7 +48,7 @@ struct PreDownloadStore: Sendable {
         let bytes = try fs.readFile(at: Self.statePath, maxBytes: Self.maximumBytes)
         do {
             state = try JSONDecoder().decode(PreDownloadState.self, from: bytes)
-            try state.validate()
+            try state.validate(checkReceipts: state.plan.kind == .patch)
         } catch { throw LauncherError.journalCorrupt("invalid pre-download state") }
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
         // Unknown siblings can remain after replacement. Probe the exact saved

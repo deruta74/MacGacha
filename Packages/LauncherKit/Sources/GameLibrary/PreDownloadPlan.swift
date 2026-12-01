@@ -37,6 +37,7 @@ struct PreDownloadContainer: Codable, Sendable, Hashable {
 
 /// Immutable transfer descriptors. No game-file recipes or installed-build state.
 struct PreDownloadPlan: Codable, Sendable, Equatable {
+    static let maximumChunks = 200_000
     let edition: String
     let region: Region
     let installation: FileSystemIdentity
@@ -79,7 +80,7 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
             sourceTag != targetTag, categories.count <= 256, voices.count <= 32,
             voices == voices.sorted(), Set(voices).count == voices.count,
             categories.map(\.id) == categories.map(\.id).sorted(), Set(categories.map(\.id)).count == categories.count,
-            containers.count <= InstallPlan.maximumObjects else { throw LauncherError.io("invalid pre-download plan") }
+            containers.count <= (kind == .chunks ? Self.maximumChunks : InstallPlan.maximumObjects) else { throw LauncherError.io("invalid pre-download plan") }
         var referenced = Set<String>()
         for category in categories {
             guard !category.id.isEmpty, category.id.utf8.count <= 256, !category.matchingField.isEmpty,
@@ -128,9 +129,34 @@ struct PreDownloadState: Codable, Sendable, Equatable {
     var completed = false
     var withdrawn = false
     init(plan: PreDownloadPlan) throws { self.plan = plan; planDigest = try plan.digest }
-    func validate() throws {
+    private enum CodingKeys: String, CodingKey { case plan, planDigest, verified, completed, withdrawn }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try fields.decode(PreDownloadPlan.self, forKey: .plan)
+        planDigest = try fields.decode(Digest.self, forKey: .planDigest)
+        completed = try fields.decode(Bool.self, forKey: .completed)
+        withdrawn = try fields.decode(Bool.self, forKey: .withdrawn)
+        // For chunks, the synced payload names are authoritative, including
+        // when reading an older state that also listed object IDs.
+        if plan.kind == .patch { verified = try fields.decode(Set<String>.self, forKey: .verified) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(plan, forKey: .plan)
+        try fields.encode(planDigest, forKey: .planDigest)
+        try fields.encode(completed, forKey: .completed)
+        try fields.encode(withdrawn, forKey: .withdrawn)
+        if plan.kind == .patch { try fields.encode(verified, forKey: .verified) }
+    }
+
+    func validate(checkReceipts: Bool = true) throws {
         try plan.validate()
-        guard planDigest == (try plan.digest), verified.isSubset(of: Set(plan.containers.keys)),
-            !completed || verified == Set(plan.containers.keys) else { throw LauncherError.journalCorrupt("invalid pre-download state") }
+        guard planDigest == (try plan.digest) else { throw LauncherError.journalCorrupt("invalid pre-download digest") }
+        if checkReceipts {
+            guard verified.allSatisfy({ plan.containers[$0] != nil }),
+                !completed || verified.count == plan.containers.count else { throw LauncherError.journalCorrupt("invalid pre-download receipts") }
+        }
     }
 }
