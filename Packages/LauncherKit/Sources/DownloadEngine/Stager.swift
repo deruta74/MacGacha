@@ -264,7 +264,7 @@ private actor StagingSession {
                 verifiedParts.remove(part)
                 if try fs.size(at: part) != nil {
                     if try await ChunkFetcher.verifiedPart(object, fs: fs, part: part) {
-                        if containerIDs.contains(id) { verifiedParts.insert(part, digest: object.decodedDigest) }
+                        verifiedParts.insert(part, digest: object.decodedDigest)
                     } else {
                         try fs.removeFile(at: part)
                         objectFailures[id] = 1

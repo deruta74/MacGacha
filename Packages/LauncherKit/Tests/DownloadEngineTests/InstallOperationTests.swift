@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 import LauncherCore
 import DownloadEngine
@@ -447,6 +448,32 @@ func laterBatchLocalDependencyIsRejectedBeforeAnyCommit() async throws {
     #expect(try OperationJournal.replay(fs: fs, path: opJournal(plan)).commitStartedBatches.isEmpty)
     #expect(try InstallStateMarker.load(fs: fs) == nil)
     #expect(cdn.requestLog.isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func commitRecoverySharesVerifiedChunkWithRemainingBatch() async throws {
+    let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+    let base = try opPlan("recover-shared", [("first", "abc")]), first = base.files[0]
+    let second = FileTask(path: try SafeRelativePath("second"), size: first.size, digest: first.digest, extents: first.extents)
+    let plan = InstallPlan(id: base.id, objects: base.objects, files: [first, second])
+    let object = try #require(plan.objects.values.first)
+    let part = try SafeRelativePath(".macgacha-staging/\(plan.id)/objects/\(object.partFileName)")
+    let journal = try await opSeed(fs, plan, commit: false)
+    try await journal.append(.fileUnstaged(path: second.path))
+    try fs.writeAtomically(Data("abc".utf8), to: part)
+    try await journal.append(.objectVerified(id: object.id))
+    try await journal.append(.batchStarted(index: 0))
+    try InstallStateMarker(planID: plan.id).write(fs: fs)
+    try await journal.append(.commitStarted(batch: 0))
+    try fs.writeAtomically(Data("bad".utf8), to: opStaged(plan, first.path))
+    let cdn = MockCDN(), hashes = Mutex([String: Int]())
+    let events = try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
+        try await opCollect(opEngine(plan, temp.url, cdn, mode: .batched(approved: true)).run())
+    }
+    #expect(events.last == .phase(.completed))
+    #expect(hashes.withLock { $0 } == [object.id: 1])
+    #expect(cdn.requestLog.isEmpty)
+    for file in plan.files { #expect(try fs.readFile(at: file.path, maxBytes: 3) == Data("abc".utf8)) }
 }
 
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
