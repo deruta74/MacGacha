@@ -33,16 +33,17 @@ struct DockGame: Identifiable, Equatable {
 
 @MainActor extension AppModel {
     func offersScreenshots(for id: String) -> Bool {
-        GameDefinition.find(id) != nil && gameRecords[id]?.installed != nil && gameRecords[id]?.uninstalling == false && gameLocationURL(for: id) != nil
+        GameDefinition.find(id)?.screenshotsPath != nil && gameRecords[id]?.installed != nil && gameRecords[id]?.uninstalling == false && gameLocationURL(for: id) != nil
     }
 
     /// Metadata-only lookup. Never creates the folder and rejects linked ancestors or leaves.
     func screenshotsURL(for id: String) -> URL? {
-        guard offersScreenshots(for: id), let root = gameLocationURL(for: id), let game = GameDefinition.find(id) else { return nil }
+        guard offersScreenshots(for: id), let root = gameLocationURL(for: id),
+            let path = GameDefinition.find(id)?.screenshotsPath else { return nil }
         do {
             let fs = try ContainedFileSystem(root: root)
-            guard try fs.itemType(at: game.screenshotsPath) == .directory else { return nil }
-            return game.screenshotsPath.resolved(against: root)
+            guard try fs.itemType(at: path) == .directory else { return nil }
+            return path.resolved(against: root)
         } catch { return nil }
     }
 

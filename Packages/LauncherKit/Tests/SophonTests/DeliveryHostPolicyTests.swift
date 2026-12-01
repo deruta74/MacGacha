@@ -20,6 +20,18 @@ import LauncherCore
         #expect(!DeliveryHostPolicy.allows(URL(string: raw)!))
     }
 
+    @Test(arguments: [Region.global, .mainlandChina])
+    func petitPlanetDeliveryUsesThePublisherDomain(region: Region) {
+        for url in ["https://autopatchos.hygxbgd.com/chunk", "https://hygxbgd.com/manifest",
+            "https://synthetic-cdn.hygxbgd.com/manifest"] {
+            #expect(DeliveryHostPolicy.allows(URL(string: url)!, region: region))
+        }
+        for url in ["https://autopatchos.hygxbgd.com.evil.test/chunk", "https://nothygxbgd.com/chunk",
+            "http://autopatchos.hygxbgd.com/chunk", "https://user@autopatchos.hygxbgd.com/chunk"] {
+            #expect(!DeliveryHostPolicy.allows(URL(string: url)!, region: region))
+        }
+    }
+
     @Test func factoryBuildsPolicyClient() {
         let client = DeliveryHostPolicy.makeHTTPClient()
         client.invalidate()

@@ -111,7 +111,7 @@ struct WishHistoryLink: Sendable, Equatable, CustomStringConvertible, CustomDebu
         case .genshin: ["100", "200", "301", "302", "400", "500", "1000", "2000"]
         case .starrail: ["1", "2", "11", "12", "21", "22"]
         case .zzz: ["1", "2", "3", "5", "102", "103"]
-        case .honkaiImpact: []
+        case .honkaiImpact, .petitPlanet: []
         }
     }
 }

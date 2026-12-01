@@ -14,7 +14,7 @@ import Testing
         #expect(game.executableName == "BH3.exe" && game.dataDirectoryName == "BH3_Data")
         #expect(game.defaultInstallDirectoryName == "Honkai Impact 3rd")
         #expect(game.unityLogProductName == "Honkai Impact 3rd")
-        #expect(game.screenshotsPath.description == "ScreenShot")
+        #expect(game.screenshotsPath?.description == "ScreenShot")
         #expect(game.voices.isEmpty)
         let recipe = try #require(Recipes.recipe(for: game.id))
         #expect(recipe.verifiedBuilds == ["9.1.0"])

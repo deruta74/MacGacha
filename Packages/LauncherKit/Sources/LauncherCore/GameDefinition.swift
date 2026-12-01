@@ -2,7 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 
-public enum GameFamily: String, Sendable, Hashable, CaseIterable { case genshin, starrail, zzz, honkaiImpact }
+public enum GameFamily: String, Sendable, Hashable, CaseIterable { case genshin, starrail, zzz, honkaiImpact, petitPlanet }
 
 public struct VoiceOption: Sendable, Hashable {
     public let code: String
@@ -25,8 +25,13 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
     public static func find(_ id: String) -> Self? { all.first { $0.id == id } }
     public static func inRegion(_ region: Region) -> [Self] { all.filter { $0.region == region } }
 
-    /// HoYoPlay lists multiple HI3 servers under the same business ID.
-    package var requiredPublisherID: String? { family == .honkaiImpact ? gameID : nil }
+    /// Pin HI3 server variants and the Petit Planet edition to their exact HoYoPlay records.
+    package var requiredPublisherID: String? {
+        switch family {
+        case .honkaiImpact, .petitPlanet: gameID
+        case .genshin, .starrail, .zzz: nil
+        }
+    }
     public var honkaiImpactServer: HonkaiImpactServer? {
         family == .honkaiImpact ? HonkaiImpactServer(rawValue: id) : nil
     }
@@ -37,13 +42,15 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         case .starrail: "StarRail.exe"
         case .zzz: "ZenlessZoneZero.exe"
         case .honkaiImpact: "BH3.exe"
+        case .petitPlanet: "PetitPlanet.exe"
         }
     }
     public var dataDirectoryName: String { String(executableName.dropLast(4)) + "_Data" }
     /// In-game camera output, relative to the installation root.
-    public var screenshotsPath: SafeRelativePath {
+    public var screenshotsPath: SafeRelativePath? {
+        guard family != .petitPlanet else { return nil }
         // Fixed registry literals are validated once at their use boundary.
-        try! SafeRelativePath(family == .starrail ? "StarRail_Data/ScreenShots" : "ScreenShot")
+        return try! SafeRelativePath(family == .starrail ? "StarRail_Data/ScreenShots" : "ScreenShot")
     }
     /// Folder names are edition identities, independent of the interface language.
     public var defaultInstallDirectoryName: String {
@@ -52,14 +59,17 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         case (.starrail, .global): "Honkai: Star Rail"
         case (.zzz, .global): "Zenless Zone Zero"
         case (.honkaiImpact, _): (honkaiImpactServer ?? .europeAmericas).installDirectoryName
+        case (.petitPlanet, .global): "Petit Planet Game"
         case (.genshin, .mainlandChina): "原神"
         case (.starrail, .mainlandChina): "崩坏星穹铁道"
         case (.zzz, .mainlandChina): "绝区零"
+        case (.petitPlanet, .mainlandChina): "星布谷地"
         }
     }
     /// Canonical system app identity, independent of the interface language.
     public var gameApplicationName: String {
-        region == .mainlandChina ? unityLogProductName : defaultInstallDirectoryName
+        if family == .petitPlanet && region == .global { return "Petit Planet" }
+        return region == .mainlandChina ? unityLogProductName : defaultInstallDirectoryName
     }
 
     /// Unity's product name differs from the installation directory name.
@@ -69,9 +79,11 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         case (.starrail, .global): "Star Rail"
         case (.zzz, .global): "ZenlessZoneZero"
         case (.honkaiImpact, _): (honkaiImpactServer ?? .europeAmericas).unityLogProductName
+        case (.petitPlanet, .global): "PetitPlanet"
         case (.genshin, .mainlandChina): "原神"
         case (.starrail, .mainlandChina): "崩坏：星穹铁道"
         case (.zzz, .mainlandChina): "绝区零"
+        case (.petitPlanet, .mainlandChina): "星布谷地"
         }
     }
 
@@ -82,20 +94,20 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
             GameDefinition(id: "starrail", biz: "hkrpg_global", region: .global, gameID: "4ziysqXOQ8", voices: voices, family: .starrail),
             GameDefinition(id: "zzz", biz: "nap_global", region: .global, gameID: "U5hbdsT9W7", voices: voices, family: .zzz)]
             + HonkaiImpactServer.allCases.map(\.definition)
-            + [GameDefinition(id: "genshin-cn", biz: "hk4e_cn", region: .mainlandChina, gameID: "1Z8W5NHUQb", voices: voices, family: .genshin),
+            + [GameDefinition(id: "petit-planet", biz: "hyg_global", region: .global, gameID: "viiywh5G2H", voices: voices, family: .petitPlanet),
+            GameDefinition(id: "genshin-cn", biz: "hk4e_cn", region: .mainlandChina, gameID: "1Z8W5NHUQb", voices: voices, family: .genshin),
             GameDefinition(id: "starrail-cn", biz: "hkrpg_cn", region: .mainlandChina, gameID: "64kMb5iAWu", voices: voices, family: .starrail),
-            GameDefinition(id: "zzz-cn", biz: "nap_cn", region: .mainlandChina, gameID: "x6znKlJ0xK", voices: voices, family: .zzz)]
+            GameDefinition(id: "zzz-cn", biz: "nap_cn", region: .mainlandChina, gameID: "x6znKlJ0xK", voices: voices, family: .zzz),
+            GameDefinition(id: "petit-planet-cn", biz: "hyg_cn", region: .mainlandChina, gameID: "ERYDdvf0w8", voices: voices, family: .petitPlanet)]
     }()
 }
 
-/// Global HoYoPlay cards that have no verified Windows launch recipe.
+/// Global HoYoPlay cards without an installable game edition.
 public enum CatalogGame: String, CaseIterable, Sendable {
     case nexusAnima = "honkai-nexus-anima"
-    case petitPlanet = "petit-planet"
 
     public var publisherID: String {
         switch self {
-        case .petitPlanet: "viiywh5G2H"
         case .nexusAnima: "yneO4yGc4x"
         }
     }

@@ -55,7 +55,7 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 
 ## Features
 
-- **Four games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd (five servers) from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta.
+- **Five games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd (five servers) and Petit Planet from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta. Petit Planet launches are unverified.
 - **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it and puts everything back when it closes. macOS Game Mode is on by default for full-screen play. Runtimes update in the background and roll back in one click.
 - **Downloads on your terms.** Pause and resume, a speed limit, **Install Later**, an update queue with quiet night downloads, and optional downloads while you play.
 - **Per-game settings.** Frame limit, display, Metal HUD, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.

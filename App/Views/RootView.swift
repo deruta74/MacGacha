@@ -143,7 +143,6 @@ struct RootView: View {
                     VStack(alignment: .trailing, spacing: 12) {
                         Text(game.name).font(.largeTitle.bold()).foregroundStyle(.white)
                         let site = switch card {
-                        case .petitPlanet: "https://planet.hoyoverse.com"
                         case .nexusAnima: "https://hna.hoyoverse.com"
                         }
                         Link(destination: URL(string: site)!) {

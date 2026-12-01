@@ -14,7 +14,8 @@ Everything MacGacha does today, what was tested by hand and what comes next. For
 
 - **Legacy build for macOS 15.4 through 26 (experimental).** `MacGacha-<version>-legacy.dmg` runs the same launcher on older systems, with a simpler look in place of Liquid Glass on macOS 15. It updates only to legacy builds. Surround sound needs macOS 26. Genshin Impact works on macOS 15.8.
 - **Honkai Impact 3rd Global.** Install, update, verify, repair, adopt and play the Windows edition through MacGacha. Version 9.1.0 starts on all five servers with Wine 11.22 on the recommended D3DMetal backend and on DXMT. Gameplay was tested on the Europe & Americas server. Use the server menu above Play to switch between the five HoYoPlay servers. Each server has its own installation.
-- The Global catalog includes pre-registration for Petit Planet and Honkai: Nexus Anima.
+- **Petit Planet Global and Mainland China (星布谷地).** Install, update, verify, repair and manage voice packs through the shared Sophon game flows. Play is available as an untested launch. Live acceptance follows HoYoverse’s December 4, 2026 release.
+- The Global catalog includes pre-registration for Honkai: Nexus Anima.
 - **Launch history and recovery.** Launch Details records the last normally completed session of at least two minutes for each edition, with its actual game build, runtime and graphics backend. After a launch failure it explains supported probable causes and configuration changes. When the same game build and a compatible previous configuration are still installed, you can try that configuration once without changing saved settings. Unknown causes stay unknown. Game updates are never rolled back.
 - **One-click Play.** Press Play, and the launcher prepares the Wine prefix and the compatibility workaround, starts the game and minimizes itself to the Dock. When the game closes, it comes back and puts back any game files it hid. Genshin Impact, Honkai: Star Rail and Zenless Zone Zero passed testing on D3DMetal and DXMT.
 - **Installing games** through HoYoverse's official delivery: install, update, verify and repair, voice packs, using an existing installation, and uninstall. Pause and resume work across app restarts. Free space is checked before and during the download. If macOS is still holding space (Time Machine snapshots, caches), the launcher says so instead of just "not enough space". **Check for Updates** in a game's menu looks for a new version right away.
@@ -57,11 +58,11 @@ The three games in the table start and play with a community anti-cheat workarou
 | Zenless Zone Zero | D3DMetal, DirectX 12 | 120 fps on High, battle dips stay above 115. With ray tracing on Low, 70–90 fps. | 70–110 fps on High in battle, depending on how many enemies and effects are on screen. With ray tracing on Low, 50–60 fps. |
 | Genshin Impact 7.1 | D3DMetal, 60 fps cap | Steady 60 fps on Ultra at 1800×1169 with render scale 1.2, even frame time. With the frame-rate unlock, 120 fps. | 60 fps at 1512×982 with render scale 1.2. |
 
-DXMT works for every game and stays available as the open-source alternative. The 60 fps cap fixes uneven frame pacing in Star Rail and Genshin, and it can be changed per game.
+DXMT works for the three games in the table and remains available as an alternative backend. The 60 fps cap fixes uneven frame pacing in Star Rail and Genshin, and it can be changed per game.
 
 ## In progress
 
-- **Mainland China editions (beta).** A region switch in Settings shows 原神, 崩坏：星穹铁道 and 绝区零 with their own installs, prefixes and settings. 绝区零 installs from the miHoYo servers and reaches the login screen with our [Wine crypt32 fix](https://github.com/deruta74/MacGacha/releases/tag/crypt32-fix-wine-11.20-1). A tester logged in and played 原神 7.2 with D3DMetal. 崩坏：星穹铁道 still needs in-game testing, and login on 绝区零 hasn't been tested. Testers with mainland accounts are welcome.
+- **Mainland China editions (beta).** A region switch in Settings shows 原神, 崩坏：星穹铁道, 绝区零 and 星布谷地 with their own installs, prefixes and settings. 绝区零 installs from the miHoYo servers and reaches the login screen with our [Wine crypt32 fix](https://github.com/deruta74/MacGacha/releases/tag/crypt32-fix-wine-11.20-1). A tester logged in and played 原神 7.2 with D3DMetal. 崩坏：星穹铁道 still needs in-game testing, and login on 绝区零 hasn't been tested. Testers with mainland accounts are welcome.
 - **Star Rail's in-game hotfix restart.** In the one test so far the game came back without its login window. Starting it again from MacGacha logged in normally.
 - **Release day with a pre-download**, which waits for the next game version to be tested end to end.
 

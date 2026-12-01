@@ -10,7 +10,8 @@ import Launch
 @testable import MacGacha
 
 @Suite(.serialized) @MainActor struct GameMenuExtrasTests {
-    @Test(arguments: GameDefinition.all.map(\.id)) func screenshotsAreContainedAndRequireAvailableInstallation(id: String) throws {
+    @Test(arguments: GameDefinition.all.map(\.id).filter { !["petit-planet", "petit-planet-cn"].contains($0) })
+    func screenshotsAreContainedAndRequireAvailableInstallation(id: String) throws {
         let game = GameDefinition.find(id)!
         let fixture = try MenuExtrasFixture(), model = fixture.model
         defer { fixture.remove() }
@@ -33,6 +34,20 @@ import Launch
         #expect(model.screenshotsURL(for: game.id) == nil)
     }
 
+    @Test(arguments: ["petit-planet", "petit-planet-cn"])
+    func petitPlanetHasNoScreenshotsActionEvenWithTheOtherGamesFolder(id: String) throws {
+        let fixture = try MenuExtrasFixture(), model = fixture.model
+        defer { fixture.remove() }
+        let game = try #require(GameDefinition.find(id))
+        let root = fixture.paths.root.appendingPathComponent("game")
+        let fs = try ContainedFileSystem(root: root)
+        try fs.createDirectory(at: SafeRelativePath("ScreenShot"))
+        model.setGameRecord(id, fixture.record(game: game, root: root))
+        model.setGameState(id, GameState(status: .installed(tag: "1")))
+        #expect(!model.offersScreenshots(for: id))
+        #expect(model.screenshotsURL(for: id) == nil)
+    }
+
     @Test func dockFiltersRegionAndUsesFooterReadiness() async throws {
         let fixture = try MenuExtrasFixture(), model = fixture.model
         defer { fixture.remove() }
@@ -42,7 +57,7 @@ import Launch
             model.setGameState(game.id, GameState(status: .installed(tag: "1")))
         }
         model.debugLaunchRuntimesReady = true
-        #expect(model.dockGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue))
+        #expect(model.dockGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue) + ["petit-planet"])
         #expect(model.dockGames.first { $0.id == "hi3-jp" }?.name.contains("JP Server") == true)
         #expect(model.dockGames.allSatisfy { $0.canPlay })
         model.setGameState("starrail", GameState(status: .updateAvailable(from: "1", to: "2")))
@@ -53,7 +68,7 @@ import Launch
         #expect(model.dockRunningGame?.id == "genshin")
         #expect(model.dockGames.allSatisfy { !$0.canPlay })
         model.region = .mainlandChina
-        #expect(model.dockGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn"])
+        #expect(model.dockGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn", "petit-planet-cn"])
         #expect(model.dockRunningGame?.id == "genshin")
     }
 

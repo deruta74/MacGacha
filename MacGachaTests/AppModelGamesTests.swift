@@ -1219,7 +1219,7 @@ struct AppModelGamesTests {
 
     @Test func editionRegistryAndInstallFoldersAreEditionSpecific() throws {
         #expect(LauncherGame.all.map(\.id) == GameDefinition.all.map(\.id))
-        #expect(LauncherGame.all.count == 11)
+        #expect(LauncherGame.all.count == 13)
         let style = try #require(LauncherGame.all.first)
         for definition in GameDefinition.inRegion(.mainlandChina) {
             let game = LauncherGame(id: definition.id, name: "Unrelated interface name", tint: style.tint, deepTint: style.deepTint)

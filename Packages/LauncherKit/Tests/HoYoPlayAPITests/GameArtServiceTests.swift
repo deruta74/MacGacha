@@ -573,11 +573,33 @@ func honkaiImpactArtworkMatchesTheExactServerAndCatalogCardsKeepReservationStatu
     let changedLanguage = GameArtService(cacheDirectory: temp.url, language: .deDE, http: MockCDN())
     #expect(await changedLanguage.loadCached() == cards)
     #expect(changedLanguage.cachedHonkaiServerDescriptions().isEmpty)
-    #expect(GameDefinition.find("honkai-impact-3rd") == nil && GameDefinition.find("petit-planet") == nil)
+    #expect(GameDefinition.find("honkai-impact-3rd") == nil && CatalogGame(rawValue: "petit-planet") == nil)
+}
+
+@Test(arguments: [Region.global, .mainlandChina])
+func petitPlanetArtUsesOnlyTheExactPublisherID(region: Region) async throws {
+    let temp = try TempDir(), cdn = MockCDN()
+    let id = region == .global ? "petit-planet" : "petit-planet-cn"
+    let remoteID = region == .global ? "viiywh5G2H" : "ERYDdvf0w8"
+    let biz = region == .global ? "hyg_global" : "hyg_cn"
+    let host = region == .global ? "fastcdn.hoyoverse.com" : "fastcdn.mihoyo.com"
+    let games = [remoteID, "decoy"].map { publisherID in
+        ["id": publisherID, "biz": biz, "display": ["icon": ["url": "https://\(host)/\(publisherID).png"]]] as [String: Any]
+    }
+    cdn.serve(apiGames, data: try JSONSerialization.data(withJSONObject: ["data": ["games": games]]))
+    cdn.serve(apiBasic, data: Data(#"{"data":{"game_info_list":[]}}"#.utf8))
+    cdn.serve(remoteID + ".png", data: png)
+    cdn.serve("decoy.png", data: png)
+    let service = GameArtService(cacheDirectory: temp.url, region: region, http: cdn)
+    let art = await service.refresh()
+    #expect(Set(art.keys) == [id])
+    #expect(await service.cachedIcon(for: id) == png)
+    #expect(cdn.requestLog.contains { $0.path == "\(remoteID).png" })
+    #expect(!cdn.requestLog.contains { $0.path == "decoy.png" })
 }
 
 @Test
-func legacyHonkaiImpactArtHydratesOfflineAndRefreshesTheCatalogCount() async throws {
+func legacyCatalogArtHydratesOfflineAndRefreshesTheCatalogCount() async throws {
     let temp = try TempDir(), cdn = MockCDN()
     try artFixtures(cdn)
     let root = temp.url.appendingPathComponent("GameArt")
@@ -591,16 +613,19 @@ func legacyHonkaiImpactArtHydratesOfflineAndRefreshesTheCatalogCount() async thr
         var games = try #require(index["games"] as? [String: Any])
         let legacy = try #require(games["genshin"] as? [String: Any])
         games["honkai-impact-3rd"] = legacy
+        games["petit-planet"] = legacy
         index["games"] = games
-        index["catalogCardCount"] = 3
-        index["honkaiServerDescriptions"] = nil
+        index["catalogCardCount"] = 2
+        index["honkaiServerDescriptions"] = [:]
         try fs.writeAtomically(JSONSerialization.data(withJSONObject: index), to: path)
     }
     let offline = MockCDN()
     offline.enqueueFault(apiGames, .transportError)
     let service = GameArtService(cacheDirectory: root, http: offline)
     let restored = await service.loadCached()
-    #expect(restored.filter { $0.key != "hi3" } == first)
+    #expect(restored.filter { $0.key != "hi3" && $0.key != "petit-planet" } == first)
+    #expect(restored["petit-planet"] == otherArt)
+    #expect(await service.cachedIcon(for: "petit-planet") != nil)
     #expect(restored["hi3"] == otherArt)
     #expect(await service.cachedIcon(for: "hi3") != nil)
     #expect(offline.requestLog.isEmpty)
@@ -614,6 +639,6 @@ func legacyHonkaiImpactArtHydratesOfflineAndRefreshesTheCatalogCount() async thr
         return try fs.readFile(at: SafeRelativePath("art-index.json"), maxBytes: 512 << 10)
     }
     let published = try #require(JSONSerialization.jsonObject(with: index) as? [String: Any])
-    #expect(published["catalogCardCount"] as? Int == 2)
+    #expect(published["catalogCardCount"] as? Int == 1)
     #expect((published["games"] as? [String: Any])?["honkai-impact-3rd"] == nil)
 }

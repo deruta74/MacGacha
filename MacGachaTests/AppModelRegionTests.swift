@@ -44,20 +44,22 @@ import RuntimeManager
     @Test func visibleGamesHaveEditionNamesOrderAndSharedTints() throws {
         let model = model()
         #expect(LauncherGame.all.map(\.id) == GameDefinition.all.map(\.id))
-        #expect(model.visibleGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue))
+        #expect(model.visibleGames.map(\.id) == ["genshin", "starrail", "zzz"] + HonkaiImpactServer.allCases.map(\.rawValue) + ["petit-planet"])
         #expect(model.launcherCards.map(\.id) == [
             "genshin", "starrail", "zzz", "hi3", "petit-planet", "honkai-nexus-anima"
         ])
         model.region = .mainlandChina
-        #expect(model.visibleGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn"])
+        #expect(model.visibleGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn", "petit-planet-cn"])
         #expect(LauncherGame.cards(in: .mainlandChina) == model.visibleGames)
         #expect(model.visibleGames.allSatisfy { $0.region == .mainlandChina })
-        for (global, cn) in zip(LauncherGame.games(in: .global), model.visibleGames) {
+        for cn in model.visibleGames {
+            let global = try #require(LauncherGame.games(in: .global).first { $0.id == String(cn.id.dropLast(3)) })
             #expect(global.tint == cn.tint && global.deepTint == cn.deepTint)
         }
         #expect(model.visibleGames[0].name == "原神")
         #expect(model.visibleGames[1].name == "崩坏：星穹铁道")
         #expect(model.visibleGames[2].name == "绝区零")
+        #expect(model.visibleGames[3].name == "星布谷地")
     }
 
     @Test func legacyHonkaiImpactSelectionMigratesBeforeTheRailLoads() throws {
@@ -71,8 +73,10 @@ import RuntimeManager
         #expect(defaults.string(forKey: AppModel.honkaiServerKey) == "hi3")
         #expect(first.visibleGames.contains { $0.id == defaults.string(forKey: AppModel.selectedGameKey) })
         defaults.set("petit-planet", forKey: AppModel.selectedGameKey)
-        _ = model(defaults: defaults)
+        let relaunch = model(defaults: defaults)
         #expect(defaults.string(forKey: AppModel.selectedGameKey) == "petit-planet")
+        #expect(relaunch.visibleGames.contains { $0.id == "petit-planet" })
+        #expect(CatalogGame(rawValue: "petit-planet") == nil)
     }
 
     @Test(arguments: [false, true])

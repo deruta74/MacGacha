@@ -28,6 +28,9 @@ public enum Recipes {
         case .honkaiImpact:
             hidden = ["\(data)/Plugins/crashreport.exe", "\(data)/Plugins/vulkan-1.dll"]
             wrapper = .steamShim; hosts = []; verified = ["9.1.0"]
+        case .petitPlanet:
+            hidden = []
+            wrapper = .steamShim; hosts = []; verified = []
         }
         return (game.id, LaunchRecipe(game: game.id, recipeVersion: 1,
             verifiedBuilds: game.region == .global ? verified : [], executable: try! SafeRelativePath(game.executableName),
