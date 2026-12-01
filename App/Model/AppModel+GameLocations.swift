@@ -89,7 +89,14 @@ import GameLibrary
             for id in refreshIDs {
                 guard !Task.isCancelled else { return }
                 do {
-                    guard let record = try await services.record(id), recovered.contains(id) || Self.volumeEvent(event, affects: record.installPath) else { continue }
+                    guard let record = try await services.record(id) else {
+                        if let self, self.gameRevisions[id] == expectedRevisions[id],
+                            self.gameRecords[id] != nil || !self.localGameRecordsRead.contains(id) {
+                            self.applyLocalGameRecord(nil, id: id)
+                        }
+                        continue
+                    }
+                    guard recovered.contains(id) || Self.volumeEvent(event, affects: record.installPath) else { continue }
                     // Broad discovery is safe for uncached records. Cancellation
                     // needs the captured destination or this verified record.
                     if event.isUnmount, let token = active, token.id == id, token.installPath == nil,
@@ -99,10 +106,7 @@ import GameLibrary
                     }
                     let status = try await services.locationStatus(id)
                     guard let self, self.gameRevisions[id] == expectedRevisions[id] else { continue }
-                    self.setGameRecord(id, record)
-                    var state = self.games[id] ?? GameState(status: status)
-                    state.status = status
-                    self.setGameState(id, state)
+                    self.applyLocalGameRecord(record, id: id, status: status)
                 } catch { self?.show(error) }
             }
         }

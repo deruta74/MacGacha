@@ -87,13 +87,12 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func canPlayFromDock(_ id: String) -> Bool {
-        guard visibleGames.contains(where: { $0.id == id }), let state = games[id], installedRecordForPlay(id) != nil,
-            !isStarting, launchStartupError == nil,
+        guard visibleGames.contains(where: { $0.id == id }), installedRecordForPlay(id) != nil,
+            (!isStarting || localLaunchReady), launchStartupError == nil,
             prefixResetGame == nil, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
             !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
             canPlayAlongsideGameOperation(id) else { return false }
-        return PrimaryAction.resolve(state, runtimesReady: runtimesReady, launch: launchState(for: id),
-            missingComponents: missingComponents(for: id), rosetta: rosetta) == .play
+        return primaryGameAction(id) == .play
     }
 
     func playFromDock(_ id: String) {

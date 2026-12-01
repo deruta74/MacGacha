@@ -136,6 +136,14 @@ public actor GameLibrary {
 
     private func readStatus(_ game: GameDefinition, fresh: Bool, localOnly: Bool = false) async throws -> GameStatus {
         guard let record = try await store.load(game.id) else { return .notInstalled }
+        return try await readStatus(game, record: record, fresh: fresh, localOnly: localOnly)
+    }
+
+    public func cachedStatus(_ game: GameDefinition, record: GameRecord) async -> GameStatus {
+        (try? await readStatus(game, record: record, fresh: false, localOnly: true)) ?? .unknown
+    }
+
+    private func readStatus(_ game: GameDefinition, record: GameRecord, fresh: Bool, localOnly: Bool) async throws -> GameStatus {
         do { try locationProbe.requireAvailable(at: record.installPath) }
         catch { return .locationUnavailable(record.installPath) }
         if record.uninstalling { return .uninstallPaused }

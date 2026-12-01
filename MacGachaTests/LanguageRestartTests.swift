@@ -108,6 +108,8 @@ import GameLibrary
         let gate = UpdateRelaunchGate(isBusy: { f.model.isBusyForUpdates })
         var updates = 0
         #expect(gate.postponeRelaunch { updates += 1 })
+        let records = PreviewGameServices(states: ["starrail": GameState(status: .installed(tag: "1"))])
+        f.model.setGameRecord("starrail", try await records.record("starrail"))
         f.model.play("starrail")
         f.model.installGame("zzz", voices: [], at: URL(fileURLWithPath: "/inert/game"), approved: true)
         f.model.installRecommended(for: "zzz")

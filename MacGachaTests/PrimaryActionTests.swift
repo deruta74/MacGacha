@@ -92,7 +92,7 @@ struct PrimaryActionTests {
     @Test func statusOrder() {
         let cases: [(GameStatus, PrimaryAction)] = [
             (.locationUnavailable(URL(fileURLWithPath: "/unmounted")), .locationUnavailable),
-            (.unknown, .preparing), (.notInstalled, .install), (.paused(.install), .resume), (.paused(.repair), .resume),
+            (.notInstalled, .install), (.paused(.install), .resume), (.paused(.repair), .resume),
             (.uninstallPaused, .finishUninstall), (.updateAvailable(from: "1", to: "2"), .update(to: "2")),
         ]
         for ready in [false, true] {
@@ -103,6 +103,10 @@ struct PrimaryActionTests {
         let installed = GameState(status: .installed(tag: "1"))
         #expect(PrimaryAction.resolve(installed, runtimesReady: false) == .setUpRuntimes)
         #expect(PrimaryAction.resolve(installed, runtimesReady: true) == .play)
+        let unknown = GameState(status: .unknown)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: true, localRecordKnown: false) == .preparing)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: false, localRecordKnown: false) == .preparing)
+        #expect(PrimaryAction.resolve(unknown, runtimesReady: true, localRecordKnown: true) == .play)
     }
 
     @Test func spaceVerdictBoundaries() {

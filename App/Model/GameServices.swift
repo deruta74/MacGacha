@@ -21,6 +21,7 @@ protocol GameServices: Sendable {
     func waitForPreDownloadDrain(_ id: String) async throws
     func requireGameLocationAvailable(_ id: String) async throws
     func locationStatus(_ id: String) async throws -> GameStatus
+    func cachedStatus(_ id: String, record: GameRecord) async -> GameStatus
     func status(_ id: String) async -> GameStatus
     func checkForUpdate(_ id: String) async throws -> GameStatus
     func sandboxState(_ id: String) async throws -> SandboxState?
@@ -80,6 +81,9 @@ extension GameServices {
         if case .locationUnavailable = await status(id) { throw LauncherError.installVolumeUnavailable }
     }
     func locationStatus(_ id: String) async throws -> GameStatus { await status(id) }
+    func cachedStatus(_ id: String, record: GameRecord) async -> GameStatus {
+        record.installed.map { .installed(tag: $0.tag) } ?? .unknown
+    }
     func waitForPreDownloadDrain(_ id: String) async throws { try await waitUntilIdle(id) }
     func preDownloadInfo(_ id: String, refresh: Bool) async throws -> PreDownloadInfo { .unavailable }
     func preDownload(_ id: String) async -> GameEventStream { GameEventStream { $0.finish() } }
@@ -144,6 +148,10 @@ final class LiveGameServices: GameServices, Sendable {
     func locationStatus(_ id: String) async throws -> GameStatus {
         let game = try Self.requireGame(id)
         return try await library(for: game).locationStatus(game)
+    }
+    func cachedStatus(_ id: String, record: GameRecord) async -> GameStatus {
+        guard let game = Self.game(id) else { return .unknown }
+        return await library(for: game).cachedStatus(game, record: record)
     }
     func checkForUpdate(_ id: String) async throws -> GameStatus {
         let game = try Self.requireGame(id)
@@ -338,7 +346,8 @@ final class PreviewGameServices: GameServices, Sendable {
     func waitUntilIdle(_ id: String) async throws {}
     func status(_ id: String) async -> GameStatus { state.withLock { $0.statuses[id] ?? .notInstalled } }
     func checkForUpdate(_ id: String) async throws -> GameStatus { await status(id) }
-    func record(_ id: String) async throws -> GameRecord? {
+    func record(_ id: String) async throws -> GameRecord? { try previewRecord(id) }
+    func previewRecord(_ id: String) throws -> GameRecord? {
         let value = state.withLock { ($0.statuses[id] ?? .notInstalled, $0.voices[id] ?? ["en-us"]) }
         if value.0 == .notInstalled || value.0 == .unknown { return nil }
         let tag: String

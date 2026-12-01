@@ -16,6 +16,137 @@ import Launch
 
 @Suite(.serialized) @MainActor
 struct AppModelGamesTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func localRecordsSurviveMountAndColdShortcutDecidesBeforeOtherMetadata(cachedUpdate: Bool) async throws {
+        let local = GameReadGate(), remote = GameReadGate(), ownRemote = GameReadGate()
+        let volumes = TestVolumeEventSource(), launches = LocationLaunchSpy()
+        let fake = FakeGameServices(statusGates: ["genshin": remote, "starrail": ownRemote], cachedStatusGates: ["starrail": local])
+        let (model, _, _) = try gameFixture(fake: fake, volumeEvents: volumes, launches: launches)
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        fake.setStatus(.installed(tag: "1.0"), for: "starrail")
+        if cachedUpdate { fake.setCachedStatus(.updateAvailable(from: "1.0", to: "2.0"), for: "starrail") }
+        model.debugLaunchRuntimesReady = true
+        #expect(model.primaryGameAction("starrail") == .preparing)
+        model.play("starrail"); model.playFromDock("starrail")
+        #expect(model.launchTasks.isEmpty && model.launchFailures.isEmpty)
+        let startup = Task { await model.start() }
+        defer { local.release(); remote.release(); ownRemote.release() }
+        await local.waitUntilEntered()
+        volumes.send(.mounted(URL(fileURLWithPath: "/Volumes/Unrelated")))
+        await model.volumeEventTask?.value
+        #expect(model.gameRevisions["starrail"] != nil)
+        local.release()
+        await remote.waitUntilEntered()
+        await ownRemote.waitUntilEntered()
+        #expect(model.isStarting)
+        #expect(model.localGameRecordsRead == Set(GameDefinition.all.map(\.id)))
+        #expect(model.gameRefreshInFlight.contains(.global))
+        #expect(model.primaryGameAction("hi3-sea") == .install)
+        #expect(model.primaryGameAction("genshin-cn") == .install)
+        #expect(model.primaryGameAction("starrail") == (cachedUpdate ? .update(to: "2.0") : .play))
+        await model.playFromShortcut("starrail")
+        await model.launchTasks["starrail"]?.value
+        #expect(launches.count == (cachedUpdate ? 0 : 1))
+        #expect(model.notificationSelection?.gameID == (cachedUpdate ? "starrail" : nil))
+        remote.release(); ownRemote.release(); await startup.value
+    }
+
+    @Test(arguments: [false, true])
+    func disappearingInstallationRefusesPlayWithoutFailure(removedDuringLaunch: Bool) async throws {
+        let fake = FakeGameServices()
+        let launches = LocationLaunchSpy {
+            fake.setStatus(.notInstalled, for: "genshin")
+            return [.failed(LaunchFailure(stage: .lock, message: "Installation changed", logURL: nil, unverifiedBuild: false))]
+        }
+        let (model, _, _) = try gameFixture(fake: fake, launches: launches)
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        await model.refreshGames()
+        if !removedDuringLaunch { fake.setStatus(.notInstalled, for: "genshin") }
+        model.play("genshin")
+        await model.launchTasks["genshin"]?.value
+        #expect(launches.count == (removedDuringLaunch ? 1 : 0))
+        #expect(model.gameRecord("genshin") == nil)
+        #expect(model.games["genshin"]?.status == .notInstalled)
+        #expect(model.primaryGameAction("genshin") == .install)
+        #expect(model.launchState(for: "genshin") == nil && model.launchFailures["genshin"] == nil)
+        #expect(model.lastError == nil)
+    }
+
+    @Test func remoteInstalledStatusCannotOverrideAnAbsentRecord() async throws {
+        let gate = GameReadGate(), fake = FakeGameServices(statusGates: ["genshin": gate])
+        let (model, _, _) = try gameFixture(fake: fake)
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        let refresh = Task { await model.refreshGames() }
+        defer { gate.release() }
+        await gate.waitUntilEntered()
+        fake.setStatus(.notInstalled, for: "genshin")
+        gate.release(); await refresh.value
+        #expect(model.games["genshin"]?.status == .notInstalled)
+        #expect(model.gameRecord("genshin") == nil)
+        #expect(model.primaryGameAction("genshin") == .install)
+    }
+
+    @Test func installedRecordStaysPlayableWhenRemoteStatusIsUnknown() async throws {
+        let (model, fake, _) = try gameFixture()
+        let id = "genshin"
+        fake.setStatus(.installed(tag: "1.0"), for: id)
+        fake.setRecord(try #require(try await fake.record(id)), for: id)
+        fake.setStatus(.unknown, for: id)
+        model.debugLaunchRuntimesReady = true
+        await model.start()
+        #expect(model.games[id]?.status == .unknown)
+        #expect(model.primaryGameAction(id) == .play)
+        #expect(model.canPlayFromDock(id))
+    }
+
+    @Test func pendingRecordRefusesPlayAndPreviousConfiguration() async throws {
+        let launches = LocationLaunchSpy()
+        let (model, fake, _) = try gameFixture(launches: launches)
+        let id = "genshin"
+        fake.setStatus(.installed(tag: "1.0"), for: id)
+        var record = try #require(try await fake.record(id))
+        record.pending = PendingOperation(kind: .update, planID: try SafeIdentifier("pending-update"),
+            planDigest: try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)), target: try #require(record.installed))
+        fake.setRecord(record, for: id)
+        await model.refreshGames()
+        #expect(model.primaryGameAction(id) == .resume)
+        let failure = LaunchFailure(stage: .preflight, message: "Earlier failure", logURL: nil, unverifiedBuild: false,
+            diagnosis: LaunchDiagnosis(reason: .runtime, previous: nil, attempted: nil, retryID: UUID()))
+        await model.handleLaunch(.failed(failure), id: id)
+        let previous = try #require(model.launchFailures[id])
+        #expect(!model.canRetrySuccessfulLaunch(id))
+        model.retrySuccessfulLaunch(id); model.playFromDock(id); model.play(id)
+        #expect(model.launchTasks[id] == nil && model.launchSlotOwner == nil)
+        #expect(model.launchFailures[id] == previous && launches.count == 0)
+    }
+
+    @Test(arguments: ["update", "resume", "verify", "uninstall", "move", "adopt", "voices"])
+    func maintenanceClearsLaunchFailure(action: String) async throws {
+        let (model, fake, _) = try gameFixture(); defer { fake.finish() }
+        let id = "genshin"
+        if action != "adopt" { fake.setStatus(.installed(tag: "1.0"), for: id) }
+        await model.start()
+        let failure = LaunchFailure(stage: .preflight, message: "Earlier failure", logURL: nil, unverifiedBuild: false,
+            diagnosis: LaunchDiagnosis(reason: .unknown, previous: nil, attempted: nil))
+        await model.handleLaunch(.failed(failure), id: id)
+        #expect(model.launchFailures[id] != nil)
+        switch action {
+        case "update": model.updateGame(id)
+        case "resume": model.resumeGame(id)
+        case "verify": model.verifyGame(id)
+        case "uninstall": await model.uninstallGame(id)
+        case "move": model.moveGame(id, to: gameLocation.deletingLastPathComponent())
+        case "adopt": model.adoptGame(id, folder: gameLocation, voices: [])
+        default: model.setVoices(id, ["ja-jp"])
+        }
+        #expect(model.launchState(for: id) == nil && model.launchFailures[id] == nil)
+        if action == "uninstall" { #expect(fake.calls.last?.action == action) }
+        else {
+            let task = try #require(model.gameTask)
+            task.cancel(); await task.value
+        }
+    }
+
     @Test(arguments: [false, true])
     func playWithoutInstalledBuildIsRefusedQuietly(hasUnfinishedRecord: Bool) async throws {
         let launches = LocationLaunchSpy()
@@ -708,6 +839,8 @@ struct AppModelGamesTests {
         #expect(defaults.string(forKey: AppModel.selectedGameKey) == "zzz")
         await model.launchTasks["zzz"]?.value
         // A play refused before it starts leaves the choice alone.
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        model.setGameRecord("genshin", try await fake.record("genshin"))
         model.launchSlotOwner = "zzz"
         model.play("genshin")
         #expect(defaults.string(forKey: AppModel.selectedGameKey) == "zzz")
@@ -1328,13 +1461,16 @@ private final class FakeGameServices: GameServices, Sendable {
     private let locationRead: GameReadGate?
     private let moveRecoveryRead: GameReadGate?
     private let estimateReads: [Set<String>: GameReadGate]
-    init(startGate: GameReadGate? = nil, approvalTerminalRead: GameReadGate? = nil, snapshotRead: GameReadGate? = nil, idleDrain: GameReadGate? = nil, locationRead: GameReadGate? = nil, moveRecoveryRead: GameReadGate? = nil, estimateReads: [Set<String>: GameReadGate] = [:]) {
+    private let statusGates: [String: GameReadGate], cachedStatusGates: [String: GameReadGate]
+    init(startGate: GameReadGate? = nil, approvalTerminalRead: GameReadGate? = nil, snapshotRead: GameReadGate? = nil, idleDrain: GameReadGate? = nil, locationRead: GameReadGate? = nil, moveRecoveryRead: GameReadGate? = nil, estimateReads: [Set<String>: GameReadGate] = [:], statusGates: [String: GameReadGate] = [:], cachedStatusGates: [String: GameReadGate] = [:]) {
         self.startGate = startGate
         self.approvalTerminalRead = approvalTerminalRead; self.snapshotRead = snapshotRead
         self.estimateReads = estimateReads; self.idleDrain = idleDrain; self.locationRead = locationRead; self.moveRecoveryRead = moveRecoveryRead
+        self.statusGates = statusGates; self.cachedStatusGates = cachedStatusGates
     }
     private struct State: Sendable {
         var statuses: [String: GameStatus] = [:]
+        var cachedStatuses: [String: GameStatus] = [:]
         var records: [String: GameRecord] = [:]
         var nextRecordRead: GameReadGate?
         var nextRecordFailure = false
@@ -1392,7 +1528,16 @@ private final class FakeGameServices: GameServices, Sendable {
     }
     func waitUntilIdle(_ id: String) async throws { await idleDrain?.wait() }
     func checkForUpdate(_ id: String) async throws -> GameStatus { await status(id) }
-    func status(_ id: String) async -> GameStatus { state.withLock { $0.statusReads += 1; return $0.statuses[id] ?? .notInstalled } }
+    func status(_ id: String) async -> GameStatus {
+        let status = state.withLock { $0.statusReads += 1; return $0.statuses[id] ?? .notInstalled }
+        await statusGates[id]?.wait()
+        return status
+    }
+    func cachedStatus(_ id: String, record: GameRecord) async -> GameStatus {
+        await cachedStatusGates[id]?.wait()
+        return state.withLock { $0.cachedStatuses[id] } ?? record.installed.map { .installed(tag: $0.tag) } ?? .unknown
+    }
+    func setCachedStatus(_ status: GameStatus, for id: String) { state.withLock { $0.cachedStatuses[id] = status } }
     func record(_ id: String) async throws -> GameRecord? {
         let (gate, fail) = state.withLock {
             let value = ($0.nextRecordRead, $0.nextRecordFailure)
@@ -1405,7 +1550,12 @@ private final class FakeGameServices: GameServices, Sendable {
         if let record = state.withLock({ $0.records[id] }) { return record }
         let status = state.withLock { $0.statuses[id] ?? .notInstalled }
         if status == .notInstalled || status == .unknown { return nil }
-        let build = InstalledBuild(tag: "1.0", buildID: "fixture", categories: [], voices: ["en-us"])
+        let tag: String
+        switch status {
+        case .installed(let installed), .updateAvailable(let installed, _): tag = installed
+        default: tag = "1.0"
+        }
+        let build = InstalledBuild(tag: tag, buildID: "fixture", categories: [], voices: ["en-us"])
         return GameRecord(installPath: state.withLock { $0.locations[id] } ?? gameLocation, ownership: .created, executable: try SafeRelativePath("Game.exe"), installed: build,
             installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: 1))
     }
@@ -1567,11 +1717,14 @@ private struct GameAllocationFailureOps: FileOps {
 
 private final class LocationLaunchSpy: LaunchServices, Sendable {
     private let launches = Mutex(0)
+    private let events: @Sendable () -> [LaunchEvent]
+    init(events: @escaping @Sendable () -> [LaunchEvent] = { [] }) { self.events = events }
     var count: Int { launches.withLock { $0 } }
     func reattach() async throws -> [String: LaunchSession] { [:] }
     func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
         launches.withLock { $0 += 1 }
-        return AsyncStream { $0.finish() }
+        let events = events()
+        return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }
     }
     func observation(_ id: String) async throws -> LaunchObservation? { nil }
     func recover(_ id: String) async throws {}

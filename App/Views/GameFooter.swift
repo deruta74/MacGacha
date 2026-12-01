@@ -44,10 +44,7 @@ struct GameFooter: View {
 
     private var state: GameState { model.games[game.id] ?? GameState(status: .unknown) }
     private var launch: LaunchUIState? { model.launchState(for: game.id) }
-    private var action: PrimaryAction {
-        .resolve(state, runtimesReady: model.runtimesReady, launch: launch, missingComponents: model.missingComponents(for: game.id),
-            rosetta: model.rosetta)
-    }
+    private var action: PrimaryAction { model.primaryGameAction(game.id) }
 
     var body: some View {
         HStack(alignment: .bottom) {

@@ -50,7 +50,8 @@ enum PrimaryAction: Sendable, Equatable {
     }
 
     static func resolve(_ state: GameState, runtimesReady: Bool,
-        launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown) -> Self {
+        launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown,
+        localRecordKnown: Bool = true) -> Self {
         switch launch {
         case .starting: return .launching
         case .running, .ready: return .playing
@@ -63,15 +64,15 @@ enum PrimaryAction: Sendable, Equatable {
         case .needsApproval: return .continueInParts
         case nil: break
         }
+        guard localRecordKnown else { return .preparing }
         switch state.status {
-        case .unknown: return .preparing
         case .locationUnavailable: return .locationUnavailable
         case .notInstalled: return .install
         case .paused: return .resume
         case .uninstallPaused: return .finishUninstall
         case .updateAvailable(_, let to): return .update(to: to)
         case .installed where rosetta == .missing: return .needsRosetta
-        case .installed: return runtimesReady && !missingComponents ? .play : .setUpRuntimes
+        case .installed, .unknown: return runtimesReady && !missingComponents ? .play : .setUpRuntimes
         }
     }
 }

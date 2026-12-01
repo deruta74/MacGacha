@@ -164,8 +164,27 @@ import RuntimeManager
     func play(_ id: String) { play(id, retryID: nil) }
 
     func installedRecordForPlay(_ id: String) -> GameRecord? {
-        guard let record = gameRecords[id], record.installed != nil, !record.uninstalling else { return nil }
+        guard let record = gameRecords[id], record.installed != nil, record.pending == nil, !record.uninstalling else { return nil }
         return record
+    }
+
+    private func recheckInstalledRecordForPlay(_ id: String) async throws -> GameRecord? {
+        let previous = gameRecords[id], revision = gameRevisions[id]
+        let record = try await gameServices.record(id)
+        if record != gameRecords[id] {
+            // Do not replace a local record published while this read was suspended.
+            guard gameRevisions[id] == revision, gameRecords[id] == previous else { return nil }
+            gameRevisions[id] = UUID()
+            applyLocalGameRecord(record, id: id)
+        }
+        return installedRecordForPlay(id)
+    }
+
+    private func shouldShowLaunchFailure(_ id: String) async -> Bool {
+        // The core may reject a change that happened after the handoff. Check
+        // the durable record again before turning that rejection into a notice.
+        do { return try await recheckInstalledRecordForPlay(id) != nil }
+        catch { return installedRecordForPlay(id) != nil }
     }
 
     private func play(_ id: String, retryID: UUID?) {
@@ -225,7 +244,8 @@ import RuntimeManager
                     }
                 }
                 // A local refresh can retire the installation while Play is preparing.
-                guard let record = self.installedRecordForPlay(id) else {
+                guard self.installedRecordForPlay(id) != nil,
+                    let record = try await self.recheckInstalledRecordForPlay(id) else {
                     _ = await self.refreshLaunchSession(id)
                     return
                 }
@@ -236,7 +256,7 @@ import RuntimeManager
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
-                    if case .failed = event, self.installedRecordForPlay(id) == nil { continue }
+                    if case .failed = event, !(await self.shouldShowLaunchFailure(id)) { continue }
                     await self.handleLaunch(event, id: id)
                 }
                 // .restored may be delivered before the core releases its context.
@@ -246,7 +266,7 @@ import RuntimeManager
                 self.liveLaunchGames.remove(id)
                 if self.launchSlotOwner == id { self.launchSlotOwner = nil }
             } catch {
-                if let installed = self.installedRecordForPlay(id)?.installed {
+                if await self.shouldShowLaunchFailure(id), let installed = self.installedRecordForPlay(id)?.installed {
                     let diagnosed = await services.diagnose(game: id, gameBuild: installed.tag, gameBuildID: installed.buildID, reason: .classify(error))
                     if self.installedRecordForPlay(id) != nil {
                         let diagnosis = retryID == nil ? diagnosed : LaunchDiagnosis(reason: diagnosed.reason,

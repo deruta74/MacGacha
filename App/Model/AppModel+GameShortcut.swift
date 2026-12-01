@@ -32,16 +32,7 @@ import LauncherCore
         guard !Task.isCancelled, let game = GameDefinition.find(id) else { return }
         // Already playing: the shortcut has nothing to add.
         if liveLaunchGames.contains(id) { return }
-        if region != game.region {
-            region = game.region
-            await refreshGames(in: game.region)
-            guard !Task.isCancelled else { return }
-        }
-        // Startup's refresh returns early while another one (the window's, for example) is
-        // still reading records. Decide only once the game's region has its records.
-        for _ in 0..<600 where gameRefreshInFlight.contains(game.region) {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        }
+        if region != game.region { region = game.region }
         guard canPlayFromDock(id) else { shortcutEvent(id, "Shortcut opened the launcher", hidden: launchedHidden); revealLauncher(selecting: id); return }
         play(id)
         // Play claims the launch slot synchronously. If it refused, show why.

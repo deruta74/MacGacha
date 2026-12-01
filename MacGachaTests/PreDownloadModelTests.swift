@@ -329,6 +329,29 @@ import GameLibrary
         #expect(launch.count == 1)
     }
 
+    @Test func startupResumesPreDownloadWithLocalPlayAvailable() async throws {
+        let domain = "PreDownloadModelTests-\(UUID())", restartID = UUID()
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let service = try PreDownloadModelServices(); defer { service.finish() }
+        let model = try makeModel(service, defaults: defaults,
+            launchArguments: [LanguageRestartContinuation.argument, restartID.uuidString])
+        model.debugLaunchRuntimesReady = true
+        let current = try info(.paused, downloaded: 25)
+        service.setInfo(current)
+        let continuation = LanguageRestartContinuation(restartID: restartID, gameID: "genshin", action: .preDownload,
+            planID: current.planID?.rawValue, planDigest: current.planDigest)
+        defaults.set(try JSONEncoder().encode(continuation), forKey: LanguageRestartContinuation.defaultsKey)
+        #expect(model.primaryGameAction("genshin") == .preparing)
+        await model.start()
+        await service.waitForOpen()
+        #expect(service.calls == ["resume:cache-plan"])
+        #expect(model.gameOperation?.isPreDownload == true)
+        #expect(model.primaryGameAction("genshin") == .play)
+        model.pausePreDownload("genshin"); await model.gameTask?.value
+        #expect(model.primaryGameAction("genshin") == .play)
+    }
+
     @Test func restartContinuationRequiresBothExactPlanAndDigest() async throws {
         let domain = "PreDownloadModelTests-\(UUID())", restartID = UUID()
         let defaults = try #require(UserDefaults(suiteName: domain))
@@ -416,10 +439,12 @@ import GameLibrary
     }
     private func makeModel(_ service: PreDownloadModelServices, defaults: UserDefaults?,
         launchServices: any LaunchServices = PreviewLaunchServices(),
+        launchArguments: [String] = [],
         relaunch: @escaping @MainActor ([String]) async throws -> Void = { _ in }) throws -> AppModel {
         AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/predownload")),
             manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: defaults,
-            gameServices: service, launchServices: launchServices, launchPreferences: PreDownloadModelPreferences(), relaunch: relaunch)
+            gameServices: service, launchServices: launchServices, launchPreferences: PreDownloadModelPreferences(), relaunch: relaunch,
+            launchArguments: launchArguments)
     }
     private func waitFor(_ model: AppModel, _ condition: (PreDownloadOverlay) -> Bool) async {
         for await overlay in Observations({ model.preDownloadState(for: "genshin") }) {
