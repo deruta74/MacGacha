@@ -511,6 +511,117 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
     }
 }
 
+/// Opt-in because every object goes through the release-day runner and its
+/// journal. Only device flushing is suppressed during engine adoption.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SCALE_PREDOWNLOAD"] == "1"))
+func maximumChunkCampaignCanPublishReadyAndReloadAllReceipts() async throws {
+    let temp = try TempDir(), f = try MoveFixture(root: temp.url, game: #require(GameDefinition.find("zzz")))
+    try await f.save(ownership: .created)
+    let release = try publishMaximumChunkCampaign(f)
+    try await f.mover(crossVolume: false).move(f.game, to: f.destination)
+    let fs = try ContainedFileSystem(root: f.final)
+    let record = try #require(try await f.store.load(f.game.id)), installed = try #require(record.installed)
+    try await f.store.prepareManagedPaths([record.executable], target: installed, record: record, for: f.game.id)
+
+    let cdn = MockCDN(), fetcher = ChunkFetcher(http: cdn, retry: RetryPolicy(), sleeper: ContinuousSleeper())
+    let runner = OperationRunner(store: f.store, fetcher: fetcher, disk: EmptyMoveDisk(), log: nil, fileOps: CampaignFileOps())
+    let library = GameLibrary(paths: f.paths, api: DeliveryAPI(http: cdn), runner: runner,
+        store: f.store, disk: EmptyMoveDisk(), log: nil)
+    let hashes = Mutex([String: Int]())
+    let future = InstalledBuild(tag: "2.0", buildID: "released", categories: [], voices: [])
+    do {
+        try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
+            for try await _ in await runner.start(f.game.id, record: record, plan: release, kind: .update,
+                target: future, approved: true, managedPaths: [record.executable]) {}
+        }
+        Issue.record("The release should pause for insufficient space")
+    } catch LauncherError.insufficientSpace(let required, let available) {
+        #expect(required > 0 && available == 0)
+    }
+    try await library.waitUntilIdle(f.game.id)
+    #expect(hashes.withLock { $0.count } == PreDownloadPlan.maximumChunks)
+    let verifiedExactlyOnce = hashes.withLock { counts in release.objects.keys.allSatisfy { counts[$0] == 1 } }
+    #expect(verifiedExactlyOnce)
+    #expect(cdn.requestLog.isEmpty)
+    #expect(try await f.store.load(f.game.id)?.pending?.kind == .update)
+    #expect(try fs.contentsOfDirectory(at: PreDownloadStore.objects).isEmpty)
+    // Replay the persisted journal to ensure the same 200,000 objects were
+    // credited to staging, including IDs at the end of the release plan.
+    let journal = try SafeRelativePath(".macgacha-staging/\(release.id)/journal.jsonl")
+    let replay = try OperationJournal.replay(fs: fs, path: journal)
+    #expect(replay.verifiedObjects == Set(release.objects.keys))
+    let sample = try #require(release.objects.values.first)
+    let staged = try StagingLayout(id: release.id).object(sample)
+    #expect(try fs.size(at: staged) == sample.transferSize)
+    try await library.deletePreDownload(f.game)
+    #expect(try fs.itemType(at: PreDownloadStore.directory) == nil)
+    #expect(try fs.size(at: staged) == sample.transferSize)
+    try await library.uninstall(f.game)
+    #expect(try await f.store.load(f.game.id) == nil)
+    #expect(!FileManager.default.fileExists(atPath: f.final.path))
+}
+
+private func publishMaximumChunkCampaign(_ fixture: MoveFixture) throws -> InstallPlan {
+    let fs = try ContainedFileSystem(root: fixture.source), cache = try PreDownloadStore(fs: fs)
+    let bytes = Data("cache".utf8), payload = rawZstd(bytes), md5 = cacheDigest(bytes)
+    var descriptors: [String: PreDownloadContainer] = [:], extents: [Extent] = []
+    var wholeFile = StreamingHasher(.md5)
+    for index in 0..<PreDownloadPlan.maximumChunks {
+        let id = md5.hex + "-" + String(format: "%016x", index)
+        let url = try #require(URL(string: "https://cdn.hoyoverse.com/chunks/" + id))
+        let object = ChunkObject(id: id, urls: [url], transferSize: Int64(payload.count),
+            decodedSize: Int64(bytes.count), decodedDigest: md5, codec: .zstd)
+        descriptors[id] = PreDownloadContainer(rawID: id, object: object)
+        extents.append(Extent(source: .chunk(id: id), fileOffset: Int64(index * bytes.count),
+            length: Int64(bytes.count), digest: md5))
+        wholeFile.update(bytes)
+    }
+    let category = PreDownloadCategory(id: "base", matchingField: "game", containers: Array(descriptors.keys))
+    let identity = try fs.rootIdentity()
+    func plan(_ target: String) throws -> PreDownloadPlan {
+        try PreDownloadPlan(edition: fixture.game.id, region: .global, installation: identity, sourceTag: "1.0",
+            targetTag: target, buildID: "future", patchID: nil, kind: .chunks, categories: [category], voices: [], containers: descriptors)
+    }
+    var state = try PreDownloadState(plan: plan("1.5"))
+    try cache.save(state)
+    let initialSize = try #require(try fs.size(at: PreDownloadStore.statePath))
+    #expect(initialSize > 64 << 20)
+    let fd = open(PreDownloadStore.objects.resolved(against: fixture.source).path, O_RDONLY | O_DIRECTORY)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    for entry in descriptors.values {
+        let name = try cache.part(entry.object).components.last!
+        let child = openat(fd, name, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard child >= 0 else { throw POSIXError(.EIO) }
+        let count = payload.withUnsafeBytes { Darwin.write(child, $0.baseAddress, $0.count) }
+        close(child)
+        guard count == payload.count else { throw POSIXError(.EIO) }
+    }
+    state.verified = Set(descriptors.keys)
+    state.completed = true
+    try cache.save(state)
+    let finalSize = try #require(try fs.size(at: PreDownloadStore.statePath))
+    #expect(finalSize <= initialSize)
+    let obsolete = try SafeRelativePath(".macgacha-predownload/objects/discarded.part")
+    try fs.writeAtomically(payload, to: obsolete)
+    let replaced = try cache.replace(plan("2.0"))
+    #expect(replaced.completed && replaced.verified.count == PreDownloadPlan.maximumChunks)
+    #expect(try fs.size(at: obsolete) == nil)
+    let file = FileTask(path: try SafeRelativePath("game.bin"), size: Int64(extents.count * bytes.count),
+        digest: wholeFile.finalize(), extents: extents)
+    return InstallPlan(id: try SafeIdentifier("released"), objects: descriptors.mapValues(\.object), files: [file])
+}
+
+private struct CampaignFileOps: FileOps {
+    let base = SystemFileOps()
+    func write(_ fd: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try base.write(fd, bytes: bytes) }
+    func synchronize(_ fd: Int32, durable: Bool) throws {}
+    func rename(from source: String, in src: Int32, to destination: String, in dst: Int32, exclusive: Bool) throws {
+        try base.rename(from: source, in: src, to: destination, in: dst, exclusive: exclusive)
+    }
+    func unlink(_ name: String, in dir: Int32, isDirectory: Bool) throws { try base.unlink(name, in: dir, isDirectory: isDirectory) }
+}
+
 private func seedCampaignSiblings(in directory: URL) throws {
     let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
     try #require(fd >= 0)
@@ -524,11 +635,11 @@ private func seedCampaignSiblings(in directory: URL) throws {
 
 private struct MoveFixture: Sendable {
     let root: URL, source: URL, destination: URL, paths: AppPaths, store: GameRecordStore
-    let game = GameDefinition.all[0]
+    let game: GameDefinition
     var final: URL { destination.appendingPathComponent(game.defaultInstallDirectoryName) }
     var staging: URL { destination.appendingPathComponent(".macgacha-moving-\(game.id)") }
-    init(root: URL) throws {
-        self.root = root; paths = AppPaths(root: root.appendingPathComponent("app"))
+    init(root: URL, game: GameDefinition = GameDefinition.all[0]) throws {
+        self.game = game; self.root = root; paths = AppPaths(root: root.appendingPathComponent("app"))
         source = root.appendingPathComponent("old/Game"); destination = root.appendingPathComponent("new")
         store = GameRecordStore(directory: paths.games)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
