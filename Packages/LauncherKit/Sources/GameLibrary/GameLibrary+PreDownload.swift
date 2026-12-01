@@ -30,7 +30,7 @@ extension GameLibrary {
         let branches: (main: GameBranch, preDownload: GameBranch?)
         do { branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID) }
         catch {
-            if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
+            if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled { throw LauncherError.cancelled }
             return try cache.info(saved, installed: installed, edition: game.id)
         }
         var offered: PreDownloadPlan?
@@ -39,7 +39,7 @@ extension GameLibrary {
             do {
                 offered = try await discoverPreDownload(game, record: record, branch: future)
             } catch {
-                if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
+                if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled { throw LauncherError.cancelled }
                 discoveryFailed = true
             }
         }
@@ -139,24 +139,7 @@ extension GameLibrary {
         guard full.tag == branch.tag else { throw LauncherError.io("pre-download target changed") }
         let selected = try SophonPlanner.selectCategories(branch, build: full, voices: installed.voices)
         if !config.enableLdiff {
-            let target = try await planned(selected, game: game)
-            let installedCategories = try await planned(installed.categories, game: game)
-            let delta = try SophonPlanner.plan(id: SafeIdentifier("predownload"), target: target,
-                installed: InstalledSnapshot(categories: installedCategories))
-            // Local extents retain remote fallbacks for repair. Only primary chunk
-            // extents contribute to the campaign size and transfer descriptors.
-            let needed = InstallPlan.primaryObjectIDs(in: delta.files)
-            let objects = delta.objects.filter { needed.contains($0.key) }.mapValues { PreDownloadContainer(rawID: $0.id, object: $0) }
-            let categories = try target.map { entry in
-                var ids = Set<String>()
-                for file in entry.manifest.files {
-                    try Task.checkCancellation()
-                    for chunk in file.chunks where needed.contains(chunk.id) { ids.insert(chunk.id) }
-                }
-                return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted())
-            }
-            return try PreDownloadPlan(edition: game.id, region: game.region, installation: record.installIdentity, sourceTag: installed.tag,
-                targetTag: full.tag, buildID: full.buildID, patchID: nil, kind: .chunks, categories: categories, voices: installed.voices, containers: objects)
+            return try await chunkPreDownloadPlan(game, installation: record.installIdentity, installed: installed, full: full, selected: selected)
         }
         let patch = try await api.patchBuild(branch)
         guard patch.tag == full.tag, patch.buildID == full.buildID else { throw LauncherError.io("pre-download target changed") }
@@ -188,6 +171,31 @@ extension GameLibrary {
         }
         return try PreDownloadPlan(edition: game.id, region: game.region, installation: record.installIdentity, sourceTag: installed.tag,
             targetTag: full.tag, buildID: full.buildID, patchID: patch.patchID, categories: categories, voices: installed.voices, containers: containers)
+    }
+
+    private func chunkPreDownloadPlan(_ game: GameDefinition, installation: FileSystemIdentity, installed: InstalledBuild,
+        full: SophonBuild, selected: [BuildCategory]) async throws -> PreDownloadPlan {
+        guard selected.allSatisfy({ $0.region == game.region }), installed.categories.allSatisfy({ $0.region == game.region }) else {
+            throw LauncherError.io("pre-download region mismatch")
+        }
+        let target = try await planned(selected, game: game)
+        let installedCategories = try await planned(installed.categories, game: game)
+        let delta = try SophonPlanner.plan(id: SafeIdentifier("predownload"), target: target,
+            installed: InstalledSnapshot(categories: installedCategories))
+        // Local extents retain remote fallbacks for repair. Only primary chunk
+        // extents contribute to the campaign size and transfer descriptors.
+        let needed = InstallPlan.primaryObjectIDs(in: delta.files)
+        let objects = delta.objects.filter { needed.contains($0.key) }.mapValues { PreDownloadContainer(rawID: $0.id, object: $0) }
+        let categories = try target.map { entry in
+            var ids = Set<String>()
+            for file in entry.manifest.files {
+                try Task.checkCancellation()
+                for chunk in file.chunks where needed.contains(chunk.id) { ids.insert(chunk.id) }
+            }
+            return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted())
+        }
+        return try PreDownloadPlan(edition: game.id, region: game.region, installation: installation, sourceTag: installed.tag,
+            targetTag: full.tag, buildID: full.buildID, patchID: nil, kind: .chunks, categories: categories, voices: installed.voices, containers: objects)
     }
 }
 

@@ -63,7 +63,7 @@ struct PreDownloadStore: Sendable {
         if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag, old.plan.targetTag == plan.targetTag {
             state.verified = Set(old.verified.filter { id in
                 guard let a = old.plan.containers[id]?.object, let b = plan.containers[id]?.object else { return false }
-                return a.hasSamePreDownloadPayload(as: b)
+                return a.transferDigest == b.transferDigest && a.matchesPreDownloadPayload(b)
             })
             state.completed = old.completed && state.verified == Set(plan.containers.keys)
         }
@@ -96,10 +96,12 @@ struct PreDownloadStore: Sendable {
     }
 }
 
-
 extension ChunkObject {
-    func hasSamePreDownloadPayload(as other: Self) -> Bool {
-        id == other.id && codec == other.codec && transferSize == other.transferSize && transferDigest == other.transferDigest
+    func matchesPreDownloadPayload(_ other: Self) -> Bool {
+        // Promotion can add a compressed checksum to an existing decoded MD5.
+        // Adoption always verifies the released descriptor before crediting bytes.
+        if let a = transferDigest, let b = other.transferDigest, a != b { return false }
+        return id == other.id && codec == other.codec && transferSize == other.transferSize
             && decodedSize == other.decodedSize && decodedDigest == other.decodedDigest
     }
 }

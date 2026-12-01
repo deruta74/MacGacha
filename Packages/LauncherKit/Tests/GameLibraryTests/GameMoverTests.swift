@@ -271,13 +271,14 @@ import TestSupport
         #expect(try Data(contentsOf: f.final.appendingPathComponent("game.bin")) == Data("game bytes".utf8))
     }
 
-    @Test(arguments: [false, true]) func predownloadRemainsLoadableAndResumable(crossVolume: Bool) async throws {
+    @Test(arguments: [false, true], [false, true]) func predownloadRemainsLoadableAndResumable(crossVolume: Bool, chunk: Bool) async throws {
         let temp = try TempDir(), f = try MoveFixture(root: temp.url)
         try await f.save()
         let source = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: source)
-        let plan = try cachePlan(fs: source), object = try #require(plan.containers.values.first).object
+        let plan = try cachePlan(fs: source, chunk: chunk), object = try #require(plan.containers.values.first).object
+        let payload = chunk ? rawZstd(Data("cache".utf8)) : Data("cache".utf8)
         var saved = try cache.replace(plan)
-        try source.writeAtomically(Data("cache".utf8), to: cache.part(object))
+        try source.writeAtomically(payload, to: cache.part(object))
         saved.verified = [object.id]
         try cache.save(saved)
         try await f.mover(crossVolume: crossVolume).move(f.game, to: f.destination)
@@ -286,7 +287,7 @@ import TestSupport
         #expect(state.plan.installation == (try target.rootIdentity()))
         #expect(state.verified == saved.verified && !state.completed)
         #expect(state.plan.containers == saved.plan.containers)
-        #expect(try target.readFile(at: movedCache.part(object), maxBytes: 10) == Data("cache".utf8))
+        #expect(try target.readFile(at: movedCache.part(object), maxBytes: payload.count) == payload)
         // Resume uses the same saved descriptor and retains verified parts.
         let resumed = try movedCache.replace(state.plan)
         #expect(resumed.verified == state.verified)

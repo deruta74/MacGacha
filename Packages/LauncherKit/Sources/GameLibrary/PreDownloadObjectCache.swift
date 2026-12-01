@@ -25,7 +25,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
         // durable completion rather than deleting it before space preflight.
         guard !needed.isEmpty else { return nil }
         let matching = Set(saved.plan.containers.compactMap { id, container -> String? in
-            guard needed.contains(id), let target = plan.objects[id], target.hasSamePreDownloadPayload(as: container.object) else { return nil }
+            guard needed.contains(id), let target = plan.objects[id], target.matchesPreDownloadPayload(container.object) else { return nil }
             return id
         })
         let removed = Set(saved.plan.containers.keys).subtracting(matching)
@@ -37,13 +37,14 @@ struct PreDownloadObjectCache: InstallObjectCache {
                 if saved.plan.kind == .chunks { try cache.fs.removeFile(at: cache.transferPart(object)) }
             }
         }
+        guard !matching.isEmpty else { return nil }
         return PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
     }
 
     func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool {
-        try await BlockingIO.run {
-            guard let cached = plan.containers[object.id]?.object, cached.hasSamePreDownloadPayload(as: object),
-                try fs.rootIdentity() == plan.installation else { return false }
+        guard let cached = plan.containers[object.id]?.object, cached.matchesPreDownloadPayload(object) else { return false }
+        return try await BlockingIO.run {
+            guard try fs.rootIdentity() == plan.installation else { return false }
             let source = try cache.part(cached)
             // A previous process can die after the move and before its engine
             // receipt. This owned staging destination is still verified once.

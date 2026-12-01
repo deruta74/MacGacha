@@ -147,12 +147,14 @@ import TestSupport
 }
 
 func cacheDigest(_ data: Data) -> Digest { var h = StreamingHasher(.md5); h.update(data); return h.finalize() }
-func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw") throws -> PreDownloadPlan {
-    let digest = cacheDigest(Data("cache".utf8)), id = SophonPlanner.patchContainerIdentity(id: rawID, digest: digest)
-    let object = ChunkObject(id: id, urls: [URL(string: "https://cdn.hoyoverse.com/raw")!], transferSize: 5,
-        transferDigest: digest, decodedSize: 5, decodedDigest: digest)
+func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw", chunk: Bool = false) throws -> PreDownloadPlan {
+    let data = Data("cache".utf8), digest = cacheDigest(data)
+    let encoded = chunk ? rawZstd(data) : data
+    let id = chunk ? rawID : SophonPlanner.patchContainerIdentity(id: rawID, digest: digest)
+    let object = ChunkObject(id: id, urls: [URL(string: "https://cdn.hoyoverse.com/raw")!], transferSize: Int64(encoded.count),
+        transferDigest: cacheDigest(encoded), decodedSize: Int64(data.count), decodedDigest: digest, codec: chunk ? .zstd : .identity)
     return try PreDownloadPlan(edition: "genshin", region: .global, installation: fs.rootIdentity(), sourceTag: "1.0", targetTag: target,
-        buildID: build, patchID: "patch", categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: [id])], voices: [],
+        buildID: build, patchID: chunk ? nil : "patch", kind: chunk ? .chunks : .patch, categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: [id])], voices: [],
         containers: [id: PreDownloadContainer(rawID: rawID, object: object)])
 }
 

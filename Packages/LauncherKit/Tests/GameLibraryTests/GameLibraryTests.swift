@@ -1260,7 +1260,7 @@ private func syntheticFiles(_ version: Int, sharedAcrossFiles: Bool = false, cha
 private func jsonData(_ data: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: ["retcode": 0, "data": data], options: [.sortedKeys]) }
 private func md5Library(_ data: Data) -> Digest { var h = StreamingHasher(.md5); h.update(data); return h.finalize() }
 /// Synthetic zstd single-segment frame: 4-byte content size and one final raw block.
-private func rawZstd(_ data: Data) -> Data {
+func rawZstd(_ data: Data) -> Data {
     var result = Data([0x28, 0xb5, 0x2f, 0xfd, 0xa0])
     let size = UInt32(data.count), block = UInt32(data.count) << 3 | 1
     for shift in stride(from: 0, to: 32, by: 8) { result.append(UInt8(truncatingIfNeeded: size >> shift)) }
@@ -1658,7 +1658,7 @@ extension GameLibraryTests {
         // pull. Only an explicit completion would mean the transfer finished.
         do { #expect(try await task.value.last != .phase(.completed)) }
         catch { #expect(error as? LauncherError == .cancelled) }
-        try await f.library.waitUntilIdle(game.id)
+        try await f.library.waitForPreDownloadDrain(game.id)
         #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .paused)
         #expect(try await f.store.load(game.id) == before)
         try await f.library.deletePreDownload(game)

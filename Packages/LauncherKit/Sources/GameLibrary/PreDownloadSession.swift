@@ -96,13 +96,14 @@ actor PreDownloadSession {
             for object in objects {
                 try Task.checkCancellation()
                 let part = try cache.part(object), partial = try cache.transferPart(object)
-                if try cache.fs.size(at: part) == object.transferSize,
+                let size = try cache.fs.size(at: part)
+                if size == object.transferSize,
                     try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: part) {
                     state.verified.insert(object.id)
                     continue
                 }
                 state.verified.remove(object.id)
-                if partial != part {
+                if partial != part, size != nil {
                     try cache.fs.removeFile(at: part)
                 }
                 if let size = try cache.fs.size(at: partial), size >= object.transferSize {
@@ -171,8 +172,8 @@ actor PreDownloadSession {
                     do {
                         while let object = try await group.next() {
                             try Task.checkCancellation()
-                            // Only this coordinator publishes receipts. Each
-                            // worker verified and synced payload before returning.
+                            // Chunk workers already published their synced rename. Patch
+                            // receipts share one state file and must be serialized here.
                             state.verified.insert(object.id)
                             if plan.kind == .patch { try cache.save(state) }
                             prepared.hooks.reach(.afterPreDownloadObjectStored)
