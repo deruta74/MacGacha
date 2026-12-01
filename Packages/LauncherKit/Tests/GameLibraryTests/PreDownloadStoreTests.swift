@@ -37,6 +37,10 @@ import TestSupport
     @Test func descriptorIdentityIsCanonicalAndChangesWithSelectors() throws {
         let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
         let a = try cachePlan(fs: fs), b = try cachePlan(fs: fs, build: "promoted")
+        // These are the exact keys hashed by releases that predate chunk plans.
+        let legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as? [String: Any])
+        #expect(Set(legacy.keys) == ["edition", "region", "installation", "sourceTag", "targetTag", "buildID",
+            "patchID", "categories", "voices", "containers"])
         let roundTrip = try JSONDecoder().decode(PreDownloadPlan.self, from: JSONEncoder().encode(a))
         try roundTrip.validate()
         #expect(try a.id == roundTrip.id)

@@ -1093,16 +1093,17 @@ private struct LibraryFixture: ~Copyable {
     let cdn: MockCDN
     let library: GameLibrary
     let disk: any DiskSpaceProbe
+    let region: Region
     var fs: ContainedFileSystem { get throws { try ContainedFileSystem(root: install) } }
-    init(disk: any DiskSpaceProbe = FixedDiskSpace(bytes: Int64.max), purgeable: any PurgeableSpaceProbe = LibraryPurgeable(bytes: nil), metadataGate: LibraryMetadataGate? = nil, requestGate: LibraryRequestGate? = nil,
+    init(region: Region = .global, disk: any DiskSpaceProbe = FixedDiskSpace(bytes: Int64.max), purgeable: any PurgeableSpaceProbe = LibraryPurgeable(bytes: nil), metadataGate: LibraryMetadataGate? = nil, requestGate: LibraryRequestGate? = nil,
         fileOps: any FileOps = SystemFileOps(), log: EventLog? = nil) throws {
         temp = try TempDir(); base = temp.url; paths = AppPaths(root: base.appendingPathComponent("App"))
         install = base.appendingPathComponent("Install"); store = GameRecordStore(directory: paths.games, fileOps: fileOps)
-        cdn = MockCDN(); self.disk = disk
+        cdn = MockCDN(); self.disk = disk; self.region = region
         let http: any HTTPClient
         if let requestGate { http = LibraryGatedHTTP(cdn: cdn, gate: requestGate) }
         else if let metadataGate { http = LibraryDelayedHTTP(cdn: cdn, gate: metadataGate) } else { http = cdn }
-        library = GameLibrary(paths: paths, api: DeliveryAPI(http: http), runner: OperationRunner(store: store,
+        library = GameLibrary(paths: paths, api: DeliveryAPI(http: http, region: region), runner: OperationRunner(store: store,
             fetcher: ChunkFetcher(http: http, retry: RetryPolicy(maxAttempts: 1), sleeper: InstantSleeper()), disk: disk, log: log),
             store: store, disk: disk, log: log, fileOps: fileOps, purgeable: purgeable, sandboxExtractor: SandboxArchiveExtractor())
     }
@@ -1159,13 +1160,14 @@ private struct LibraryFixture: ~Copyable {
     func assertFiles(_ version: Int, changedFiles: Int = 1) throws {
         for (path, body) in syntheticFiles(version, changedFiles: changedFiles) { #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data(body.utf8)) }
     }
-    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false) throws {
+    func advertise(_ version: Int, opaqueIDs: Bool = false, collidingID: Bool = false, buildID: String? = nil, sharedAcrossFiles: Bool = false, changedFiles: Int = 1, games: [GameDefinition] = [game], enableLdiff: Bool = false, diffTags: [String] = [], changedVoices: Bool = false, includeTransferMD5: Bool = false) throws {
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
             "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
         cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": games.map { game in ["game": ["id": "test", "biz": game.biz],
             "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": "\(version).0", "diff_tags": diffTags, "categories": categories]] }]))
         cdn.serve("hyp/hyp-connect/api/getGameConfigs", data: try jsonData(["launch_configs": games.map { game in ["game": ["id": "test", "biz": game.biz], "installation_dir": "TestGame", "exe_file_name": "GenshinImpact.exe", "enable_ldiff": enableLdiff] }]))
+        let cdnHost = region == .global ? "cdn.hoyoverse.com" : "cdn.mihoyo.com"
         var descriptors: [[String: Any]] = []
         for (id, matching) in groups {
             var manifest = ProtobufWriter()
@@ -1182,19 +1184,20 @@ private struct LibraryFixture: ~Copyable {
                     let compressed = rawZstd(decoded); cdn.serve("chunks/\(object)", data: compressed)
                     var chunk = ProtobufWriter(); chunk.string(1, object); chunk.string(2, checksum.hex)
                     chunk.varint(3, offset); chunk.varint(4, UInt64(compressed.count)); chunk.varint(5, UInt64(decoded.count))
+                    if includeTransferMD5 { chunk.string(7, md5Library(compressed).hex) }
                     file.bytes(2, chunk.data); offset += UInt64(decoded.count)
                 }
                 file.varint(4, UInt64(body.utf8.count)); file.string(5, md5Library(Data(body.utf8)).hex); manifest.bytes(1, file.data)
             }
             let compressed = rawZstd(manifest.data)
-            var manifestID = "v\(version)-\(id)" + (opaqueIDs ? "/opaque" : "")
+            var manifestID = "v\(version)-\(id)" + (includeTransferMD5 ? "-encoded-md5" : "") + (opaqueIDs ? "/opaque" : "")
             if collidingID, id == "base" {
                 var hash = StreamingHasher(.sha256); hash.update(Data("v\(version)-voice/opaque".utf8))
                 manifestID = hash.finalize().hex
             }
             cdn.serve("manifests/\(manifestID)", data: compressed)
-            let descriptor: [String: Any] = ["url_prefix": "https://cdn.hoyoverse.com/manifests", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""]
-            var chunks = descriptor; chunks["url_prefix"] = "https://cdn.hoyoverse.com/chunks"
+            let descriptor: [String: Any] = ["url_prefix": "https://\(cdnHost)/manifests", "url_suffix": "", "compression": 1, "encryption": 0, "password": ""]
+            var chunks = descriptor; chunks["url_prefix"] = "https://\(cdnHost)/chunks"
             descriptors.append(["category_id": id, "matching_field": matching, "manifest": ["id": manifestID, "checksum": md5Library(manifest.data).hex,
                 "compressed_size": String(compressed.count), "uncompressed_size": String(manifest.data.count)],
                 "manifest_download": descriptor, "chunk_download": chunks, "stats": ["compressed_size": "1000", "uncompressed_size": "1000"]])
@@ -1580,17 +1583,18 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
-    @Test(arguments: [false, true])
-    func transientPreDownloadMetadataFailurePreservesReadyAndPausedState(partial: Bool) async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true], [false, true])
+    func transientPreDownloadMetadataFailurePreservesReadyAndPausedState(partial: Bool, ldiff: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs)
         if partial {
             var state = try #require(try cache.load()); state.completed = false; try cache.save(state)
         }
         let before = try #require(try cache.load()), info = try await f.library.preDownloadInfo(game, refresh: false)
-        for path in ["hyp/hyp-connect/api/getGameBranches", "hyp/hyp-connect/api/getGameConfigs",
-            "downloader/sophon_chunk/api/getPatchBuild", "patch-manifests/voice"] {
+        let configPaths = ["hyp/hyp-connect/api/getGameBranches", "hyp/hyp-connect/api/getGameConfigs"]
+        let buildPaths = ldiff ? ["downloader/sophon_chunk/api/getPatchBuild", "patch-manifests/voice"] : ["downloader/sophon_chunk/api/getBuild"]
+        for path in configPaths + buildPaths {
             f.cdn.enqueueFault(path, .status(503))
             #expect(try await f.library.preDownloadInfo(game) == info)
             #expect(try cache.load() == before)
@@ -1746,26 +1750,28 @@ extension GameLibraryTests {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false) throws {
-        try advertise(2, enableLdiff: enableLdiff, changedVoices: changedVoices)
-        try advertisePatches()
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game) throws {
+        try advertise(2, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices)
+        if enableLdiff { try advertisePatches() }
         let groups = [("base", "game"), ("extra", "extra"), ("voice", "en-us")]
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,
             "type": id == "voice" ? "CATEGORY_TYPE_AUDIO" : "CATEGORY_TYPE_RESOURCE", "scenarios": ["CATEGORY_SCENARIO_FULL"]] }
-        cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": [["game": ["id": "test", "biz": game.biz],
+        cdn.serve("hyp/hyp-connect/api/getGameBranches", data: try jsonData(["game_branches": [["game": ["id": edition.gameID, "biz": edition.biz],
             "main": ["package_id": "public-package", "password": "public-selector", "branch": "main", "tag": "1.0", "categories": categories],
             "pre_download": ["package_id": "public-package", "password": "public-selector", "branch": "pre_download", "tag": target, "diff_tags": diffTags, "categories": categories]]]]))
     }
 }
 
 extension GameLibraryTests {
-    @Test(arguments: [false, true]) func chunkPreDownloadUsesOnlyDeltaAndInstalledVoices(voice: Bool) async throws {
-        let f = try LibraryFixture()
-        try f.advertise(1)
+    @Test(arguments: ["zzz", "zzz-cn"], [false, true])
+    func chunkPreDownloadUsesOnlyDeltaAndInstalledVoices(edition: String, voice: Bool) async throws {
+        let game = try #require(GameDefinition.find(edition))
+        let f = try LibraryFixture(region: game.region)
+        try f.advertise(1, games: [game])
         let voices: Set<String> = voice ? ["en-us"] : []
         _ = try await libraryCollect(await f.library.install(game, voices: voices, at: f.install, approved: true))
         let installed = try await f.store.load(game.id)
-        try f.advertisePreDownload(enableLdiff: false, changedVoices: true)
+        try f.advertisePreDownload(enableLdiff: false, changedVoices: true, edition: game)
         let pieces = ["v2!!!", "edit-2"] + (voice ? ["voice-1-v2"] : [])
         let ids = Set(pieces.map { md5Library(Data($0.utf8)).hex })
         let bytes = Int64(pieces.reduce(0) { $0 + rawZstd(Data($1.utf8)).count })
@@ -1784,7 +1790,7 @@ extension GameLibraryTests {
         #expect(try await f.store.load(game.id) == installed)
         #expect(try f.fs.readFile(at: SafeRelativePath("GenshinImpact.exe"), maxBytes: 100) == Data("commonv1!!!".utf8))
 
-        try f.advertise(2, buildID: "released", diffTags: ["1.0"], changedVoices: true)
+        try f.advertise(2, buildID: "released", games: [game], diffTags: ["1.0"], changedVoices: true, includeTransferMD5: game.region == .mainlandChina)
         let release = f.cdn.requestLog.count, hashes = Mutex([String: Int]())
         let update = try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
             try await libraryCollect(await f.library.update(game, approved: true))
@@ -1808,6 +1814,28 @@ extension GameLibraryTests {
         let state = try #require(try PreDownloadStore(fs: f.fs).load())
         #expect(!state.completed && !state.verified.contains(id))
         #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .paused)
+    }
+
+    @Test func chunkPreDownloadResumesPartialRangeThenReplacesOnlyDamagedReleasedChunk() async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: false)
+        let id = md5Library(Data("edit-2".utf8)).hex, path = "chunks/" + id
+        f.cdn.enqueueFault(path, .dropAfter(bytes: 6))
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
+        try await f.library.waitForPreDownloadDrain(game.id)
+        let paused = try await f.library.preDownloadInfo(game, refresh: false)
+        try #require(paused.state == .paused)
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: paused.planID))
+        #expect(f.cdn.requestLog.dropFirst(start).contains { $0.path == path && $0.rangeFrom == 6 })
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        let object = try #require(saved.plan.containers[id]?.object)
+        try f.fs.writeAtomically(rawZstd(Data("broken".utf8)), to: cache.part(object))
+        try f.advertise(2, diffTags: ["1.0"])
+        let release = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.update(game, approved: true))
+        #expect(f.cdn.requestLog.dropFirst(release).filter { $0.path.hasPrefix("chunks/") }.map(\.path) == [path])
+        try f.assertFiles(2)
     }
 
     @Test func releaseDayMovesMatchingContainersAcrossChangedBuildAndPatchIDs() async throws {
@@ -1844,12 +1872,15 @@ extension GameLibraryTests {
         #expect(try await f.store.load(game.id) == nil)
     }
 
-    @Test func voiceRemovalPrunesOnlyUnreferencedCachedContainers() async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true]) func voiceRemovalPrunesOnlyUnreferencedCachedObjects(ldiff: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: ldiff, changedVoices: true)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs), before = try #require(try cache.load())
-        let gameObject = try #require(before.plan.containers.values.first { $0.rawID == "base" }).object
-        let voiceObject = try #require(before.plan.containers.values.first { $0.rawID == "voice" }).object
+        let gameID = ldiff ? "base" : md5Library(Data("edit-2".utf8)).hex
+        let voiceID = ldiff ? "voice" : md5Library(Data("voice-1-v2".utf8)).hex
+        let gameObject = try #require(before.plan.containers.values.first { $0.rawID == gameID }).object
+        let voiceObject = try #require(before.plan.containers.values.first { $0.rawID == voiceID }).object
         _ = try await libraryCollect(await f.library.setVoices(game, []))
         let after = try #require(try cache.load())
         #expect(after.plan.voices.isEmpty)
