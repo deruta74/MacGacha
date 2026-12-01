@@ -83,7 +83,8 @@ struct PreDownloadStore: Sendable {
         if try fs.size(at: Self.deleting) != nil { try remove() }
         let old = try load()
         var state = try PreDownloadState(plan: plan)
-        if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag, old.plan.targetTag == plan.targetTag {
+        if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag,
+            old.plan.targetTag == plan.targetTag || (old.plan.kind == .chunks && plan.kind == .chunks) {
             state.verified = Set(old.verified.filter { id in
                 guard let a = old.plan.containers[id]?.object, let b = plan.containers[id]?.object else { return false }
                 return a.transferDigest == b.transferDigest && a.matchesPreDownloadPayload(b)

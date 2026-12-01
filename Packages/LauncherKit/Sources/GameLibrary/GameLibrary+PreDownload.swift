@@ -59,7 +59,7 @@ extension GameLibrary {
             let scope = try await preDownloadScope(game)
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
-            var current = try scope.cache.loadOrRetireInvalid()
+            let current = try scope.cache.loadOrRetireInvalid()
             if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
                 // The installed build can consume these parts now. Keep them even
                 // if the publisher is already offering a later campaign.
@@ -69,14 +69,6 @@ extension GameLibrary {
                 }
                 return try scope.cache.info(promoted, installed: installed, edition: game.id)
             }
-            if let old = current, old.plan.edition != game.id || old.plan.sourceTag != installed.tag
-                || (branches.main.tag != old.plan.sourceTag && branches.main.tag != old.plan.targetTag)
-                || branches.preDownload.map({ $0.tag != old.plan.targetTag }) == true {
-                try scope.cache.remove(); current = nil
-            }
-            // Branch selectors already establish staleness even if the new
-            // campaign's config/build/manifest could not be loaded.
-            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
             if let offered {
                 if current != nil {
                     let state = try scope.cache.replace(offered)
@@ -84,6 +76,15 @@ extension GameLibrary {
                 }
                 return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
             }
+            // Without a replacement, branch selectors can still establish
+            // staleness when the new config/build/manifest could not be loaded.
+            if let old = current, old.plan.edition != game.id || old.plan.sourceTag != installed.tag
+                || (branches.main.tag != old.plan.sourceTag && branches.main.tag != old.plan.targetTag)
+                || branches.preDownload.map({ $0.tag != old.plan.targetTag }) == true {
+                try scope.cache.remove()
+                return .unavailable
+            }
+            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
             if var current {
                 current.withdrawn = branches.main.tag != current.plan.targetTag || !current.completed
                 try scope.cache.save(current)

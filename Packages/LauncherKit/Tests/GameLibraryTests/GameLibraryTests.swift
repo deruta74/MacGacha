@@ -1805,6 +1805,31 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
+    @Test func refreshPublishesReplacementBeforePruningSharedChunks() async throws {
+        let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)
+        let library = f.restarted()
+        try f.advertise(1)
+        _ = try await libraryCollect(await library.install(game, voices: ["en-us"], at: f.install, approved: true))
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent)
+        _ = try await libraryCollect(await library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), old = try #require(try cache.load())
+        let sharedID = md5Library(Data("japanese-source".utf8)).hex
+        let shared = try #require(old.plan.containers[sharedID]?.object)
+        let sharedPath = try cache.part(shared), sharedIdentity = try f.fs.regularFileIdentity(at: sharedPath)
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true, voiceSources: .independent)
+        await #expect(throws: LauncherError.self) { _ = try await f.library.preDownloadInfo(game) }
+        #expect(try cache.load() == old)
+        gate.release()
+        let info = try await f.library.preDownloadInfo(game)
+        #expect(info.state == .paused && info.version == "3.0" && info.downloaded == shared.transferSize)
+        let replacement = try #require(try cache.load())
+        #expect(try replacement.plan.id == info.planID)
+        #expect(try f.fs.regularFileIdentity(at: sharedPath) == sharedIdentity)
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await library.resumePreDownload(game, expectedPlanID: info.planID))
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path == "chunks/" + sharedID })
+    }
+
     @Test func refreshRetiresMalformedCacheUnderExclusionAndDiscoversOffer() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
         try f.advertisePreDownload(enableLdiff: false)
