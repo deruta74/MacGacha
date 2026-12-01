@@ -402,7 +402,8 @@ public actor GameLibrary {
         if !branch.diffTags.contains(installed.tag), !requiresPatchMetadata { return nil }
         do {
             let config = if let configuration { try configuration.get() } else { try await gameConfig(game) }
-            guard config.enableLdiff else { return nil }
+            guard let enabled = config.reportedEnableLdiff else { throw LauncherError.transport("Update metadata unavailable") }
+            guard enabled else { return nil }
             guard branch.diffTags.contains(installed.tag) else { throw LauncherError.io("patch source unavailable") }
             let build = try await api.patchBuild(branch)
             guard build.tag == target.build.tag, build.buildID == target.build.buildID else {

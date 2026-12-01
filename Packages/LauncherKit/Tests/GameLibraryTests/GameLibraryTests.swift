@@ -1515,6 +1515,28 @@ extension GameLibraryTests {
         }
     }
 
+    @Test(arguments: [false, true]) func missingLdiffKeepsSavedPatchDescriptors(partial: Bool) async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs)
+        var saved = try #require(try cache.load())
+        if partial { saved.completed = false; try cache.save(saved) }
+        let before = try await f.library.preDownloadInfo(game, refresh: false)
+        let configPath = "hyp/hyp-connect/api/getGameConfigs"
+        let missingFlag = try jsonData(["launch_configs": [["game": ["id": "test", "biz": game.biz],
+            "installation_dir": "TestGame", "exe_file_name": "GenshinImpact.exe"]]])
+        f.cdn.serve(configPath, data: missingFlag)
+        #expect(try await f.library.preDownloadInfo(game) == before)
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
+        #expect(try cache.load() == saved)
+        try f.advertise(2, diffTags: ["1.0"])
+        f.cdn.serve(configPath, data: missingFlag)
+        await #expect(throws: LauncherError.transport("Update metadata unavailable")) {
+            _ = try await libraryCollect(await f.library.update(game, approved: true))
+        }
+        #expect(try cache.load() == saved)
+    }
+
     @Test func disabledLdiffChunkPreflightKeepsMatchingCacheUntilDurableCompletion() async throws {
         let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
         try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()

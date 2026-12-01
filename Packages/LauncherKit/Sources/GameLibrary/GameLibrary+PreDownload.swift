@@ -148,10 +148,11 @@ extension GameLibrary {
     private func discoverPreDownload(_ game: GameDefinition, record: GameRecord, branch: GameBranch) async throws -> PreDownloadPlan {
         guard let installed = record.installed else { throw LauncherError.io("game is not installed") }
         let config = try await api.config(biz: game.biz, gameID: game.requiredPublisherID)
+        guard let enabled = config.reportedEnableLdiff else { throw LauncherError.transport("Pre-download configuration unavailable") }
         let full = try await api.build(branch)
         guard full.tag == branch.tag else { throw LauncherError.io("pre-download target changed") }
         let selected = try SophonPlanner.selectCategories(branch, build: full, voices: installed.voices)
-        if !config.enableLdiff {
+        if !enabled {
             return try await chunkPreDownloadPlan(game, installation: record.installIdentity, installed: installed, full: full, selected: selected)
         }
         let patch = try await api.patchBuild(branch)
