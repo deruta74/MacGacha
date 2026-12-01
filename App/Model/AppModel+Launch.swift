@@ -166,27 +166,30 @@ import RuntimeManager
     }
 
     func installedRecordForPlay(_ id: String) -> GameRecord? {
-        guard let record = gameRecords[id], record.installed != nil, record.pending == nil, !record.uninstalling else { return nil }
+        guard localGameRecordsRead.contains(id), let record = gameRecords[id],
+            record.installed != nil, record.pending == nil, !record.uninstalling else { return nil }
         return record
     }
 
-    private func recheckInstalledRecordForPlay(_ id: String) async throws -> GameRecord? {
-        let previous = gameRecords[id], revision = gameRevisions[id]
-        let record = try await gameServices.record(id)
-        if record != gameRecords[id] {
-            // Do not replace a local record published while this read was suspended.
-            guard gameRevisions[id] == revision, gameRecords[id] == previous else { return nil }
-            gameRevisions[id] = UUID()
-            applyLocalGameRecord(record, id: id)
+    private func recheckInstalledRecordForPlay(_ id: String) async -> GameRecord? {
+        while !Task.isCancelled {
+            let previous = gameRecords[id], revision = gameRevisions[id]
+            do {
+                let record = try await gameServices.record(id)
+                if record != gameRecords[id] || !localGameRecordsRead.contains(id) {
+                    // Retry a superseded read instead of refusing a still-launchable game.
+                    guard gameRevisions[id] == revision, gameRecords[id] == previous else { continue }
+                    gameRevisions[id] = UUID()
+                    applyLocalGameRecord(record, id: id)
+                }
+                return installedRecordForPlay(id)
+            } catch {
+                guard gameRevisions[id] == revision, gameRecords[id] == previous else { continue }
+                markGameRecordUnread(id)
+                return nil
+            }
         }
-        return installedRecordForPlay(id)
-    }
-
-    private func shouldShowLaunchFailure(_ id: String) async -> Bool {
-        // The core may reject a change that happened after the handoff. Check
-        // the durable record again before turning that rejection into a notice.
-        do { return try await recheckInstalledRecordForPlay(id) != nil }
-        catch { return installedRecordForPlay(id) != nil }
+        return nil
     }
 
     private func play(_ id: String, retryID: UUID?, onInstallationChanged: (@MainActor () -> Void)? = nil) {
@@ -247,7 +250,7 @@ import RuntimeManager
                 }
                 // A local refresh can retire the installation while Play is preparing.
                 guard self.installedRecordForPlay(id) != nil,
-                    let record = try await self.recheckInstalledRecordForPlay(id) else {
+                    let record = await self.recheckInstalledRecordForPlay(id) else {
                     onInstallationChanged?()
                     _ = await self.refreshLaunchSession(id)
                     return
@@ -259,7 +262,7 @@ import RuntimeManager
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
-                    if case .failed = event, !(await self.shouldShowLaunchFailure(id)) {
+                    if case .failed = event, await self.recheckInstalledRecordForPlay(id) == nil {
                         onInstallationChanged?()
                         continue
                     }
@@ -272,7 +275,7 @@ import RuntimeManager
                 self.liveLaunchGames.remove(id)
                 if self.launchSlotOwner == id { self.launchSlotOwner = nil }
             } catch {
-                if await self.shouldShowLaunchFailure(id), let installed = self.installedRecordForPlay(id)?.installed {
+                if let installed = await self.recheckInstalledRecordForPlay(id)?.installed {
                     let diagnosed = await services.diagnose(game: id, gameBuild: installed.tag, gameBuildID: installed.buildID, reason: .classify(error))
                     if self.installedRecordForPlay(id) != nil {
                         let diagnosis = retryID == nil ? diagnosed : LaunchDiagnosis(reason: diagnosed.reason,

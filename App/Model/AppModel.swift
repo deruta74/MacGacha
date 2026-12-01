@@ -509,6 +509,13 @@ final class AppModel {
         localGameRecordsRead.insert(id)
         if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
     }
+    func markGameRecordUnread(_ id: String) {
+        if localGameRecordsRead.remove(id) != nil { gameRevisions[id] = UUID() }
+        if var state = games[id] {
+            state.status = .unknown
+            setGameState(id, state)
+        }
+    }
     func setRosetta(_ status: RosettaStatus) { rosetta = status }
     func setRosettaInstallInProgress(_ inProgress: Bool) { rosettaInstallInProgress = inProgress }
     func setArtCacheState(_ state: ArtCacheState, in region: Region) {
