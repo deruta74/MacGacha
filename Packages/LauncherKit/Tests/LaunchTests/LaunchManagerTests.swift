@@ -564,6 +564,28 @@ import TestSupport
         try await f.end(manager); await consumer.value
     }
 
+    @Test func busyLaunchNamesPetitPlanetInsteadOfItsInstallFolder() async throws {
+        let f = try await ManagerFixture.make(initialGame: false)
+        let planet = try #require(GameDefinition.find("petit-planet"))
+        let gate = SuspendedLaunchRuntime()
+        let manager = f.manager(runtimes: gate)
+        try await BlockingIO.run {
+            try ContainedFileSystem(root: f.installRoot).writeAtomically(Data("game".utf8),
+                to: SafeRelativePath(planet.executableName))
+        }
+        let first = await manager.launch(game: planet, installRoot: f.installRoot, gameBuild: "1.0.0")
+        try await gate.entered.wait()
+        let second = await manager.launch(game: f.game, installRoot: f.installRoot, gameBuild: "test")
+        gate.release.signal()
+        var failure: LaunchFailure?
+        for await event in second {
+            if case .failed(let value) = event { failure = value }
+        }
+        #expect(failure?.stage == .lock)
+        #expect(failure?.message == "Petit Planet is running")
+        for await _ in first {}
+    }
+
     @Test func cancellingConsumerKeepsSupervisionAndHiddenFileOwnership() async throws {
         let f = try await ManagerFixture.make(), manager = f.manager(), events = ManagerEvents()
         let consumer = await f.consume(manager, events: events); await events.waitForRunning()
@@ -997,5 +1019,17 @@ private final class ManagerUnclassifiableKernel: ProcessKernel, Sendable {
         var bytes = withUnsafeBytes(of: &argc) { Data($0) }
         bytes.append(contentsOf: "/runtime/StarRail.exe\0\0StarRail.exe\0WINEPREFIX=\(prefix)\0\0".utf8)
         return bytes
+    }
+}
+
+
+private struct SuspendedLaunchRuntime: LaunchRuntimeProviding {
+    let entered = TestEvent()
+    let release = TestEvent()
+
+    func selection(for settings: LaunchSettings) async throws -> LaunchRuntimeSelection {
+        entered.signal()
+        try await release.wait()
+        throw LauncherError.io("No test runtime")
     }
 }

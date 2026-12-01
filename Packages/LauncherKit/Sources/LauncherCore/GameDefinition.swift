@@ -19,7 +19,11 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
     public let family: GameFamily
     public init(id: String, biz: String, region: Region = .global, gameID: String, voices: [VoiceOption], family: GameFamily? = nil) {
         self.id = id; self.biz = biz; self.region = region; self.gameID = gameID; self.voices = voices
-        self.family = family ?? (biz.hasPrefix("hkrpg_") ? .starrail : biz.hasPrefix("nap_") ? .zzz : .genshin)
+        self.family = if let family { family }
+            else if biz.hasPrefix("hkrpg_") { .starrail }
+            else if biz.hasPrefix("nap_") { .zzz }
+            else if biz.hasPrefix("hyg_") { .petitPlanet }
+            else { .genshin }
     }
 
     public static func find(_ id: String) -> Self? { all.first { $0.id == id } }

@@ -60,9 +60,10 @@ import TestSupport
         #expect(screenshots == nil)
         let product = region == .global ? "PetitPlanet" : "星布谷地"
         #expect(game.unityLogProductName == product)
-        #expect(recipe.gameLogPaths.map(\.description) == [
-            "AppData/LocalLow/miHoYo/\(product)/Player.log", "AppData/LocalLow/miHoYo/\(product)/output_log.txt"
-        ])
+        let companies = region == .global ? ["miHoYo", "Cognosphere"] : ["miHoYo"]
+        #expect(recipe.gameLogPaths.map(\.description) == companies.flatMap { company in
+            ["AppData/LocalLow/\(company)/\(product)/Player.log", "AppData/LocalLow/\(company)/\(product)/output_log.txt"]
+        })
         #expect(recipe.verifiedBuilds.isEmpty && !recipe.isVerified(build: "1.0.0"))
         #expect(recipe.wrapper == .steamShim && !recipe.supportsDirectX12 && !recipe.timeoutFix)
         let settings = LaunchSettings.defaults(for: id)
@@ -82,6 +83,17 @@ import TestSupport
         #expect(!WishHistoryExporter.supports(game) && !GenshinFps.applies(to: id))
         #expect(!Crypt32Fix.applies(game: id, backend: .d3dmetal, bundleID: Crypt32Fix.bundleID))
         #expect(!SurroundAudio.applies(game: id, backend: .d3dmetal, bundleID: SurroundAudio.wine1122BundleID))
+    }
+
+    @Test(arguments: [Region.global, .mainlandChina])
+    func petitPlanetInitializerInfersItsFamily(region: Region) throws {
+        let id = region == .global ? "petit-planet" : "petit-planet-cn"
+        let registered = try #require(GameDefinition.find(id))
+        let inferred = GameDefinition(id: id, biz: registered.biz, region: region, gameID: registered.gameID, voices: registered.voices)
+        #expect(inferred == registered)
+        let explicit = GameDefinition(id: id, biz: registered.biz, region: region, gameID: registered.gameID,
+            voices: registered.voices, family: .zzz)
+        #expect(explicit.family == .zzz)
     }
 
     @Test(arguments: ["genshin-cn", "starrail-cn", "zzz-cn"])

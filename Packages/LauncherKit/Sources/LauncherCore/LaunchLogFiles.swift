@@ -9,7 +9,7 @@ public enum LaunchLogFiles {
     public static func gameLogPaths(for game: String) -> [SafeRelativePath] {
         guard let definition = GameDefinition.find(game) else { return [] }
         let product = definition.unityLogProductName
-        let companies = definition.region == .global && definition.family != .petitPlanet ? ["miHoYo", "Cognosphere"] : ["miHoYo"]
+        let companies = definition.region == .global ? ["miHoYo", "Cognosphere"] : ["miHoYo"]
         return companies.flatMap { company in
             ["Player.log", "output_log.txt"].map { try! SafeRelativePath("AppData/LocalLow/\(company)/\(product)/\($0)") }
         }
