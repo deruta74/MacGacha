@@ -56,9 +56,9 @@ public struct GameMover: Sendable {
                 throw LauncherError.io("Move destination exists")
             }
             try requireNoRecovery(game.id, record: record, source: source)
+            let cache = try PreDownloadStore(fs: source).loadOrRetireInvalid()
             let entries = try inspectMoveTree(source)
             try validateLinks(entries)
-            let cache = try PreDownloadStore(fs: source).load()
             let sourceParent = try ContainedFileSystem(root: record.installPath.deletingLastPathComponent(), fileOps: fileOps).pinRoot()
             var journal = MoveJournal(original: record, destination: destination, parentIdentity: try parent.rootIdentity(),
                 sourceParentIdentity: try sourceParent.rootIdentity(), sameVolume: sameVolume(record.installIdentity, try parent.rootIdentity()))

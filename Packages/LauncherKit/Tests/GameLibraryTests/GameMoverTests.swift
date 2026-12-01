@@ -271,6 +271,32 @@ import TestSupport
         #expect(try Data(contentsOf: f.final.appendingPathComponent("game.bin")) == Data("game bytes".utf8))
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func retiresInvalidCacheBeforeInspectingMoveTree(crossVolume: Bool, interrupted: Bool) async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let source = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: source)
+        let plan = try cachePlan(fs: source, chunk: true)
+        try cache.replace(plan)
+        let object = try #require(plan.containers.values.first).object
+        if interrupted {
+            try source.removeFile(at: PreDownloadStore.statePath)
+            // An interrupted deletion may leave even an unsafe link. Scanning it
+            // as game content would reject the move before recovery could run.
+            let marker = temp.url.appendingPathComponent("outside")
+            try Data("keep".utf8).write(to: marker)
+            try FileManager.default.createSymbolicLink(at: f.source.appendingPathComponent(".macgacha-predownload/objects/old"),
+                withDestinationURL: marker)
+        } else {
+            try source.createDirectory(at: cache.transferPart(object))
+        }
+        try await f.mover(crossVolume: crossVolume).move(f.game, to: f.destination)
+        let target = try ContainedFileSystem(root: f.final)
+        #expect(try target.itemType(at: PreDownloadStore.directory) == nil)
+        #expect(try target.readFile(at: SafeRelativePath("game.bin"), maxBytes: 16) == Data("game bytes".utf8))
+        if interrupted { #expect(try Data(contentsOf: temp.url.appendingPathComponent("outside")) == Data("keep".utf8)) }
+    }
+
     @Test func largeFlatChunkCacheSurvivesMoveAndDeletion() async throws {
         let root = try TempDir(), f = try MoveFixture(root: root.url)
         try await f.save()
