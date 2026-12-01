@@ -952,16 +952,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
     package func pruneFlatDirectory(at path: SafeRelativePath, keeping names: Set<String>) throws {
         guard let fd = try directory(path.components, create: false) else { return }
         defer { close(fd) }
-        var subtreeBudget = Self.entryLimit
-        let parentDisplay = display(path.components)
-        try visitRawNames(in: fd) { bytes in
-            guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
-            if !names.contains(name) {
-                try removeEntry(name, parent: fd, display: parentDisplay + "/" + name,
-                    insideTree: true, depth: 1, budget: &subtreeBudget)
-            }
-            return true
-        }
+        try removeDiscardedChildren(in: fd, keeping: names, depth: 0, checkAvailability: { try Task.checkCancellation() })
         try synchronize(fd)
     }
 
@@ -1104,8 +1095,9 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func visitRawNames(in fd: Int32, _ visit: ([UInt8]) throws -> Bool) throws {
-        let duplicate = dup(fd)
-        guard duplicate >= 0 else { throw LauncherError.io("Cannot duplicate directory descriptor") }
+        // A dup shares its directory offset. Each scan needs an independent cursor.
+        let duplicate = openat(fd, ".", Self.directoryFlags)
+        guard duplicate >= 0 else { throw LauncherError.io("Cannot open directory descriptor") }
         guard let stream = fdopendir(duplicate) else {
             close(duplicate)
             throw LauncherError.io("Cannot open directory stream")
@@ -1688,21 +1680,36 @@ extension ContainedFileSystem {
         guard fstat(descriptor, &info) == 0, fchmod(descriptor, info.st_mode & 0o7777 | 0o700) == 0 else {
             throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
         }
-        try visitRawNames(in: descriptor) { bytes in
-            try checkAvailability()
-            guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
-            guard let childInfo = try entry(name, parent: descriptor) else { return true }
-            let isDirectory = childInfo.st_mode & S_IFMT == S_IFDIR
-            if isDirectory {
-                let child = openat(descriptor, name, Self.directoryFlags)
-                guard child >= 0 else { throw accessError("discarded directory") }
-                defer { close(child) }
-                try emptyDiscardedDirectory(child, depth: depth + 1, checkAvailability: checkAvailability)
-            }
-            try fileOps.unlink(name, in: descriptor, isDirectory: isDirectory)
-            return true
-        }
+        try removeDiscardedChildren(in: descriptor, keeping: [], depth: depth, checkAvailability: checkAvailability)
         try synchronize(descriptor)
+    }
+
+    /// Directory cookies can become invalid after an unlink on external volumes.
+    /// Close each scan before mutating, then restart at offset zero.
+    private func removeDiscardedChildren(in descriptor: Int32, keeping names: Set<String>, depth: Int,
+        checkAvailability: () throws -> Void) throws {
+        let batchSize = 2_048
+        while true {
+            var batch: [String] = []
+            try visitRawNames(in: descriptor) { bytes in
+                guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
+                if !names.contains(name) { batch.append(name) }
+                return batch.count < batchSize
+            }
+            guard !batch.isEmpty else { return }
+            for name in batch {
+                try checkAvailability()
+                guard let info = try entry(name, parent: descriptor) else { continue }
+                let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+                if isDirectory {
+                    let child = openat(descriptor, name, Self.directoryFlags)
+                    guard child >= 0 else { throw accessError("discarded directory") }
+                    defer { close(child) }
+                    try emptyDiscardedDirectory(child, depth: depth + 1, checkAvailability: checkAvailability)
+                }
+                try fileOps.unlink(name, in: descriptor, isDirectory: isDirectory)
+            }
+        }
     }
 
     package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
