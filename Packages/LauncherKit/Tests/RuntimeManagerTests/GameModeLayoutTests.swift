@@ -17,7 +17,7 @@ private struct LayoutRegistration: GameModeRegistering { func register(_ app: UR
         let helper = try await manager.prepare(bundle: bundle, game: game, componentIDs: f.bundle.components.map(\.rawValue))
         let names = ["genshin": "Genshin Impact", "starrail": "Honkai: Star Rail", "zzz": "Zenless Zone Zero", "hi3": "Honkai Impact 3rd",
             "hi3-jp": "Houkai3rd", "hi3-kr": "Honkai Impact 3rd kr", "hi3-sea": "Honkai Impact 3", "hi3-tw": "Honkai Impact 3rd asia",
-            "genshin-cn": "原神", "starrail-cn": "崩坏：星穹铁道", "zzz-cn": "绝区零"]
+            "genshin-cn": "原神", "starrail-cn": "崩坏：星穹铁道", "zzz-cn": "绝区零", "petit-planet": "Petit Planet", "petit-planet-cn": "星布谷地"]
         #expect(game.gameApplicationName == names[game.id])
         #expect(helper.root.path.contains("/\(game.id)/\(game.id).app/Contents"))
         #expect(!helper.root.path.contains(":"))

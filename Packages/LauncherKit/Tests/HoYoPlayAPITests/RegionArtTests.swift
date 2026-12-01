@@ -54,6 +54,37 @@ import TestSupport
         #expect(cnRequests.contains { $0.lastPathComponent == "getAllGameBasicInfo" })
     }
 
+    @Test func freshLegacyChinaIndexRefreshesForPetitPlanetOnce() async throws {
+        let temp = try TempDir(), http = RegionArtHTTP()
+        let directory = temp.url.appendingPathComponent("GameArt")
+        try http.configureCN()
+        let clock: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }
+        let previous = await GameArtService(cacheDirectory: directory, region: .mainlandChina, http: http, now: clock).refresh()
+        #expect(Set(previous.keys) == ["genshin-cn", "starrail-cn", "zzz-cn"])
+
+        // Recreate the persisted schema from before Petit Planet was installable.
+        try await BlockingIO.run {
+            let fs = try ContainedFileSystem(root: directory)
+            let path = try SafeRelativePath("mainlandChina/art-index.json")
+            let data = try fs.readFile(at: path, maxBytes: 512 << 10)
+            var index = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            index["editionIDs"] = nil
+            try fs.writeAtomically(JSONSerialization.data(withJSONObject: index), to: path)
+        }
+        let games = Data(#"{"retcode":0,"data":{"games":[{"id":"ERYDdvf0w8","biz":"hyg_cn","display":{"icon":{"url":"https://fastcdn.mihoyo.com/planet.png"}}}]}}"#.utf8)
+        http.cn.serve("hyp/hyp-connect/api/getGames", data: games)
+        http.cn.serve("hyp/hyp-connect/api/getAllGameBasicInfo", data: Data(#"{"retcode":0,"data":{"game_info_list":[]}}"#.utf8))
+        http.cn.serve("planet.png", data: regionPNG)
+        let upgraded = GameArtService(cacheDirectory: directory, region: .mainlandChina, http: http, now: clock)
+        #expect(await upgraded.loadCached() == previous)
+        #expect(await upgraded.refresh()["petit-planet-cn"]?.icon != nil)
+        #expect(await upgraded.cachedIcon(for: "petit-planet-cn") == regionPNG)
+        let requestCount = http.requests.count
+        let restarted = GameArtService(cacheDirectory: directory, region: .mainlandChina, http: http, now: clock)
+        #expect(await restarted.refresh()["petit-planet-cn"]?.icon != nil)
+        #expect(http.requests.count == requestCount)
+    }
+
     @Test(arguments: [Region.global, .mainlandChina]) func artRejectsOtherRegionsCDN(region: Region) async throws {
         let temp = try TempDir(), http = RegionArtHTTP()
         // Global accepts only the exact Mainland China art CDN hosts HoYoPlay uses.

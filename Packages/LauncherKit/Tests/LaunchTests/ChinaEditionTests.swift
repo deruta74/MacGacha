@@ -38,9 +38,62 @@ import TestSupport
     @Test func definitionsAndRecipesCoverExactlyTheSameEditions() {
         #expect(Set(Recipes.games) == Set(GameDefinition.all.map(\.id)))
         #expect(Set(LaunchLogFiles.games) == Set(GameDefinition.all.map(\.id)))
-        #expect(GameDefinition.all.count == 11)
-        #expect(Set(GameDefinition.all.map(\.biz)).count == 7)
-        #expect(Set(GameDefinition.all.map(\.gameID)).count == 11)
+        #expect(GameDefinition.all.count == 13)
+        #expect(Set(GameDefinition.all.map(\.biz)).count == 9)
+        #expect(Set(GameDefinition.all.map(\.gameID)).count == 13)
+    }
+
+    @Test(arguments: [Region.global, .mainlandChina])
+    func petitPlanetUsesTheSharedUnverifiedLaunchRecipe(region: Region) throws {
+        let id = region == .global ? "petit-planet" : "petit-planet-cn"
+        let game = try #require(GameDefinition.find(id))
+        let recipe = try #require(Recipes.recipe(for: id))
+        #expect(game.family.rawValue == "petitPlanet")
+        #expect(game.region == region)
+        #expect(game.biz == (region == .global ? "hyg_global" : "hyg_cn"))
+        #expect(game.gameID == (region == .global ? "viiywh5G2H" : "ERYDdvf0w8"))
+        #expect(game.requiredPublisherID == game.gameID)
+        #expect(game.defaultInstallDirectoryName == (region == .global ? "Petit Planet Game" : "星布谷地"))
+        #expect(game.executableName == "PetitPlanet.exe" && game.dataDirectoryName == "PetitPlanet_Data")
+        #expect(game.voices.map(\.code) == ["zh-cn", "en-us", "ja-jp", "ko-kr"])
+        let screenshots: SafeRelativePath? = game.screenshotsPath
+        #expect(screenshots == nil)
+        let product = region == .global ? "PetitPlanet" : "星布谷地"
+        #expect(game.unityLogProductName == product)
+        let companies = region == .global ? ["miHoYo", "Cognosphere"] : ["miHoYo"]
+        #expect(recipe.gameLogPaths.map(\.description) == companies.flatMap { company in
+            ["AppData/LocalLow/\(company)/\(product)/Player.log", "AppData/LocalLow/\(company)/\(product)/output_log.txt"]
+        })
+        #expect(recipe.verifiedBuilds.isEmpty && !recipe.isVerified(build: "1.0.0"))
+        #expect(recipe.wrapper == .steamShim && !recipe.supportsDirectX12 && !recipe.timeoutFix)
+        let settings = LaunchSettings.defaults(for: id)
+        let shim = URL(fileURLWithPath: "/shim")
+        let value = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: URL(fileURLWithPath: "/game"),
+            prefix: URL(fileURLWithPath: "/prefix"), wineBinary: URL(fileURLWithPath: "/runtime/bin/wine"), proxyPort: 1234,
+            componentRoots: [.steamShim: shim], baseEnvironment: [:])
+        #expect(value.arguments.first == #"C:\windows\system32\steam.exe"#)
+        #expect(value.arguments.last == #"Z:\game\PetitPlanet.exe"#)
+        #expect(value.preparation.windowsVersion == .win11 && value.preparation.steamShim == shim)
+        #expect(value.copyIfPresent.first?.source.description == "HoYoKProtect.sys")
+        #expect(value.copyIfPresent.first?.toSystem32 == "HoYoKProtect.sys")
+        #expect(value.blockedHosts.isEmpty && value.hidden.isEmpty)
+        #expect(value.requiredComponents == [.steamShim])
+        #expect(value.preparation.starRailFrameRate == nil && !value.preparation.wpfSoftwareRendering)
+        #expect(!value.preparation.crypt32Native && value.fpsInjector == nil)
+        #expect(!WishHistoryExporter.supports(game) && !GenshinFps.applies(to: id))
+        #expect(!Crypt32Fix.applies(game: id, backend: .d3dmetal, bundleID: Crypt32Fix.bundleID))
+        #expect(!SurroundAudio.applies(game: id, backend: .d3dmetal, bundleID: SurroundAudio.wine1122BundleID))
+    }
+
+    @Test(arguments: [Region.global, .mainlandChina])
+    func petitPlanetInitializerInfersItsFamily(region: Region) throws {
+        let id = region == .global ? "petit-planet" : "petit-planet-cn"
+        let registered = try #require(GameDefinition.find(id))
+        let inferred = GameDefinition(id: id, biz: registered.biz, region: region, gameID: registered.gameID, voices: registered.voices)
+        #expect(inferred == registered)
+        let explicit = GameDefinition(id: id, biz: registered.biz, region: region, gameID: registered.gameID,
+            voices: registered.voices, family: .zzz)
+        #expect(explicit.family == .zzz)
     }
 
     @Test(arguments: ["genshin-cn", "starrail-cn", "zzz-cn"])
@@ -86,6 +139,8 @@ import TestSupport
             #expect(dx12.arguments.contains("-use-d3d12"))
         case .honkaiImpact:
             Issue.record("Honkai Impact 3rd is Global only")
+        case .petitPlanet:
+            Issue.record("Use the Petit Planet recipe test")
         }
         if game.family != .starrail { #expect(value.copyIfPresent.first?.source.description == "HoYoKProtect.sys") }
         let product: String = switch game.family {
@@ -93,6 +148,7 @@ import TestSupport
         case .starrail: "崩坏：星穹铁道"
         case .zzz: "绝区零"
         case .honkaiImpact: "Honkai Impact 3rd"
+        case .petitPlanet: "星布谷地"
         }
         #expect(recipe.gameLogPaths.map(\.description) == ["AppData/LocalLow/miHoYo/\(product)/Player.log", "AppData/LocalLow/miHoYo/\(product)/output_log.txt"])
         var off = settings; off.compatibilityPatches = false

@@ -1205,7 +1205,7 @@ extension AppModel {
             let status: GameStatus = switch game.family {
             case .genshin: .installed(tag: "7.1.0")
             case .starrail: .paused(.update)
-            case .zzz, .honkaiImpact: .notInstalled
+            case .zzz, .honkaiImpact, .petitPlanet: .notInstalled
             }
             return (game.id, GameState(status: status))
         })

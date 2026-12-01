@@ -13,6 +13,38 @@ struct GameShortcutTests {
         #expect(GameShortcut.gameID(from: url) == server.rawValue)
     }
 
+    @Test(arguments: [false, true])
+    func petitPlanetShortcutsSeparateIdenticalNamesAndKeepStableDestinations(cnFirst: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PetitPlanetShortcuts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editions = [(id: "petit-planet", base: "Petit Planet (Global)"), (id: "petit-planet-cn", base: "星布谷地 (CN)")]
+        let foreignApps = try editions.map { id, base in
+            let contents = directory.appendingPathComponent("\(base).app/Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let plist = contents.appendingPathComponent("Info.plist")
+            let data = try PropertyListSerialization.data(fromPropertyList: [
+                "CFBundleIdentifier": "com.example.\(id)", "CFBundleName": base, "CFBundlePackageType": "APPL"
+            ], format: .xml, options: 0)
+            try data.write(to: plist)
+            return (plist, data)
+        }
+        for (id, base) in cnFirst ? Array(editions.reversed()) : editions {
+            let shortcut = try GameShortcut.write(gameID: id, name: "星布谷地", icns: nil,
+                hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+            #expect(shortcut.lastPathComponent == "\(base) (MacGacha).app")
+            let updated = try GameShortcut.write(gameID: id, name: "Changed display name", icns: nil,
+                hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+            #expect(updated == shortcut)
+            let plist = try Data(contentsOf: updated.appendingPathComponent("Contents/Info.plist"))
+            let info = try #require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
+            #expect(info[GameShortcut.gameIDKey] as? String == id)
+            #expect(info["CFBundleDisplayName"] as? String == "Changed display name")
+        }
+        for (plist, original) in foreignApps {
+            #expect(try Data(contentsOf: plist) == original)
+        }
+    }
+
     @Test func honkaiShortcutReusesItsDestinationWhenTheDescriptionChanges() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HI3Shortcuts-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

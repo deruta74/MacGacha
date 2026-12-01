@@ -104,9 +104,11 @@ public actor GameArtService {
             try await BlockingIO.run { try fs.createDirectory(at: root) }
             await hydrate(fs, root: root)
             let age = now().timeIntervalSince(index.fetchedAt)
-            // Art fetched in another language is stale however fresh it is, and so is an index from
-            // before background lists, so an app update shows every background without waiting.
+            let editionIDs = GameDefinition.inRegion(region).map(\.id)
+            // Track the registry separately from the publisher's response. A new edition
+            // needs an immediate refresh, even when the publisher omits some games.
             if age >= 0 && age < Self.ttl && (index.language ?? .enUS) == language,
+                index.editionIDs == editionIDs,
                 (region != .global || (index.catalogCardCount == CatalogGame.allCases.count && index.honkaiServerDescriptions != nil)),
                 index.games.values.allSatisfy({ $0.backgrounds != nil }) { return cached() }
             let http = http; let log = log; let timeout = requestTimeout
@@ -171,7 +173,7 @@ public actor GameArtService {
             }
             try Task.checkCancellation()
             let retained = Set(selected.values.flatMap(\.urls).map(\.absoluteString))
-            let next = ArtIndex(fetchedAt: now(), language: language, region: region, catalogCardCount: CatalogGame.allCases.count,
+            let next = ArtIndex(fetchedAt: now(), language: language, region: region, editionIDs: editionIDs, catalogCardCount: CatalogGame.allCases.count,
                 games: selected, assets: files.filter { retained.contains($0.key) },
                 honkaiServerDescriptions: region == .global ? serverDescriptions : nil)
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -437,6 +439,8 @@ private struct ArtIndex: Codable, Sendable {
     var language: HoYoPlayLanguage? = nil
     /// Nil belongs to the legacy Global cache.
     var region: Region? = nil
+    /// Edition registry at the last successful fetch. Legacy indexes still hydrate offline.
+    var editionIDs: [String]? = nil
     /// Refresh older Global indexes when the set of catalog-only cards changes.
     var catalogCardCount: Int? = nil
     var games: [String: RemoteArt] = [:]

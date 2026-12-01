@@ -7,6 +7,26 @@ import TestSupport
 @testable import GameLibrary
 
 @Suite struct AdoptEditionTests {
+    @Test(arguments: ["petit-planet", "petit-planet-cn"])
+    func petitPlanetAdoptUsesOnlyPositiveEditionEvidence(id: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+            let game = try #require(GameDefinition.find(id))
+            let other = try #require(GameDefinition.find(id == "petit-planet" ? "petit-planet-cn" : "petit-planet"))
+            try fs.writeAtomically(Data("synthetic executable".utf8), to: SafeRelativePath("PetitPlanet.exe"))
+            try AdoptEditionValidator.validate(game, in: fs)
+            let config = try SafeRelativePath("config.ini")
+            for text in ["game_biz=\(game.biz)", "game_id=\(game.gameID)", #"uapc={"\#(game.biz)":{"uapc":""}}"#] {
+                try fs.writeAtomically(Data(text.utf8), to: config)
+                try AdoptEditionValidator.validate(game, in: fs)
+            }
+            for text in ["game_biz=\(other.biz)", "game_id=\(other.gameID)", #"uapc={"\#(other.biz)":{"uapc":""}}"#] {
+                try fs.writeAtomically(Data(text.utf8), to: config)
+                #expect(throws: LauncherError.gameEditionMismatch) { try AdoptEditionValidator.validate(game, in: fs) }
+            }
+        }
+    }
+
     @Test(arguments: HonkaiImpactServer.allCases)
     func honkaiImpactRefusesAnotherServersAreaMarker(selected: HonkaiImpactServer) async throws {
         try await BlockingIO.run {

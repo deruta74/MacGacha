@@ -1060,11 +1060,15 @@ public actor LaunchManager {
             unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis)
     }
     private static func name(_ game: String) -> String {
-        let definition = GameDefinition.find(game)
-        if definition?.family == .honkaiImpact {
-            return String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+        guard let definition = GameDefinition.find(game) else { return "A game" }
+        return switch definition.family {
+        case .honkaiImpact:
+            String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+        case .petitPlanet:
+            definition.gameApplicationName
+        case .genshin, .starrail, .zzz:
+            definition.defaultInstallDirectoryName
         }
-        return definition?.defaultInstallDirectoryName ?? "A game"
     }
 
     /// Startup recovery reads only durable snapshots. No proxy is recreated:

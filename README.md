@@ -10,7 +10,7 @@
 
 > ✨ **[MacGacha 0.4.1](https://github.com/deruta74/MacGacha/releases/tag/v0.4.1) is out**: an experimental legacy build for macOS 15.4 through 26. On macOS 27 nothing changes. Already on 0.3.1 or later? MacGacha updates itself. Found something? Please [report it](#feedback).
 
-A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero** and **Honkai Impact 3rd** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
+A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** and **Petit Planet** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
 
 - **macOS:** 15.4 or later.
   - macOS 27 or later: the main build, `MacGacha-<version>.dmg`.
@@ -55,7 +55,7 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 
 ## Features
 
-- **Four games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd (five servers) from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta.
+- **Five games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd (five servers) and Petit Planet from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta. Petit Planet launches are unverified.
 - **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it and puts everything back when it closes. macOS Game Mode is on by default for full-screen play. Runtimes update in the background and roll back in one click.
 - **Downloads on your terms.** Pause and resume, a speed limit, **Install Later**, an update queue with quiet night downloads, and optional downloads while you play.
 - **Per-game settings.** Frame limit, display, Metal HUD, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.
