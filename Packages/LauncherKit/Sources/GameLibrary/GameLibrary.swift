@@ -236,9 +236,9 @@ public actor GameLibrary {
                         } catch LauncherError.unsafePath { skipped += 1 }
                     }
                     if skipped > 0 { await log?.log(.info, "game-library", "Managed paths left untouched", metadata: ["count": String(skipped)]) }
-                    for name in [".macgacha-staging", ".macgacha-receipts"] { try fs.removeItem(at: SafeRelativePath(name)) }
+                    for name in [".macgacha-staging", ".macgacha-receipts"] { try fs.removeOwnedItem(at: SafeRelativePath(name)) }
                     try fs.removeFile(at: SafeRelativePath(".macgacha-state.json"))
-                    try fs.pruneEmptyDirectories()
+                    try fs.pruneEmptyDirectories(maximumEntries: InstallPlan.maximumFiles * 2)
                     try fs.removePinnedRoot(onlyIfEmpty: true)
                 }
             }

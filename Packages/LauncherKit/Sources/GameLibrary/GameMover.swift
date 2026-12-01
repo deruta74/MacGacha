@@ -318,9 +318,9 @@ private extension GameMover {
     }
 
     func inspectMoveTree(_ source: ContainedFileSystem) throws -> [ContainedFileSystem.TreeEntry] {
-        // Each descriptor can own a verified payload and a partial transfer.
-        try source.inspectTree(allowingExternalHardLinks: true,
-            flatDirectoryAllowance: (PreDownloadStore.objects, 2 * InstallPlan.maximumObjects))
+        // Count installed game entries separately from verified and partial chunks.
+        try source.inspectTree(allowingExternalHardLinks: true, maximumEntries: InstallPlan.maximumFiles,
+            flatDirectoryAllowance: (PreDownloadStore.objects, 2 * PreDownloadPlan.maximumChunks))
     }
 
     func validateLinks(_ entries: [ContainedFileSystem.TreeEntry]) throws {

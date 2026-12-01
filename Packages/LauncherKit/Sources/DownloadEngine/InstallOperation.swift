@@ -256,7 +256,7 @@ private actor CommitSession {
            !selected.state.completed, marker.planID != selected.plan.id {
             throw LauncherError.journalCorrupt("Install marker belongs to another plan")
         }
-        for orphan in orphans { try fs.removeItem(at: orphan) }
+        for orphan in orphans { try fs.removeOwnedItem(at: orphan) }
         for other in stored where other.plan.id != selected?.plan.id {
             // Any unfinished committed plan was selected above. Only disposable pre-commit
             // staging or completed cleanup remains, and all paths stay inside CFS.
@@ -284,7 +284,7 @@ private actor CommitSession {
             guard type == .directory else { throw LauncherError.unsafePath(try paths.directory.description) }
             // A directory without plan.json can remain after interrupted completed cleanup.
             // Its old journal must never be reused for a new plan with the same identifier.
-            try fs.removeItem(at: paths.directory)
+            try fs.removeOwnedItem(at: paths.directory)
         }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(requested)

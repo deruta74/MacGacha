@@ -5,7 +5,7 @@ import Foundation
 import Synchronization
 import Testing
 import LauncherCore
-import DownloadEngine
+@testable import DownloadEngine
 import Sophon
 import TestSupport
 @testable import GameLibrary
@@ -297,36 +297,6 @@ import TestSupport
         if interrupted { #expect(try Data(contentsOf: temp.url.appendingPathComponent("outside")) == Data("keep".utf8)) }
     }
 
-    @Test func largeFlatChunkCacheSurvivesMoveAndDeletion() async throws {
-        let root = try TempDir(), f = try MoveFixture(root: root.url)
-        try await f.save()
-        let fs = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: fs)
-        let plan = try cachePlan(fs: fs, chunk: true)
-        var state = try cache.replace(plan)
-        let object = try #require(plan.containers.values.first).object
-        try fs.writeAtomically(rawZstd(Data("cache".utf8)), to: cache.part(object))
-        state.verified = [object.id]; state.completed = true; try cache.save(state)
-
-        // Leftover parts are legal after interrupted replacement. Cross the real
-        // filesystem walk limit without creating a campaign-sized JSON fixture.
-        let directory = f.source.appendingPathComponent(".macgacha-predownload/objects")
-        let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
-        try #require(fd >= 0)
-        defer { close(fd) }
-        for index in 0..<100_001 {
-            let child = openat(fd, String(index), O_CREAT | O_EXCL | O_WRONLY, 0o600)
-            guard child >= 0 else { throw POSIXError(.EIO) }
-            close(child)
-        }
-        #expect(try cache.load() == state)
-        #expect(throws: LauncherError.self) { try fs.inspectTree() }
-        try await f.mover(crossVolume: false).move(f.game, to: f.destination)
-        let target = try ContainedFileSystem(root: f.final), moved = try PreDownloadStore(fs: target)
-        #expect(try moved.load() == state)
-        try moved.remove()
-        #expect(try target.itemType(at: PreDownloadStore.directory) == nil)
-    }
-
     @Test(arguments: [false, true], [false, true]) func predownloadRemainsLoadableAndResumable(crossVolume: Bool, chunk: Bool) async throws {
         let temp = try TempDir(), f = try MoveFixture(root: temp.url)
         try await f.save()
@@ -466,6 +436,92 @@ import TestSupport
     }
 }
 
+/// Cross the old 100,000-name directory limit on disk. One real compressed
+/// object takes the release-day adoption path. Empty siblings model the rest
+/// of a large campaign without hashing and syncing the same payload 200,000 times.
+@Test(.serialized, .timeLimit(.minutes(6)), arguments: [FolderOwnership.created, .adopted])
+func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnership) async throws {
+    let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+    try await f.save(ownership: ownership)
+    let source = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: source)
+    let plan = try cachePlan(fs: source, target: "1.5", chunk: true)
+    let object = try #require(plan.containers.values.first).object
+    let payload = rawZstd(Data("cache".utf8))
+    try cache.replace(plan)
+    try source.writeAtomically(payload, to: cache.part(object))
+    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.source))
+    let ordinary = try SafeRelativePath("game-data")
+    try source.createDirectory(at: ordinary)
+    try seedCampaignSiblings(in: ordinary.resolved(against: f.source))
+    let keep = try SafeRelativePath("unmanaged"), sentinel = Data("personal".utf8)
+    try source.writeAtomically(sentinel, to: keep)
+
+    try await f.mover(crossVolume: false).move(f.game, to: f.destination)
+    let target = try ContainedFileSystem(root: f.final), moved = try PreDownloadStore(fs: target)
+    let preserved = try target.regularFileIdentity(at: moved.part(object))
+    let replacement = try cachePlan(fs: target, target: "2.0", chunk: true)
+    try moved.replace(replacement)
+    #expect(try target.contentsOfDirectory(at: PreDownloadStore.objects) == [moved.part(object)])
+    #expect(try moved.load()?.verified == [object.id])
+
+    let cdn = MockCDN(), fetcher = ChunkFetcher(http: cdn, retry: RetryPolicy(), sleeper: ContinuousSleeper())
+    let runner = OperationRunner(store: f.store, fetcher: fetcher, disk: EmptyMoveDisk(), log: nil)
+    let library = GameLibrary(paths: f.paths, api: DeliveryAPI(http: cdn), runner: runner,
+        store: f.store, disk: EmptyMoveDisk(), log: nil)
+    let record = try #require(try await f.store.load(f.game.id)), installed = try #require(record.installed)
+    try await f.store.prepareManagedPaths([record.executable], target: installed, record: record, for: f.game.id)
+    let extent = Extent(source: .chunk(id: object.id), fileOffset: 0, length: object.decodedSize, digest: object.decodedDigest)
+    let file = FileTask(path: record.executable, size: object.decodedSize, digest: object.decodedDigest, extents: [extent])
+    let release = InstallPlan(id: try SafeIdentifier("released"), objects: [object.id: object], files: [file])
+    let installedTarget = InstalledBuild(tag: "2.0", buildID: "promoted", categories: [], voices: [])
+    let staged = try StagingLayout(id: release.id).object(object)
+    do {
+        for try await event in await runner.start(f.game.id, record: record, plan: release, kind: .update,
+            target: installedTarget, approved: true, managedPaths: [file.path]) {
+            if event == .phase(.checkingSpace) {
+                let directory = staged.resolved(against: f.final).deletingLastPathComponent()
+                // Reuse the 200,000 files that crossed the ordinary move-tree
+                // walker to model other parts already adopted into engine staging.
+                try FileManager.default.moveItem(at: ordinary.resolved(against: f.final), to: directory)
+            }
+        }
+        Issue.record("The release should pause for insufficient space")
+    } catch LauncherError.insufficientSpace(let required, let available) {
+        #expect(required > 0 && available == 0)
+    }
+    try await library.waitUntilIdle(f.game.id)
+    #expect(try await f.store.load(f.game.id)?.pending?.kind == .update)
+    #expect(try target.regularFileIdentity(at: staged) == preserved)
+    #expect(try target.readFile(at: staged, maxBytes: payload.count) == payload)
+    #expect(try target.size(at: moved.part(object)) == nil)
+    #expect(cdn.requestLog.isEmpty)
+
+    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.final))
+    try await library.deletePreDownload(f.game)
+    #expect(try target.itemType(at: PreDownloadStore.directory) == nil)
+    #expect(try target.regularFileIdentity(at: staged) == preserved)
+    try await library.uninstall(f.game)
+    #expect(try await f.store.load(f.game.id) == nil)
+    if ownership == .adopted {
+        #expect(try target.readFile(at: keep, maxBytes: sentinel.count) == sentinel)
+        #expect(try target.itemType(at: record.executable) == nil)
+        #expect(try target.itemType(at: SafeRelativePath(".macgacha-staging")) == nil)
+    } else {
+        #expect(!FileManager.default.fileExists(atPath: f.final.path))
+    }
+}
+
+private func seedCampaignSiblings(in directory: URL) throws {
+    let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    for index in 0..<200_000 {
+        let child = openat(fd, "\(index).part", O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard child >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        close(child)
+    }
+}
+
 private struct MoveFixture: Sendable {
     let root: URL, source: URL, destination: URL, paths: AppPaths, store: GameRecordStore
     let game = GameDefinition.all[0]
@@ -479,9 +535,9 @@ private struct MoveFixture: Sendable {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         try Data("game bytes".utf8).write(to: source.appendingPathComponent("game.bin"))
     }
-    func save() async throws {
+    func save(ownership: FolderOwnership = .adopted) async throws {
         let identity = try ContainedFileSystem(root: source).rootIdentity()
-        try await store.save(GameRecord(installPath: source, ownership: .adopted, executable: SafeRelativePath("game.bin"),
+        try await store.save(GameRecord(installPath: source, ownership: ownership, executable: SafeRelativePath("game.bin"),
             installed: InstalledBuild(tag: "1.0", buildID: "build", categories: [], voices: []), installIdentity: identity), for: game.id)
     }
     func mover(crossVolume: Bool, checkpoint: @escaping @Sendable (GameMoveCheckpoint) async throws -> Void = { _ in }) -> GameMover {

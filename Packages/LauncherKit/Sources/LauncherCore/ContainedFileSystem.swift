@@ -75,10 +75,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Removes directories only. Foreign files, symlinks and special entries are
     /// left untouched, and symlinks are never traversed.
-    package func pruneEmptyDirectories() throws {
+    package func pruneEmptyDirectories(maximumEntries: Int = 100_000) throws {
         guard let fd = try directory([], create: false) else { return }
         defer { close(fd) }
-        var budget = Self.entryLimit
+        var budget = maximumEntries
         _ = try pruneEmpty(fd, depth: 0, budget: &budget)
     }
 
@@ -113,7 +113,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
         guard child >= 0 else { throw accessError(path.description) }
         defer { close(child) }
         var budget = Self.entryLimit
-        guard try names(in: child, budget: &budget).isEmpty else { return }
+        guard try names(in: child, budget: &budget, maximumEntries: 1).isEmpty else { return }
         try fileOps.unlink(name, in: parent, isDirectory: true)
         try synchronize(parent)
     }
@@ -166,7 +166,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Removes the pinned tree and unlinks its leaf only while it still names
     /// that directory. An exchanged pathname never redirects recursive deletion.
-    package func removePinnedRoot(onlyIfEmpty: Bool) throws {
+    package func removePinnedRoot(onlyIfEmpty: Bool, checkAvailability: () throws -> Void = { try Task.checkCancellation() }) throws {
         guard let pinnedRoot else { throw LauncherError.io("Root is not pinned") }
         let parent = open(root.deletingLastPathComponent().path, Self.directoryFlags & ~O_NOFOLLOW)
         guard parent >= 0 else { throw accessError("install location") }
@@ -183,13 +183,14 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try requireIdentity()
         guard let target = try directory([], create: false) else { throw LauncherError.io("Directory is missing") }
         defer { close(target) }
-        var budget = Self.entryLimit
-        let children = try names(in: target, budget: &budget)
-        if onlyIfEmpty && !children.isEmpty { return }
-        for child in children {
-            try removeEntry(child, parent: target, display: child, insideTree: true, depth: 0, budget: &budget)
+        if onlyIfEmpty {
+            var budget = 1
+            guard try names(in: target, budget: &budget, maximumEntries: 1).isEmpty else { return }
+            try synchronize(target)
+        } else {
+            try emptyDiscardedDirectory(target, depth: 0, checkAvailability: checkAvailability)
         }
-        try synchronize(target)
+        try checkAvailability()
         try requireIdentity()
         try fileOps.unlink(root.lastPathComponent, in: parent, isDirectory: true)
         try synchronize(parent)
@@ -639,10 +640,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// mirrors may explicitly allow them; untrusted archive/import callers must not.
     /// Bounded like other tree operations.
     package func inspectTree(at path: SafeRelativePath? = nil, allowingExternalHardLinks: Bool = false,
-        flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil) throws -> [TreeEntry] {
+        maximumEntries: Int? = nil, flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil) throws -> [TreeEntry] {
         guard let fd = try directory(path?.components ?? [], create: false) else { throw LauncherError.io("Directory is missing") }
         defer { close(fd) }
-        var budget = Self.entryLimit
+        var budget = maximumEntries ?? Self.entryLimit
         var result: [TreeEntry] = []
         var hardlinks: [String: (count: Int, expected: Int)] = [:]
         try walkTree(fd, prefix: [], depth: 0, budget: &budget, flatDirectoryAllowance: flatDirectoryAllowance) { parent, name, components, info in
@@ -1713,9 +1714,6 @@ extension ContainedFileSystem {
     }
 
     package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
-        guard pinnedRoot != nil else { throw LauncherError.io("Move root is not pinned") }
-        try withRootDirectoryDescriptor { try emptyDiscardedDirectory($0, depth: 0, checkAvailability: checkAvailability) }
-        try checkAvailability()
-        try removePinnedRoot(onlyIfEmpty: true)
+        try removePinnedRoot(onlyIfEmpty: false, checkAvailability: checkAvailability)
     }
 }
