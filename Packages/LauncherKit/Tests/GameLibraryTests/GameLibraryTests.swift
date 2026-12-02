@@ -1094,6 +1094,9 @@ private let game = GameDefinition.all[0]
 private final class LibraryBundleToken: NSObject {}
 private final class LibraryDisk: DiskSpaceProbe, Sendable {
     let bytes = Mutex(Int64.max)
+    let unit: Int64
+    init(allocationUnit: Int64 = 4096) { unit = allocationUnit }
+    func allocationUnit(at url: URL) throws -> Int64 { unit }
     func availableBytes(at url: URL) throws -> Int64 { bytes.withLock { $0 } }
 }
 private struct LibraryFixture: ~Copyable {
@@ -1943,6 +1946,38 @@ extension GameLibraryTests {
         let start = f.cdn.requestLog.count
         _ = try await libraryCollect(await library.resumePreDownload(game, expectedPlanID: info.planID))
         #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path == "chunks/" + sharedID })
+    }
+
+    @Test func chunkPreflightBudgetsVolumeClustersAndCreditsAllocatedPartial() async throws {
+        let unit: Int64 = 128 * 1024
+        let disk = LibraryDisk(allocationUnit: unit), f = try LibraryFixture(disk: disk)
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        let offer = try await f.library.preDownloadInfo(game)
+        let expectedDownload = Int64(rawZstd(Data("edit-2".utf8)).count + rawZstd(Data("v2!!!".utf8)).count)
+        #expect(offer.bytes == expectedDownload)
+        let required = SpaceBudget.margin + 2 * unit, available = required - 1
+        disk.bytes.withLock { $0 = available }
+        let start = f.cdn.requestLog.count
+        await #expect(throws: LauncherError.insufficientSpace(required: required, available: available)) {
+            _ = try await libraryCollect(await f.library.preDownload(game))
+        }
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        try #require(saved.verified.isEmpty && !saved.completed)
+        let object = try #require(saved.plan.containers[md5Library(Data("edit-2".utf8)).hex]?.object)
+        let partial = try cache.transferPart(object)
+        try f.fs.writeAtomically(rawZstd(Data("edit-2".utf8)).prefix(5), to: partial)
+        let allocated = try f.fs.allocatedBytes(at: partial)
+        try #require(allocated > 0)
+        let remaining = required - min(allocated, unit)
+        disk.bytes.withLock { $0 = remaining - 1 }
+        await #expect(throws: LauncherError.insufficientSpace(required: remaining, available: remaining - 1)) {
+            _ = try await libraryCollect(await f.library.resumePreDownload(game))
+        }
+        disk.bytes.withLock { $0 = remaining }
+        #expect(try await libraryCollect(await f.library.resumePreDownload(game)).last == .phase(.completed))
+        #expect(try await f.library.preDownloadInfo(game, refresh: false).downloaded == expectedDownload)
     }
 
     @Test func refreshRetiresMalformedCacheUnderExclusionAndDiscoversOffer() async throws {

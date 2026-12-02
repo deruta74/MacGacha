@@ -120,10 +120,13 @@ actor PreDownloadSession {
             channel.send(.phase(.checkingSpace)); channel.send(progress.snapshot())
             let pending = objects.filter { !state.verified.contains($0.id) }
             // Workers own disjoint parts. Recheck live capacity each window while
-            // subtracting completed growth from this one initial partial-size scan.
+            // subtracting completed growth from the initial allocation budget.
+            let unit = try pending.isEmpty ? 1 : cache.fs.allocationUnit(using: prepared.disk)
             let growth = try pending.map { object in
-                let size = try cache.fs.size(at: cache.transferPart(object)) ?? 0
-                return object.transferSize - min(object.transferSize, size)
+                let remainder = object.transferSize % unit
+                let rounded = try SpaceBudget.adding(object.transferSize, remainder == 0 ? 0 : unit - remainder)
+                let allocated = try cache.fs.allocatedFileBytes(at: cache.transferPart(object))
+                return rounded - min(rounded, allocated)
             }
             var remaining = try growth.reduce(Int64(0), SpaceBudget.adding)
             var cursor = 0

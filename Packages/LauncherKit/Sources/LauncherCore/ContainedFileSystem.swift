@@ -48,6 +48,12 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try probe.availableBytes(at: root)
     }
 
+    package func allocationUnit(using probe: any DiskSpaceProbe) throws -> Int64 {
+        let unit = try probe.allocationUnit(at: root)
+        guard unit > 0 else { throw LauncherError.io("Invalid volume allocation unit") }
+        return unit
+    }
+
     /// Descriptor-relative metadata only; a symlink is never followed or aged
     /// as a regular temporary file. Missing/non-regular leaves return nil.
     package func modificationDate(at path: SafeRelativePath) throws -> Date? {
@@ -368,6 +374,17 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     package func size(at path: SafeRelativePath, requiringSingleLink: Bool) throws -> Int64? {
+        try regularFileStat(at: path, requiringSingleLink: requiringSingleLink)?.st_size
+    }
+
+    package func allocatedFileBytes(at path: SafeRelativePath) throws -> Int64 {
+        guard let info = try regularFileStat(at: path, requiringSingleLink: true) else { return 0 }
+        let (bytes, overflow) = Int64(info.st_blocks).multipliedReportingOverflow(by: 512)
+        guard !overflow, bytes >= 0 else { throw LauncherError.io("Invalid file allocation") }
+        return bytes
+    }
+
+    private func regularFileStat(at path: SafeRelativePath, requiringSingleLink: Bool) throws -> stat? {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return nil }
         defer { close(parent) }
@@ -376,7 +393,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
             throw LauncherError.unsafePath(display(path.components))
         }
         guard info.st_size >= 0 else { throw LauncherError.io("Invalid file size") }
-        return info.st_size
+        return info
     }
 
     /// Removes only a regular-file leaf. Missing files are ignored; directories and symlinks are refused.
