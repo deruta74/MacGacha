@@ -14,7 +14,7 @@ A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless
 
 - **macOS:** 15.4 or later.
   - macOS 27 or later: the main build, `MacGacha-<version>.dmg`.
-  - macOS 15.4 through 26: the experimental legacy build, `MacGacha-<version>-legacy.dmg`. Surround sound needs macOS 26. Genshin Impact works on macOS 15.8.
+  - macOS 15.4 through 26: the experimental legacy build, `MacGacha-<version>-legacy.dmg`. Surround sound needs macOS 26. Genshin Impact works on macOS 15.8 with D3DMetal, including the frame rate unlock.
 - **Mac:** Apple Silicon with Rosetta 2. MacGacha offers to install Rosetta 2 if needed.
 
 Code and documentation in this repository may be written or modified with assistance from large language models (LLMs) and AI agents. The software is provided under the [GPL-3.0 license](LICENSE), as is, without warranty.
