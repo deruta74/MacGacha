@@ -1962,8 +1962,8 @@ extension GameLibraryTests {
         #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path == "chunks/" + sharedID })
     }
 
-    @Test func chunkPreflightBudgetsVolumeClustersAndCreditsAllocatedPartial() async throws {
-        let unit: Int64 = 128 * 1024
+    @Test(arguments: [Int64(4096), Int64(128 * 1024)])
+    func chunkPreflightBudgetsVolumeClustersAndCreditsAllocatedPartial(unit: Int64) async throws {
         let disk = LibraryDisk(allocationUnit: unit), f = try LibraryFixture(disk: disk)
         try f.advertise(1); try await f.installGame()
         try f.advertisePreDownload(enableLdiff: false)
@@ -1987,10 +1987,10 @@ extension GameLibraryTests {
         let remaining = required - min(allocated, unit)
         disk.bytes.withLock { $0 = remaining - 1 }
         await #expect(throws: LauncherError.insufficientSpace(required: remaining, available: remaining - 1)) {
-            _ = try await libraryCollect(await f.library.resumePreDownload(game))
+            _ = try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: saved.plan.id))
         }
         disk.bytes.withLock { $0 = remaining }
-        #expect(try await libraryCollect(await f.library.resumePreDownload(game)).last == .phase(.completed))
+        #expect(try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: saved.plan.id)).last == .phase(.completed))
         #expect(try await f.library.preDownloadInfo(game, refresh: false).downloaded == expectedDownload)
     }
 
@@ -2107,26 +2107,6 @@ extension GameLibraryTests {
         let state = try #require(try PreDownloadStore(fs: f.fs).load())
         #expect(!state.completed && !state.verified.contains(id))
         #expect(try await f.library.preDownloadInfo(game, refresh: false).state == .paused)
-    }
-
-    @Test func chunkPreDownloadReservesOnlyRemainingCompressedBytes() async throws {
-        let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
-        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: false)
-        let offer = try await f.library.preDownloadInfo(game)
-        let required = SpaceBudget.margin + offer.bytes
-        let start = f.cdn.requestLog.count
-        disk.bytes.withLock { $0 = required - 1 }
-        await #expect(throws: LauncherError.insufficientSpace(required: required, available: required - 1)) {
-            _ = try await libraryCollect(await f.library.preDownload(game))
-        }
-        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
-        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
-        let bytes = Data("edit-2".utf8)
-        let object = try #require(saved.plan.containers[md5Library(bytes).hex]?.object)
-        try f.fs.writeAtomically(Data(rawZstd(bytes).prefix(6)), to: cache.transferPart(object))
-        disk.bytes.withLock { $0 = required - 6 }
-        let resumed = try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: saved.plan.id))
-        #expect(resumed.last == .phase(.completed))
     }
 
     @Test func chunkPreDownloadResumesPartialRangeThenReplacesOnlyDamagedReleasedChunk() async throws {
