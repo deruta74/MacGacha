@@ -472,6 +472,27 @@ private final class RemountIdentityProvider: FileSystemIdentityProvider, Sendabl
     #expect(!FileManager.default.fileExists(atPath: root.path))
 }
 
+@Test func discardingGroupWritableDirectoryUsesExistingPermissions() throws {
+    let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
+    let path = try SafeRelativePath("shared")
+    try fs.writeAtomically(Data([1]), to: SafeRelativePath("shared/entry"))
+    let fd = open(path.resolved(against: root.url).path, O_RDONLY | O_DIRECTORY)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    // Grant directory access through the Darwin everyone group. An open
+    // descriptor lets us inspect the mode even after the tree is unlinked.
+    let acl = try #require(acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow:read,write,execute,append,delete_child,writeattr,writeextattr\n"))
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    try #require(fchmod(fd, 0o570) == 0)
+    try #require(acl_set_fd(fd, acl) == 0)
+    try #require(faccessat(fd, ".", W_OK | X_OK, AT_EACCESS) == 0)
+    try fs.removeOwnedItem(at: path)
+    var info = stat()
+    try #require(fstat(fd, &info) == 0)
+    #expect(info.st_mode & 0o777 == 0o570)
+    #expect(try fs.itemType(at: path) == nil)
+}
+
 @Test(arguments: [false, true]) func discardedEntriesAreUnlinkedAfterClosingTheDirectoryStream(pruning: Bool) throws {
     let root = try TempDir(), ops = ObservedDiscard(), fs = try ContainedFileSystem(root: root.url, fileOps: ops)
     let directory = try SafeRelativePath("discard"), kept = try SafeRelativePath("discard/keep")

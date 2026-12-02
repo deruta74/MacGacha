@@ -1695,7 +1695,12 @@ extension ContainedFileSystem {
         try checkAvailability()
         guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, fchmod(descriptor, info.st_mode & 0o7777 | 0o700) == 0 else {
+        guard fstat(descriptor, &info) == 0 else { throw LauncherError.fileSystemFailure("Cannot inspect discarded directory") }
+        // Group or ACL permissions can allow removal without granting chmod.
+        // Only relax an owned directory when its existing access is insufficient.
+        if info.st_uid == geteuid(), info.st_mode & 0o700 != 0o700,
+            faccessat(descriptor, ".", R_OK | W_OK | X_OK, AT_EACCESS) != 0,
+            fchmod(descriptor, info.st_mode & 0o7777 | 0o700) != 0 {
             throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
         }
         try removeDiscardedChildren(in: descriptor, keeping: [], depth: depth, checkAvailability: checkAvailability)
