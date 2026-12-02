@@ -1998,6 +1998,51 @@ extension GameLibraryTests {
         #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path == "chunks/" + sharedID })
     }
 
+    @Test(arguments: ["matching", "different-checksum", "empty", "oversized"])
+    func supersedingCampaignResumesOnlyMatchingChunkPart(scenario: String) async throws {
+        let disk = LibraryDisk(), gate = BranchWriteGate(failingSuffix: "state.json")
+        let f = try LibraryFixture(disk: disk, fileOps: gate)
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent)
+        disk.bytes.withLock { $0 = 0 }
+        // The ordinary transfer publishes its descriptors before its space pause.
+        let library = f.restarted()
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await library.preDownload(game)) }
+        let cache = try PreDownloadStore(fs: f.fs), original = try #require(try cache.load())
+        let bytes = rawZstd(Data("japanese-source".utf8))
+        let id = md5Library(Data("japanese-source".utf8)).hex
+        let object = try #require(original.plan.containers[id]?.object)
+        let partial = try cache.transferPart(object)
+        let prefix = scenario == "oversized" ? bytes + Data([0]) : Data(bytes.prefix(scenario == "empty" ? 0 : 3))
+        try f.fs.writeAtomically(prefix, to: partial)
+        try #require(original.verified.isEmpty && !original.completed)
+
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true,
+            voiceSources: .independent, includeTransferMD5: scenario == "different-checksum")
+        if scenario == "matching" {
+            await #expect(throws: LauncherError.self) { _ = try await f.library.preDownloadInfo(game) }
+            #expect(try cache.load() == original)
+            #expect(try f.fs.readFile(at: partial, maxBytes: bytes.count) == prefix)
+        }
+        gate.release()
+        let info = try await library.preDownloadInfo(game)
+        #expect(info.version == "3.0" && info.downloaded == 0)
+        if scenario != "matching" {
+            #expect(info.state == .available && !info.canDelete)
+            #expect(try cache.load() == nil)
+            return
+        }
+        try #require(info.state == .paused && info.canDelete)
+        disk.bytes.withLock { $0 = .max }
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await library.resumePreDownload(game, expectedPlanID: info.planID))
+        let requests = f.cdn.requestLog.dropFirst(start).filter { $0.path == "chunks/" + id }
+        #expect(requests.map(\.rangeFrom) == [3])
+        let ready = try await library.preDownloadInfo(game, refresh: false)
+        #expect(ready.state == .ready && ready.downloaded == ready.bytes)
+        #expect(try f.fs.readFile(at: cache.part(object), maxBytes: bytes.count) == bytes)
+    }
+
     @Test(arguments: [Int64(4096), Int64(128 * 1024)])
     func chunkPreflightBudgetsVolumeClustersAndCreditsAllocatedPartial(unit: Int64) async throws {
         let disk = LibraryDisk(allocationUnit: unit), f = try LibraryFixture(disk: disk)

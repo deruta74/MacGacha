@@ -81,12 +81,9 @@ extension GameLibrary {
             if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
             if let offered {
                 if let current {
-                    let state = try await BlockingIO.run { try scope.cache.prepareReplacement(offered, from: current) }
-                    if current.plan.sameCampaign(as: offered) || (offered.kind == .chunks && !state.verified.isEmpty) {
-                        try scope.cache.publishReplacement(state)
+                    if let state = try await BlockingIO.run({ try scope.cache.reconcileOffer(offered, replacing: current) }) {
                         return try scope.cache.info(state, installed: installed, edition: game.id)
                     }
-                    try scope.cache.retire(forOffer: state)
                 }
                 return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
             }
@@ -280,11 +277,6 @@ extension PreDownloadStore {
 }
 
 private extension PreDownloadPlan {
-    func sameCampaign(as other: Self) -> Bool {
-        edition == other.edition && sourceTag == other.sourceTag && kind == other.kind && targetTag == other.targetTag
-    }
-
-
     func matchesMain(edition: String, installed: InstalledBuild, main: GameBranch) -> Bool {
         self.edition == edition && sourceTag == installed.tag && targetTag == main.tag
     }

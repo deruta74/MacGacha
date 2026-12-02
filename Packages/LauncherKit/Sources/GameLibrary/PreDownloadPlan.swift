@@ -73,6 +73,14 @@ struct PreDownloadPlan: Codable, Sendable, Equatable {
     var id: SafeIdentifier { get throws { try SafeIdentifier("predownload-" + digest.hex) } }
     var bytes: Int64 { get throws { try containers.values.reduce(0) { try SpaceBudget.adding($0, $1.object.transferSize) } } }
 
+    func sharesPayloadScope(with other: Self) -> Bool {
+        edition == other.edition && sourceTag == other.sourceTag && kind == other.kind
+    }
+
+    func sameCampaign(as other: Self) -> Bool {
+        sharesPayloadScope(with: other) && targetTag == other.targetTag
+    }
+
     func validate() throws {
         guard GameDefinition.find(edition)?.region == region,
             (kind == .patch) == (patchID != nil),

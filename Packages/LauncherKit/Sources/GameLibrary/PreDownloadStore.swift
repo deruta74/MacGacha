@@ -140,8 +140,7 @@ struct PreDownloadStore: Sendable {
 
     func prepareReplacement(_ plan: PreDownloadPlan, from old: PreDownloadState?) throws -> PreDownloadState {
         var state = try PreDownloadState(plan: plan)
-        guard let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag,
-            old.plan.kind == plan.kind, old.plan.targetTag == plan.targetTag || plan.kind == .chunks else { return state }
+        guard let old, plan.sharesPayloadScope(with: old.plan), old.plan.targetTag == plan.targetTag || plan.kind == .chunks else { return state }
         for id in old.verified {
             try Task.checkCancellation()
             guard let source = old.plan.containers[id]?.object, let target = plan.containers[id]?.object,
@@ -153,6 +152,30 @@ struct PreDownloadStore: Sendable {
         }
         state.completed = old.completed && state.verified.count == plan.containers.count
         return state
+    }
+
+    func reconcileOffer(_ plan: PreDownloadPlan, replacing old: PreDownloadState) throws -> PreDownloadState? {
+        let next = try prepareReplacement(plan, from: old)
+        if try plan.sameCampaign(as: old.plan) || !next.verified.isEmpty || hasMatchingPartial(for: plan, from: old.plan) {
+            try publishReplacement(next)
+            return next
+        }
+        try retire(forOffer: next)
+        return nil
+    }
+
+    private func hasMatchingPartial(for plan: PreDownloadPlan, from old: PreDownloadPlan) throws -> Bool {
+        guard plan.kind == .chunks, plan.sharesPayloadScope(with: old) else { return false }
+        for (id, entry) in plan.containers {
+            try Task.checkCancellation()
+            // Incomplete wire bytes can resume only under their original checksum.
+            // Matching descriptors already address the same contained partial file.
+            guard let source = old.containers[id]?.object, source.matchesPreDownloadPayload(entry.object),
+                source.transferDigest == entry.object.transferDigest else { continue }
+            if let size = try fs.size(at: transferPart(source), requiringSingleLink: true),
+                size > 0, size <= source.transferSize { return true }
+        }
+        return false
     }
 
     /// A changed optional wire checksum selects a different receipt filename.
