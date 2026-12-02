@@ -7,7 +7,11 @@ import GameLibrary
 
 @MainActor extension AppModel {
     var keepsUpdateQueueRunning: Bool {
-        updateQueue.enabled && (updateQueue.entries.contains { !$0.paused } || hasAutomaticQueueDiscovery)
+        hasPendingQueueEntries || (updateQueue.enabled && hasAutomaticQueueDiscovery)
+    }
+
+    private var hasPendingQueueEntries: Bool {
+        updateQueue.entries.contains { !$0.paused && ($0.afterCurrent || updateQueue.enabled) }
     }
 
     private var hasAutomaticQueueDiscovery: Bool {
@@ -43,7 +47,8 @@ import GameLibrary
     var installLaterLabel: String { String(localized: "Install Later") }
 
     func scheduledInstall(for id: String) -> ScheduledInstallState? {
-        guard let entry = updateQueue.entries.first(where: { $0.id == id }), let request = entry.plannedInstall else { return nil }
+        guard let entry = updateQueue.entries.first(where: { $0.id == id && !$0.afterCurrent }),
+            let request = entry.plannedInstall else { return nil }
         return ScheduledInstallState(request: request, isHeld: entry.paused,
             isRunning: gameOperation?.id == id && gameOperation?.isQueuedUpdate == true, failure: queueFailure(for: id))
     }
@@ -53,28 +58,67 @@ import GameLibrary
     }
 
     func scheduleInstall(_ id: String, voices: Set<String>, at location: URL, approved: Bool, startDate: Date) async throws {
+        try await enqueueInstall(id, voices: voices, at: location, approved: approved, startDate: startDate, afterCurrent: false)
+    }
+
+    func canQueueAfterCurrent(_ id: String) -> Bool {
+        guard canEditUpdateQueue, canEnqueueAfterCurrent(id) else { return false }
+        return gameOperation != nil || hasPendingQueueEntries
+    }
+
+    private func canEnqueueAfterCurrent(_ id: String) -> Bool {
+        guard GameDefinition.find(id) != nil, gameOperation?.id != id,
+            !updateQueue.entries.contains(where: { $0.id == id }),
+            !updateQueueUncommittedInstalls.contains(id) else { return false }
+        guard let record = gameRecords[id] else { return true }
+        guard record.installed != nil, record.pending == nil, !record.uninstalling,
+            case .updateAvailable = games[id]?.status else { return false }
+        return true
+    }
+
+    func queueInstallAfterCurrent(_ id: String, voices: Set<String>, at location: URL, approved: Bool) async throws {
+        // The active operation may finish while the user confirms the install sheet.
+        try await enqueueInstall(id, voices: voices, at: location, approved: approved, startDate: eventsNow(), afterCurrent: true)
+    }
+
+    func queueUpdateAfterCurrent(_ id: String) {
+        guard canEditUpdateQueue, canEnqueueAfterCurrent(id), let source = gameRecords[id] else { return }
+        updateQueueFailures[id] = nil
+        saveUpdateQueue { $0.entries.append(.init(id: id, source: source, ownershipID: UUID(), afterCurrent: true)) }
+    }
+
+    func afterCurrentPosition(for id: String) -> Int? {
+        updateQueue.entries.filter { $0.afterCurrent && !$0.paused && $0.id != gameOperation?.id }
+            .firstIndex(where: { $0.id == id }).map { $0 + 1 }
+    }
+
+    private func enqueueInstall(_ id: String, voices: Set<String>, at location: URL, approved: Bool,
+        startDate: Date, afterCurrent: Bool) async throws {
         guard canEditUpdateQueue else { throw LauncherError.busy("Queue settings are unavailable during startup or restart") }
         guard GameDefinition.find(id) != nil, location.isFileURL, location.host == nil || location.host == "localhost",
             startDate.timeIntervalSinceReferenceDate.isFinite else { throw LauncherError.io("Invalid scheduled install") }
-        guard gameRecords[id] == nil, gameOperation?.id != id, !updateQueue.entries.contains(where: { $0.id == id }) else {
+        guard gameRecords[id] == nil, gameOperation?.id != id, !updateQueue.entries.contains(where: { $0.id == id }),
+            !updateQueueUncommittedInstalls.contains(id) else {
             throw LauncherError.busy("This edition already has an installation or queued work")
         }
         let request = UpdateQueue.PlannedInstall(startDate: startDate, location: location, voices: voices, approved: approved)
+        let owner = UUID()
+        if afterCurrent { updateQueueFailures[id] = nil }
         updateQueueUncommittedInstalls.insert(id)
         defer {
             updateQueueUncommittedInstalls.remove(id)
             refreshUpdateQueueEnvironment()
         }
-        saveUpdateQueue { $0.entries.append(.init(id: id, ownershipID: UUID(), plannedInstall: request)) }
+        saveUpdateQueue { $0.entries.append(.init(id: id, ownershipID: owner, plannedInstall: request, afterCurrent: afterCurrent)) }
         await flushUpdateQueueWrites()
         if let updateQueuePersistenceFailure {
-            updateQueue.entries.removeAll { $0.id == id && $0.plannedInstall == request }
+            updateQueue.entries.removeAll { $0.ownershipID == owner }
             throw updateQueuePersistenceFailure
         }
     }
 
     func cancelScheduledInstall(_ id: String) {
-        guard scheduledInstall(for: id) != nil else { return }
+        guard updateQueue.entries.contains(where: { $0.id == id && $0.plannedInstall != nil }) else { return }
         removeQueuedUpdate(id)
     }
 
@@ -107,7 +151,8 @@ import GameLibrary
             return token.id
         }
         return updateQueue.entries.first {
-            !$0.paused && !updateQueueUncommittedInstalls.contains($0.id) && ($0.plannedInstall != nil || (updateQueue.scheduled && updateQueue.isInsideDailyWindow(at: date)))
+            !$0.afterCurrent && !$0.paused && !updateQueueUncommittedInstalls.contains($0.id) &&
+                ($0.plannedInstall != nil || (updateQueue.scheduled && updateQueue.isInsideDailyWindow(at: date)))
         }?.id
     }
 
@@ -172,6 +217,7 @@ import GameLibrary
     func moveQueuedUpdate(_ id: String, before target: String) {
         saveUpdateQueue { queue in
             guard id != target, let from = queue.entries.firstIndex(where: { $0.id == id }),
+                !queue.entries[from].afterCurrent,
                 queue.entries.contains(where: { $0.id == target }) else { return }
             let entry = queue.entries.remove(at: from)
             if let to = queue.entries.firstIndex(where: { $0.id == target }) { queue.entries.insert(entry, at: to) }
@@ -196,6 +242,7 @@ import GameLibrary
     }
 
     private func queueWaiting(_ entry: UpdateQueue.Entry?, at date: Date) -> UpdateQueueWaiting? {
+        if entry?.afterCurrent == true { return updateQueueNetworkAvailable ? nil : .networkUnavailable }
         if let start = entry?.plannedInstall?.startDate, start > date { return .scheduledInstall(start) }
         if !updateQueueNetworkAllowed { return .connection }
         if updateQueue.requiresAC && updateQueueOnAC != true { return .acPower }
@@ -209,8 +256,10 @@ import GameLibrary
 
     func moveQueuedUpdate(_ id: String, by offset: Int) {
         saveUpdateQueue { queue in
-            guard let index = queue.entries.firstIndex(where: { $0.id == id }), queue.entries.indices.contains(index + offset) else { return }
-            queue.entries.swapAt(index, index + offset)
+            let scheduled = queue.entries.indices.filter { !queue.entries[$0].afterCurrent }
+            guard let index = scheduled.firstIndex(where: { queue.entries[$0].id == id }),
+                scheduled.indices.contains(index + offset) else { return }
+            queue.entries.swapAt(scheduled[index], scheduled[index + offset])
         }
     }
 
@@ -328,19 +377,26 @@ import GameLibrary
         startUpdateQueueMonitoring()
     }
 
-    private func queueSignals() -> (network: Bool, onAC: Bool?, idle: TimeInterval) {
-        updateQueueSignals?() ?? (updateQueueEnvironment.permitsNetwork, updateQueueEnvironment.onAC, updateQueueEnvironment.idleSeconds)
+    private func queueSignals() -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool) {
+        updateQueueSignals?() ?? (updateQueueEnvironment.permitsNetwork, updateQueueEnvironment.onAC,
+            updateQueueEnvironment.idleSeconds, updateQueueEnvironment.networkAvailable)
     }
 
-    private func queueCanContinue(automatic: Bool) -> Bool {
-        guard !updateQueueShuttingDown, languageRestart == nil, updateQueue.enabled,
-            !automatic || (updateQueue.automatic && automaticQueueHasNoGameSession) else { return false }
+    /// A nil entry represents automatic discovery.
+    private func queueCanContinue(_ entry: UpdateQueue.Entry?) -> Bool {
+        guard !updateQueueShuttingDown, languageRestart == nil else { return false }
         let signals = queueSignals()
+        if entry?.afterCurrent == true { return signals.available }
+        let automatic = entry?.automatic ?? true
+        guard updateQueue.enabled, !automatic || (updateQueue.automatic && automaticQueueHasNoGameSession) else { return false }
         return signals.network && (!updateQueue.requiresAC || signals.onAC == true)
     }
 
-    private func queueEnvironmentPermits(automatic: Bool, install: UpdateQueue.PlannedInstall? = nil) -> Bool {
-        guard queueCanContinue(automatic: automatic) else { return false }
+    private func queueEnvironmentPermits(_ entry: UpdateQueue.Entry?) -> Bool {
+        guard queueCanContinue(entry) else { return false }
+        if entry?.afterCurrent == true { return true }
+        let automatic = entry?.automatic ?? true
+        let install = entry?.plannedInstall
         let signals = queueSignals()
         let date = eventsNow()
         guard install.map({ $0.startDate <= date }) ?? updateQueue.isInsideDailyWindow(at: date),
@@ -361,22 +417,34 @@ import GameLibrary
     func queuedPlayContinuationPermitted(_ token: GameOperationToken) -> Bool {
         guard token.isQueuedUpdate else { return true }
         guard let entry = updateQueue.entries.first(where: { $0.id == token.id }), !entry.paused else { return false }
-        return (!entry.automatic || updateQueue.automaticGames.contains(entry.id)) && queueEnvironmentPermits(automatic: entry.automatic, install: entry.plannedInstall)
+        return !afterCurrentPrecedesContinuation(entry) &&
+            (!entry.automatic || updateQueue.automaticGames.contains(entry.id)) && queueEnvironmentPermits(entry)
+    }
+
+    private func afterCurrentPrecedesContinuation(_ entry: UpdateQueue.Entry) -> Bool {
+        !entry.afterCurrent && nextQueuedUpdate?.afterCurrent == true
     }
 
     func evaluateUpdateQueue() {
         guard startupFinished, !updateQueueShuttingDown else { return }
         let signals = queueSignals()
-        updateQueueNetworkAllowed = signals.0
-        updateQueueOnAC = signals.1
-        updateQueueIdleSeconds = signals.2
+        updateQueueNetworkAllowed = signals.network
+        updateQueueNetworkAvailable = signals.available
+        updateQueueOnAC = signals.onAC
+        updateQueueIdleSeconds = signals.idle
         updateQueueObservedDate = eventsNow()
         refreshQueuePowerAssertion()
         watchUpdateQueueReservations()
-        if !queueCanContinue(automatic: updateQueueTaskIsAutomatic) { updateQueueTask?.cancel() }
+        if let preparation = updateQueueTask,
+            !queueCanContinue(updateQueuePreparingEntry) ||
+                (updateQueuePreparingEntry?.afterCurrent != true && nextQueuedUpdate?.afterCurrent == true) {
+            // A queued transfer that already owns the slot can finish. Lower-priority
+            // preparation and discovery do not own it and must yield.
+            preparation.cancel()
+        }
         if let token = gameOperation, token.isQueuedUpdate {
             let entry = updateQueue.entries.first { $0.id == token.id }
-            if let entry, !entry.paused, queueCanContinue(automatic: entry.automatic) { return }
+            if let entry, !entry.paused, queueCanContinue(entry) { return }
             gameTask?.cancel()
             return
         }
@@ -386,22 +454,28 @@ import GameLibrary
             runtimeCatalogMutationID == nil, !isRuntimeOperationRunning,
             launchStartupError == nil else { return }
         if let saved = pausedDownloadForPlay, saved.token.isQueuedUpdate {
-            if updateQueue.entries.first(where: { $0.id == saved.token.id })?.paused != false {
+            if let entry = updateQueue.entries.first(where: { $0.id == saved.token.id && !$0.paused }) {
+                if !afterCurrentPrecedesContinuation(entry) {
+                    if queuedPlayContinuationPermitted(saved.token) { resumeDownloadAfterPlayIfPossible() }
+                    return
+                }
+            } else {
                 // Batch approval may race Play's pause. Keep the entry's exact
                 // saved plan, but do not let its held continuation block others.
                 cancelPlayDownloadResume(for: saved.token.id)
-            } else {
-                if queuedPlayContinuationPermitted(saved.token) { resumeDownloadAfterPlayIfPossible() }
-                return
             }
         }
         if let entry = nextQueuedUpdate {
-            guard queueEnvironmentPermits(automatic: entry.automatic, install: entry.plannedInstall),
+            guard !updateQueueUncommittedInstalls.contains(entry.id), queueEnvironmentPermits(entry),
                 canOperateGameDuringPlay(entry.id, isDownload: true), gameUpdateCheckTasks[entry.id] == nil else { return }
-            updateQueueTaskIsAutomatic = entry.automatic
+            updateQueuePreparingEntry = entry
             updateQueueTask = Task { [weak self] in
                 guard let self else { return }
-                defer { self.updateQueueTask = nil; self.refreshUpdateQueueEnvironment() }
+                defer {
+                    self.updateQueuePreparingEntry = nil
+                    self.updateQueueTask = nil
+                    self.refreshUpdateQueueEnvironment()
+                }
                 await self.prepareQueuedEntry(entry)
             }
         } else {
@@ -462,6 +536,7 @@ import GameLibrary
             guard queueEntryCanStart(entry) else { return }
             switch status {
             case .updateAvailable: beginQueuedGame(entry.id, initial: .init(request: .update, record: record))
+            case .installed where entry.afterCurrent: holdQueuedUpdate(entry.id, failure: .installationChanged)
             case .installed: removeQueuedUpdate(entry.id)
             case .locationUnavailable: holdQueuedUpdate(entry.id, failure: .operation(.installVolumeUnavailable))
             default: holdQueuedUpdate(entry.id, failure: .installationChanged)
@@ -475,7 +550,7 @@ import GameLibrary
 
     private func queueEntryCanStart(_ entry: UpdateQueue.Entry) -> Bool {
         nextQueuedUpdate == entry && gameOperation == nil && !isRuntimeOperationRunning &&
-            queueEnvironmentPermits(automatic: entry.automatic, install: entry.plannedInstall) &&
+            !updateQueueUncommittedInstalls.contains(entry.id) && queueEnvironmentPermits(entry) &&
             canBeginGameOrRuntimeOperation(reportBusy: false) && canOperateGameDuringPlay(entry.id, isDownload: true)
     }
 
@@ -522,6 +597,8 @@ import GameLibrary
     }
 
     private var nextQueuedUpdate: UpdateQueue.Entry? {
+        // Keep an in-flight install save at the head until it becomes durable.
+        if let after = updateQueue.entries.first(where: { $0.afterCurrent && !$0.paused }) { return after }
         let date = eventsNow()
         return updateQueue.entries.first { entry in
             !entry.paused && !updateQueueUncommittedInstalls.contains(entry.id) && (entry.plannedInstall.map { $0.startDate <= date } ?? updateQueue.isInsideDailyWindow(at: date))
@@ -552,11 +629,11 @@ import GameLibrary
         if gameOperation?.isQueuedUpdate == true { return 30 }
 
         var deadlines = updateQueue.entries.compactMap { entry -> Date? in
-            guard !entry.paused, let start = entry.plannedInstall?.startDate, start > date else { return nil }
+            guard !entry.afterCurrent, !entry.paused, let start = entry.plannedInstall?.startDate, start > date else { return nil }
             return start
         }
         if updateQueue.scheduled, updateQueue.startMinute != updateQueue.endMinute,
-            hasAutomaticQueueDiscovery || updateQueue.entries.contains(where: { !$0.paused && $0.plannedInstall == nil }) {
+            hasAutomaticQueueDiscovery || updateQueue.entries.contains(where: { !$0.afterCurrent && !$0.paused && $0.plannedInstall == nil }) {
             let minute = updateQueue.isInsideDailyWindow(at: date) ? updateQueue.endMinute : updateQueue.startMinute
             let wallTime = DateComponents(hour: minute / 60, minute: minute % 60, second: 0)
             if let boundary = Calendar.current.nextDate(after: date, matching: wallTime, matchingPolicy: .nextTime) {
@@ -564,8 +641,12 @@ import GameLibrary
             }
         }
 
+        if let next = nextQueuedUpdate {
+            let permitsNetworkAndPower = next.afterCurrent ? updateQueueNetworkAvailable :
+                updateQueueNetworkAllowed && (!updateQueue.requiresAC || updateQueueOnAC == true)
+            if permitsNetworkAndPower { deadlines.append(date.addingTimeInterval(30)) }
+        }
         if updateQueueNetworkAllowed, !updateQueue.requiresAC || updateQueueOnAC == true {
-            if nextQueuedUpdate != nil { deadlines.append(date.addingTimeInterval(30)) }
             if hasAutomaticQueueDiscovery, updateQueue.isInsideDailyWindow(at: date) {
                 let discoveryAt = updateQueue.lastDiscovery?.addingTimeInterval(6 * 3600) ?? date
                 deadlines.append(max(date.addingTimeInterval(30), discoveryAt))
@@ -576,11 +657,10 @@ import GameLibrary
 
     private func discoverQueuedUpdatesIfNeeded() {
         guard updateQueue.automatic, !updateQueue.automaticGames.isEmpty,
-            queueEnvironmentPermits(automatic: true),
+            queueEnvironmentPermits(nil),
             updateQueue.lastDiscovery.map({ eventsNow().timeIntervalSince($0) >= 6 * 3600 }) ?? true else { return }
         let chosen = updateQueue.automaticGames
         updateQueue.lastDiscovery = eventsNow(); persistUpdateQueue()
-        updateQueueTaskIsAutomatic = true
         updateQueueTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -589,14 +669,14 @@ import GameLibrary
             }
             for game in GameDefinition.all where chosen.contains(game.id) {
                 guard !Task.isCancelled, self.updateQueue.automatic, self.updateQueue.automaticGames.contains(game.id),
-                    self.queueEnvironmentPermits(automatic: true), self.gameOperation == nil else { return }
+                    self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
                 do {
                     let record = try await self.gameServices.record(game.id)
                     guard record?.installed != nil, record?.pending == nil, record?.uninstalling == false else { continue }
                     let status = try await self.gameServices.checkForUpdate(game.id)
                     let current = try await self.gameServices.record(game.id)
                     guard !Task.isCancelled, self.updateQueue.automatic, self.updateQueue.automaticGames.contains(game.id),
-                        self.queueEnvironmentPermits(automatic: true), self.gameOperation == nil,
+                        self.queueEnvironmentPermits(nil), self.gameOperation == nil,
                         !self.updateQueue.entries.contains(where: { $0.id == game.id }), current == record else { continue }
                     self.updateQueueFailures[game.id] = nil
                     if case .updateAvailable = status {

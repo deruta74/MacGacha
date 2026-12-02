@@ -514,13 +514,13 @@ import Testing
         model.pauseGame("genshin"); await model.gameTask?.value
     }
 
-    private func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: UpdateQueueStore? = nil,
+    func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: UpdateQueueStore? = nil,
         signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil) -> AppModel {
         let clock = signals.clock
         return AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/Queue")),
             services: PreviewRuntimeServices(), defaults: defaults, gameServices: fake,
             launchPreferences: QueueLaunchPreferences(), eventsNow: { clock.date.withLock { $0 } }, updateQueueStore: store,
-            updateQueuePowerAssertion: power, updateQueueSignals: { (signals.network, signals.onAC, signals.idle) })
+            updateQueuePowerAssertion: power, updateQueueSignals: { (signals.network && !signals.constrained, signals.onAC, signals.idle, signals.network) })
     }
 
     private func enqueue(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
@@ -536,7 +536,7 @@ import Testing
         }
     }
 
-    private func eventually(_ condition: () async -> Bool) async throws {
+    func eventually(_ condition: () async -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !(await condition()) {
             guard ContinuousClock.now < deadline else { Issue.record("Queue condition timed out"); return }
@@ -559,20 +559,23 @@ private struct QueueLaunchPreferences: LaunchPreferencesPersistence {
     func release() { releases += 1 }
 }
 
-private final class QueueWallClock: Sendable {
+final class QueueWallClock: Sendable {
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
 }
 
-@MainActor private final class QueueSignals {
+@MainActor final class QueueSignals {
     let clock = QueueWallClock()
     var network = true
+    var constrained = false
     var onAC: Bool? = true
     var idle: TimeInterval = 3600
 }
 
-private actor QueueGameServices: GameServices {
+actor QueueGameServices: GameServices {
     var calls: [String] = []
     var checks: [String] = []
+    private var updateChecks: [String: GameStatus] = [:]
+    private var gatedChecks: [String: AsyncStream<Void>] = [:]
     struct InstallCall: Sendable, Equatable {
         let id: String
         let location: URL
@@ -594,9 +597,22 @@ private actor QueueGameServices: GameServices {
         return .installed(tag: records[id]?.installed?.tag ?? "1.0")
     }
     func checkForUpdate(_ id: String) async throws -> GameStatus {
-        checks.append(id); return .updateAvailable(from: "1.0", to: "2.0")
+        checks.append(id)
+        if let gate = gatedChecks.removeValue(forKey: id) {
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
+        return updateChecks[id] ?? .updateAvailable(from: "1.0", to: "2.0")
     }
-    func record(_ id: String) async throws -> GameRecord? {
+    func blockNextUpdateCheck(_ id: String) -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        gatedChecks[id] = gate.stream
+        return gate.continuation
+    }
+    func record(_ id: String) async throws -> GameRecord? { try recordLocally(id) }
+
+    private func recordLocally(_ id: String) throws -> GameRecord? {
         if let record = records[id] { return record }
         if uninstalled.contains(id) { return nil }
         let record = GameRecord(installPath: URL(fileURLWithPath: "/inert/\(id)"), ownership: .created,
@@ -604,6 +620,13 @@ private actor QueueGameServices: GameServices {
             installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: UInt64(records.count + 1)))
         records[id] = record; return record
     }
+    func setUpdateCheck(_ status: GameStatus, for id: String) { updateChecks[id] = status }
+
+    func makeInstalled(_ id: String) throws {
+        uninstalled.remove(id)
+        _ = try recordLocally(id)
+    }
+
     func makeUninstalled(_ id: String) {
         uninstalled.insert(id)
         records[id] = nil

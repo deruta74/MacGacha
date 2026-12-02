@@ -17,6 +17,7 @@ struct UpdateQueue: Codable, Equatable, Sendable {
         var plannedInstall: PlannedInstall?
         var approval: SpaceApproval?
         var approvedRetry: Bool?
+        var afterCurrent = false
 
         var kind: PendingOperation.Kind { plannedInstall == nil ? .update : .install }
         var spaceApproved: Bool { approvedRetry == true || plannedInstall?.approved == true }
@@ -92,6 +93,27 @@ struct UpdateQueue: Codable, Equatable, Sendable {
     }
 }
 
+extension UpdateQueue.Entry {
+    private enum CodingKeys: String, CodingKey {
+        case id, paused, planID, pending, source, automatic, ownershipID, plannedInstall, approval, approvedRetry, afterCurrent
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        paused = try values.decode(Bool.self, forKey: .paused)
+        planID = try values.decodeIfPresent(String.self, forKey: .planID)
+        pending = try values.decodeIfPresent(PendingOperation.self, forKey: .pending)
+        source = try values.decodeIfPresent(GameRecord.self, forKey: .source)
+        automatic = try values.decode(Bool.self, forKey: .automatic)
+        ownershipID = try values.decodeIfPresent(UUID.self, forKey: .ownershipID)
+        plannedInstall = try values.decodeIfPresent(UpdateQueue.PlannedInstall.self, forKey: .plannedInstall)
+        approval = try values.decodeIfPresent(UpdateQueue.SpaceApproval.self, forKey: .approval)
+        approvedRetry = try values.decodeIfPresent(Bool.self, forKey: .approvedRetry)
+        afterCurrent = try values.decodeIfPresent(Bool.self, forKey: .afterCurrent) ?? false
+    }
+}
+
 enum UpdateQueueFailure: Equatable {
     case operation(LauncherError)
     case installationChanged
@@ -118,11 +140,12 @@ enum UpdateQueueFailure: Equatable {
 }
 
 enum UpdateQueueWaiting: Equatable {
-    case connection, acPower, dailyWindow, idle, scheduledInstall(Date)
+    case connection, networkUnavailable, acPower, dailyWindow, idle, scheduledInstall(Date)
 
     var userMessage: String {
         switch self {
         case .connection: String(localized: "Waiting for a connection without Low Data Mode.")
+        case .networkUnavailable: String(localized: "Waiting for a connection.")
         case .acPower: String(localized: "Waiting for AC power.")
         case .dailyWindow: String(localized: "Waiting for scheduled hours.")
         case .idle: String(localized: "Waiting for idle time.")

@@ -235,15 +235,16 @@ final class AppModel {
     @ObservationIgnored var updateQueueWriteRevision: UUID?
     @ObservationIgnored var updateQueueShuttingDown = false
     var updateQueueNetworkAllowed = false
+    var updateQueueNetworkAvailable = false
     var updateQueueOnAC: Bool?
     var updateQueueIdleSeconds: TimeInterval = 0
     var updateQueueObservedDate: Date?
     @ObservationIgnored var updateQueueUncommittedInstalls: Set<String> = []
     @ObservationIgnored let updateQueueEnvironment = UpdateQueueEnvironment()
-    @ObservationIgnored let updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))?
+    @ObservationIgnored let updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))?
     @ObservationIgnored var updateQueueTimer: Task<Void, Never>?
     @ObservationIgnored var updateQueueTask: Task<Void, Never>?
-    @ObservationIgnored var updateQueueTaskIsAutomatic = false
+    @ObservationIgnored var updateQueuePreparingEntry: UpdateQueue.Entry?
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
@@ -416,7 +417,7 @@ final class AppModel {
         prefixResetter: (any WinePrefixResetting)? = nil,
         updateQueueStore: UpdateQueueStore? = nil, updateQueueLog: EventLog? = nil,
         updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)? = nil,
-        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))? = nil,
+        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))? = nil,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.operatingSystemVersion = operatingSystemVersion
         self.updateQueuePowerAssertion = updateQueuePowerAssertion

@@ -454,9 +454,10 @@ private struct GameSnapshot: Sendable {
         guard canBeginGameOrRuntimeOperation(reportBusy: !queued), canOperateGameDuringPlay(id, isDownload: isDownload) else { return nil }
         guard GameDefinition.all.contains(where: { $0.id == id }) else { if !queued { show(LauncherError.io("Unknown game")) }; return nil }
         guard gameOperation == nil || (isMoving && gameOperation?.id == id && gameOperation?.isPreDownload == true && gameOperation?.isUninstall == false) else { if !queued { show(LauncherError.busy("another game operation is running")) }; return nil }
-        let quiet = queued && quietDownloads
+        let scheduledQueue = queued && updateQueue.entries.first(where: { $0.id == id })?.afterCurrent != true
+        let quiet = scheduledQueue && quietDownloads
         let token = GameOperationToken(id: id, generation: UUID(), kind: kind, notificationCompletion: notificationCompletion, isVerification: isVerification, isUninstall: isUninstall, isDownload: isDownload, isQueuedUpdate: queued,
-            isScheduledQueueDownload: queued && (updateQueue.scheduled || scheduledInstall(for: id) != nil),
+            isScheduledQueueDownload: scheduledQueue && (updateQueue.scheduled || scheduledInstall(for: id) != nil),
             deliveryProfile: quiet ? .quiet : .standard, quietSpeedLimit: quiet ? quietDownloadSpeedLimit : nil, unplannedDownload: unplannedDownload, isMoving: isMoving, isSandbox: isSandbox, automaticSandboxVersion: automaticSandboxVersion, moveDestination: moveDestination, installPath: installPath)
         cancelPlayDownloadResume(for: id)
         gameOperation = token; gameRevisions[id] = token.generation
