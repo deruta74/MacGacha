@@ -1881,6 +1881,29 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
+    @Test(arguments: [false, true])
+    func slowRefreshPreservesCampaignCompletedDuringDiscovery(failingManifest: Bool) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        let path = "manifests/v2-base"
+        let gate = LibraryRequestGate(pathSuffix: path)
+        let slow = f.restarted(http: LibraryGatedHTTP(cdn: f.cdn, gate: gate))
+        if failingManifest { f.cdn.enqueueFault(path, .status(503)) }
+        let refresh = Task { try await slow.preDownloadInfo(game) }
+        defer { gate.release(); refresh.cancel() }
+        try await gate.waitUntilEntered()
+
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let ready = try await f.library.preDownloadInfo(game, refresh: false)
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        #expect(ready.state == .ready && ready.version == "3.0")
+        gate.release()
+        #expect(try await refresh.value == ready)
+        #expect(try cache.load() == saved)
+    }
+
     @Test func refreshPublishesReplacementBeforePruningSharedChunks() async throws {
         let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)
         let library = f.restarted()

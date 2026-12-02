@@ -60,6 +60,11 @@ extension GameLibrary {
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
             let current = try scope.cache.loadOrRetireInvalid()
+            // Discovery runs outside exclusion. A transfer, deletion or newer
+            // refresh may already have published the state the caller should see.
+            guard current == saved else {
+                return try scope.cache.info(current, installed: installed, edition: game.id)
+            }
             if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
                 // The installed build can consume these parts now. Keep them even
                 // if the publisher is already offering a later campaign.
