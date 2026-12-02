@@ -54,7 +54,8 @@ struct PreDownloadStore: Sendable {
             } else { revision = nil } // Legacy stores have no revision.
         } catch LauncherError.unsafePath { throw LauncherError.journalCorrupt("invalid pre-download revision path") }
         catch LauncherError.fileTooLarge { throw LauncherError.journalCorrupt("oversized pre-download revision") }
-        return try Snapshot(revision: revision, state: load())
+        let state = try load()
+        return Snapshot(revision: state == nil ? nil : revision, state: state)
     }
 
     func snapshotOrRetireInvalid() throws -> Snapshot {

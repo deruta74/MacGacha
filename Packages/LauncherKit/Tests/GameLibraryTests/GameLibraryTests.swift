@@ -2076,6 +2076,27 @@ extension GameLibraryTests {
         #expect(try await f.library.preDownloadInfo(game, refresh: false).downloaded == expectedDownload)
     }
 
+    @Test(arguments: ["deleted-state", "retirement-marker", "initial-publication"])
+    func firstRefreshAfterInterruptedCleanupReturnsOffer(interruption: String) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        let cache = try PreDownloadStore(fs: f.fs)
+        if interruption == "initial-publication" {
+            try cache.advanceRevision()
+        } else {
+            _ = try await libraryCollect(await f.library.preDownload(game))
+            if interruption == "deleted-state" {
+                try f.fs.removeFile(at: PreDownloadStore.statePath)
+            } else {
+                try f.fs.writeAtomically(Data([1]), to: SafeRelativePath(".macgacha-predownload/deleting"))
+            }
+        }
+        let info = try await f.restarted().preDownloadInfo(game)
+        #expect(info.state == .available && info.version == "2.0" && info.bytes > 0)
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
     @Test func refreshRetiresMalformedCacheUnderExclusionAndDiscoversOffer() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
         try f.advertisePreDownload(enableLdiff: false)
