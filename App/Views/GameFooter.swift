@@ -254,6 +254,14 @@ struct GameFooter: View {
     }
 
     private var statusLine: String {
+        // A held queue entry explains itself first: its button offers Retry or Remove, not the action below.
+        if action.showsHeldQueueEntry, model.heldAfterCurrent(for: game.id) {
+            if let failure = model.queueFailure(for: game.id) {
+                if case .approvalRequired = failure { return String(localized: "Not enough free space to install in one go.") }
+                return failure.userMessage
+            }
+            return String(localized: "Paused — retry when ready.")
+        }
         if case .working(let phase, _, _, _, _) = state.activity, !state.isAutomaticSandboxUpdate {
             switch phase {
             case .committing, .deleting, .cleaningUp: return String(localized: "Finishing up — this can't be paused")
@@ -289,8 +297,6 @@ struct GameFooter: View {
         if case .setUpRuntimes = action, model.runtimeSetupIsUpdate(for: game.id) {
             return String(localized: "A dependency update needs you to accept Apple's license terms")
         }
-        // A held queue entry explains itself before any note about other games.
-        if model.heldAfterCurrent(for: game.id), let queued = queueLine { return queued }
         // A disabled button shows no tooltip on macOS, so the reason it waits goes here.
         if let busy = busyElsewhere { return busy }
         // The result of a manual check stays until the status changes for another reason.
@@ -452,7 +458,7 @@ struct PrimaryActionButton: View {
     }
 
     var body: some View {
-        if action.isIdleQueueable, let position = model.afterCurrentPosition(for: game.id) {
+        if action.showsHeldQueueEntry, let position = model.afterCurrentPosition(for: game.id) {
             queued(position)
         } else if action.showsHeldQueueEntry, model.heldAfterCurrent(for: game.id) {
             held

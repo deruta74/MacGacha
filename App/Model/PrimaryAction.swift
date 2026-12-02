@@ -49,16 +49,8 @@ enum PrimaryAction: Sendable, Equatable {
         }
     }
 
-    /// Actions a waiting queue entry replaces: the game is idle, its download hasn't started or is paused, or its drive is away.
-    var isIdleQueueable: Bool {
-        switch self {
-        case .install, .update, .resume, .continueInParts, .locationUnavailable: true
-        default: false
-        }
-    }
-
-    /// A held queue entry needs Retry or Remove even after the game was installed elsewhere,
-    /// so it replaces every action except running work and a live game.
+    /// A waiting or held queue entry keeps its own control (place in line, or Retry and Remove), even after
+    /// the game was installed elsewhere or its update withdrawn, so it replaces every action except running work and a live game.
     var showsHeldQueueEntry: Bool {
         switch self {
         case .progress, .preparing, .launching, .playing, .recoveryNeeded: false
