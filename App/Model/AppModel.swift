@@ -1232,8 +1232,24 @@ extension AppModel {
         games: [String: GameState] = sampleGameStates, region: Region = .global) -> AppModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Preview-\(UUID().uuidString)")
         let gameServices = PreviewGameServices(states: games)
+        var art: [Region: any GameArtProviding] = [:]
+        var events: [Region: any GameEventsProviding] = [:]
+        #if DEBUG
+        // `-MacGachaDebugArt YES` shows the artwork and events already cached by the real app, for README
+        // screenshots. Only cached files are read; the preview never refreshes them from the network.
+        if UserDefaults.standard.bool(forKey: "MacGachaDebugArt"),
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let directory = gameArtCacheDirectory(in: caches, bundleIdentifier: Bundle.main.bundleIdentifier)
+            let language = HoYoPlayLanguage.content(forInterface: InterfaceLanguageSettings.runningLocalization)
+            for region in Region.allCases {
+                art[region] = GameArtService(cacheDirectory: directory, region: region, language: language)
+                events[region] = GameEventsService(cacheDirectory: directory.deletingLastPathComponent()
+                    .appendingPathComponent("GameEvents", isDirectory: true), region: region, language: language)
+            }
+        }
+        #endif
         let model = AppModel(paths: AppPaths(root: root), manifest: try? RuntimeManifest(components: []),
-            services: PreviewRuntimeServices(), defaults: nil, gameServices: gameServices)
+            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices)
         model.regionLoadingEnabled = false; model.region = region; model.games = [:]
         for (id, state) in games {
             model.setGameRecord(id, try? gameServices.previewRecord(id))
@@ -1247,6 +1263,13 @@ extension AppModel {
         }
         model.lastError = lastError; model.logLines = Array(logLines.suffix(200))
         model.isStarting = false; model.started = true; model.launcherRevealed = true; model.installRoot = root.appendingPathComponent("Games")
+        #if DEBUG
+        if !events.isEmpty { _ = model.hydrateGameEvents(); _ = model.hydrateGameArt(in: region) }
+        // `-MacGachaDebugInstallRoot /Users/Shared/Games` keeps personal paths out of screenshots of the install sheet.
+        if let path = UserDefaults.standard.string(forKey: "MacGachaDebugInstallRoot"), path.hasPrefix("/") {
+            model.installRoot = URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
         return model
     }
 }

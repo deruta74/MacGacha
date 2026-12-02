@@ -88,7 +88,7 @@ enum OtherRegionActivity: Sendable, Equatable {
         artTasks[region] = nil
     }
 
-    private func hydrateGameArt(in selected: Region) -> Task<Void, Never> {
+    func hydrateGameArt(in selected: Region) -> Task<Void, Never> {
         for (region, provider) in artServices where artHydrationTasks[region] == nil {
             artHydrationTasks[region] = Task { [weak self] in
                 let cached = await provider.loadCached()

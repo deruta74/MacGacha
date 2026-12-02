@@ -43,13 +43,17 @@ xattr -dr com.apple.quarantine /Applications/MacGacha.app
 |---|---|
 | ![フレームレート上限解除とサラウンドの項目がある『原神』の設定](../assets/screenshots/game-settings.jpg) | ![『原神』のフレームレート上限解除前に一度だけ表示される、カウントダウン付きの警告](../assets/screenshots/fps-warning.jpg) |
 
-| インストール | ダウンロード中 |
+| 現在の処理の後にインストール | 待機中 |
 |---|---|
-| ![保存先、音声パック、必要なディスク容量の目安を示すインストール画面](../assets/screenshots/install.jpg) | ![一時停止できるダウンロード進行画面](../assets/screenshots/progress.jpg) |
+| ![別のゲームのダウンロード中に「現在の処理の後」を選んだインストール画面。音声パックと必要なディスク容量の目安も表示](../assets/screenshots/install.jpg) | ![2 番目に待機中の Petit Planet。前のダウンロードが終わると自動で開始](../assets/screenshots/queued.jpg) |
 
-| ワンクリック設定 | 中国本土 |
+| ダウンロード中 | ワンクリック設定 |
 |---|---|
-| ![ゲームに必要な実行環境と容量を一覧表示した設定画面](../assets/screenshots/setup.jpg) | ![中国本土の地域を選択した簡体字中国語のインターフェース](../assets/screenshots/region-cn.jpg) |
+| ![速度、残り時間、一時停止を表示した『ゼンレスゾーンゼロ』のダウンロード画面](../assets/screenshots/progress.jpg) | ![ゲームに必要な実行環境と容量を一覧表示した設定画面](../assets/screenshots/setup.jpg) |
+
+| 中国本土 |
+|---|
+| ![中国本土の地域を選択した簡体字中国語のインターフェース](../assets/screenshots/region-cn.jpg) |
 
 <p align="center"><img src="../assets/screenshots/settings.jpg" width="360" alt="言語、地域、アップデート、ゲームモードの設定"></p>
 

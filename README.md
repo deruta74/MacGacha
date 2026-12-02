@@ -43,13 +43,17 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 |---|---|
 | ![Genshin Impact settings with the frame-rate unlock and surround sound](assets/screenshots/game-settings.jpg) | ![One-time warning before the Genshin Impact frame-rate unlock, with a countdown](assets/screenshots/fps-warning.jpg) |
 
-| Install | Downloading |
+| Install After Current | Next in line |
 |---|---|
-| ![Install sheet with location, voice packs and a disk-space estimate](assets/screenshots/install.jpg) | ![Download in progress, with pause](assets/screenshots/progress.jpg) |
+| ![Install sheet choosing After Current while another game downloads, with voice packs and a disk-space estimate](assets/screenshots/install.jpg) | ![Petit Planet queued second, starting by itself when the downloads ahead of it finish](assets/screenshots/queued.jpg) |
 
-| One-click setup | Mainland China |
+| Downloading | One-click setup |
 |---|---|
-| ![Set Up sheet listing the runtime a game needs, with its size](assets/screenshots/setup.jpg) | ![Mainland China region with the interface in Simplified Chinese](assets/screenshots/region-cn.jpg) |
+| ![Zenless Zone Zero download in progress, with speed, time left and pause](assets/screenshots/progress.jpg) | ![Set Up sheet listing the runtime a game needs, with its size](assets/screenshots/setup.jpg) |
+
+| Mainland China |
+|---|
+| ![Mainland China region with the interface in Simplified Chinese](assets/screenshots/region-cn.jpg) |
 
 <p align="center"><img src="assets/screenshots/settings.jpg" width="360" alt="Settings with language, region, updates and Game Mode"></p>
 
