@@ -1874,7 +1874,7 @@ extension GameLibraryTests {
     func refreshOffersFreshCampaignWhenCacheCannotCarryOver(scenario: String) async throws {
         let f = try LibraryFixture()
         try f.advertise(1); try await f.installGame()
-        let oldPatch = scenario == "patch" || scenario == "patch-to-chunks"
+        let oldPatch = ["patch", "patch-to-chunks", "main"].contains(scenario)
         try f.advertisePreDownload(enableLdiff: oldPatch)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs)
@@ -1887,7 +1887,7 @@ extension GameLibraryTests {
             try cache.save(PreDownloadState(plan: stale))
         }
         let version = ["patch", "chunks"].contains(scenario) ? 3 : 2
-        let patch = scenario == "patch" || scenario == "chunks-to-patch"
+        let patch = ["patch", "chunks-to-patch", "main"].contains(scenario)
         let target = "\(version).0"
         try f.advertisePreDownload(enableLdiff: patch, target: target, mainTag: scenario == "main" ? "1.1" : "1.0", futureVersion: version)
         if patch { try f.advertisePatches(tag: target, buildID: "build-\(version)") }
@@ -1920,20 +1920,21 @@ extension GameLibraryTests {
         #expect(try cache.load() == saved)
     }
 
-    @Test(arguments: ["unchanged", "added", "removed", "corrupt"])
-    func refreshPublishesReplacementBeforePruningSharedChunks(checksum: String) async throws {
+    @Test(arguments: ["unchanged", "added", "removed", "corrupt", "main-advanced"])
+    func refreshPublishesReplacementBeforePruningSharedChunks(scenario: String) async throws {
         let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)
         let library = f.restarted()
         try f.advertise(1)
         _ = try await libraryCollect(await library.install(game, voices: ["en-us"], at: f.install, approved: true))
-        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent, includeTransferMD5: checksum == "removed")
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent, includeTransferMD5: scenario == "removed")
         _ = try await libraryCollect(await library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs), old = try #require(try cache.load())
         let sharedID = md5Library(Data("japanese-source".utf8)).hex
         let shared = try #require(old.plan.containers[sharedID]?.object)
         let sharedPath = try cache.part(shared), sharedIdentity = try f.fs.regularFileIdentity(at: sharedPath)
-        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true, voiceSources: .independent, includeTransferMD5: checksum == "added" || checksum == "corrupt")
-        if checksum == "corrupt" {
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", mainTag: scenario == "main-advanced" ? "1.1" : "1.0",
+            futureVersion: 3, reuseVoice: true, voiceSources: .independent, includeTransferMD5: scenario == "added" || scenario == "corrupt")
+        if scenario == "corrupt" {
             try f.fs.writeAtomically(Data(repeating: 0, count: Int(shared.transferSize)), to: sharedPath)
             gate.release()
             let info = try await f.library.preDownloadInfo(game)
@@ -1950,7 +1951,7 @@ extension GameLibraryTests {
         #expect(try replacement.plan.id == info.planID)
         let replacementObject = try #require(replacement.plan.containers[sharedID]?.object)
         let newPath = try cache.part(replacementObject)
-        if checksum == "unchanged" { #expect(try f.fs.regularFileIdentity(at: newPath) == sharedIdentity) }
+        if scenario == "unchanged" || scenario == "main-advanced" { #expect(try f.fs.regularFileIdentity(at: newPath) == sharedIdentity) }
         else {
             #expect(newPath != sharedPath)
             #expect(try f.fs.size(at: sharedPath) == nil)

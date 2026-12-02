@@ -77,10 +77,10 @@ extension GameLibrary {
             if let offered {
                 if let current {
                     let old = current.plan
-                    if old.edition == offered.edition, old.sourceTag == branches.main.tag,
-                        old.sourceTag == offered.sourceTag, old.kind == offered.kind {
+                    if old.edition == offered.edition, old.sourceTag == offered.sourceTag, old.kind == offered.kind {
+                        let sameCampaign = old.sourceTag == branches.main.tag && old.targetTag == offered.targetTag
                         let state = try await scope.cache.prepareReplacement(offered, from: current)
-                        if old.targetTag == offered.targetTag || !state.verified.isEmpty {
+                        if sameCampaign || (offered.kind == .chunks && !state.verified.isEmpty) {
                             try scope.cache.publishReplacement(state)
                             return try scope.cache.info(state, installed: installed, edition: game.id)
                         }
