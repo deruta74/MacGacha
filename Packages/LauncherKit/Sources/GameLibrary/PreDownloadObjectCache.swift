@@ -20,7 +20,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
             saved.completed || (saved.plan.kind == .patch && !saved.verified.isSubset(of: ids)) {
             saved.verified.formIntersection(ids)
             saved.completed = false
-            try cache.save(saved)
+            try cache.updateReceipts(saved)
         }
         // Finish interrupted publication before any free-space probe, including
         // when the pending operation leaves the entire future campaign intact.
@@ -58,13 +58,13 @@ struct PreDownloadObjectCache: InstallObjectCache {
             guard try cache.fs.size(at: source) == object.transferSize else { return false }
             guard try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: source) else {
                 if plan.kind == .patch, var state = try cache.load() {
-                    state.verified.remove(object.id); state.completed = false; try cache.save(state)
+                    state.verified.remove(object.id); state.completed = false; try cache.updateReceipts(state)
                 }
                 try cache.fs.removeFile(at: source)
                 return false
             }
             if plan.kind == .patch, var state = try cache.load() {
-                state.verified.remove(object.id); state.completed = false; try cache.save(state)
+                state.verified.remove(object.id); state.completed = false; try cache.updateReceipts(state)
             }
             // Both locations are inside the same pinned installation. Rename
             // preserves the payload allocation; live free-space probes count it.

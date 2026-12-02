@@ -59,13 +59,16 @@ import TestSupport
         let target = InstalledBuild(tag: full.targetTag, buildID: "release", categories: [], voices: [])
         let record = GameRecord(installPath: temp.url, ownership: .created, executable: file.path,
             installed: InstalledBuild(tag: full.sourceTag, buildID: "source", categories: [], voices: []), installIdentity: full.installation)
+        let directory = try #require(try fs.pinDirectoryIfPresent(at: PreDownloadStore.objects))
+        let inode = try directory.rootIdentity().inode
+        ops.observedDirectory.withLock { $0 = inode }
         for attempt in 0..<2 {
             ops.counts.withLock { $0 = (0, 0) }
             #expect(try PreDownloadObjectCache.prepare(edition: full.edition, record: record, target: target,
                 plan: released, fs: fs, hooks: .none) != nil)
             let counts = ops.counts.withLock { $0 }
-            if chunk || attempt > 0 { #expect(counts.syncs == 1 && counts.publications == 0) }
-            else { #expect(counts.publications == 1) }
+            #expect(counts.syncs == 1)
+            #expect(counts.publications == (!chunk && attempt == 0 ? 1 : 0))
             let saved = try #require(try cache.load())
             #expect(!saved.completed && saved.verified == [keep.id])
             #expect(try fs.size(at: cache.part(removed)) == nil)
@@ -258,12 +261,16 @@ func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String
 }
 
 private final class CacheFileOps: FileOps, Sendable {
+    let observedDirectory = Mutex<UInt64?>(nil)
     let counts = Mutex((syncs: 0, publications: 0))
     let armed = Mutex(false)
     let base = SystemFileOps()
     func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try base.write(descriptor, bytes: bytes) }
     func synchronize(_ descriptor: Int32, durable: Bool) throws {
-        counts.withLock { $0.syncs += 1 }
+        var info = stat()
+        if fstat(descriptor, &info) == 0, observedDirectory.withLock({ $0 == info.st_ino }) {
+            counts.withLock { $0.syncs += 1 }
+        }
         try base.synchronize(descriptor, durable: durable)
     }
     func rename(from source: String, in sourceDirectory: Int32, to destination: String, in destinationDirectory: Int32, exclusive: Bool) throws {
