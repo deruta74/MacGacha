@@ -627,12 +627,15 @@ private struct GameSnapshot: Sendable {
             self.lastGameConsumerOutcome = (token, failed || snapshot.error != nil ? .failed : completed ? .completed : .stopped)
             let queueFailure = [failure, snapshot.error, self.gameLocationPauseReasons[id]].compactMap { $0 }
                 .first { $0 != .cancelled }
+            // Volume events cancel the stream, but the drive loss still holds the queue entry.
+            let queuedVolumeFailure = token.isQueuedUpdate &&
+                (queueFailure == .installVolumeUnavailable || self.gameLocationPauseReasons[id] == .installVolumeUnavailable)
             self.releaseGame(token, activity: activity, queueFailure: queueFailure)
             if let completion = notificationCompletion {
                 if completed { self.notify(completion, gameID: id) }
                 else if approval != nil { self.notify(.pausedForSpace, gameID: id) }
                 else if case .insufficientSpace = failure { self.notify(.pausedForSpace, gameID: id) }
-                else if failed { self.notify(.operationFailed, gameID: id) }
+                else if failed || queuedVolumeFailure { self.notify(.operationFailed, gameID: id) }
             }
             if completed, request.refreshCanStartSandbox, self.sandboxFailures[id] == nil {
                 self.startAutomaticSandboxIfEligible(id, status: snapshot.status, offer: snapshot.sandbox)

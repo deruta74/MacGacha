@@ -44,6 +44,10 @@ import GameLibrary
         return updateQueueFailures[id]
     }
 
+    func queueRemovalFailure(for id: String) -> LauncherError? {
+        updateQueueRemovalFailures[id]
+    }
+
     var installLaterLabel: String { String(localized: "Install Later") }
 
     func scheduledInstall(for id: String) -> ScheduledInstallState? {
@@ -64,7 +68,10 @@ import GameLibrary
 
     func canQueueAfterCurrent(_ id: String) -> Bool {
         guard canEditUpdateQueue, canEnqueueAfterCurrent(id) else { return false }
-        return gameOperation != nil || nextAfterCurrent != nil
+        if gameOperation != nil { return true }
+        guard let next = nextAfterCurrent, updateQueueNetworkAvailable, queueHasStartSlot,
+            !playContinuationBlocksQueueStart else { return false }
+        return queueEntryCanPrepare(next)
     }
 
     private func canEnqueueAfterCurrent(_ id: String) -> Bool {
@@ -231,6 +238,7 @@ import GameLibrary
         updateQueue.entries.removeAll { removed.contains($0.id) }
         for id in removed {
             updateQueueFailures[id] = nil
+            updateQueueRemovalFailures[id] = nil
             if pausedDownloadForPlay?.token.id == id, pausedDownloadForPlay?.token.isQueuedUpdate == true { cancelPlayDownloadResume(for: id) }
         }
         let write = persistUpdateQueue(committingEntry: committingEntry)
@@ -290,10 +298,14 @@ import GameLibrary
         defer { refreshUpdateQueueEnvironment() }
         if let failure {
             if removal.unattended { holdQueuedUpdate(id, failure: .operation(failure)) }
-            else { show(failure) }
+            else {
+                if updateQueue.entries.contains(where: { $0.id == id }) { updateQueueRemovalFailures[id] = failure }
+                show(failure)
+            }
             return
         }
         updateQueueFailures[id] = nil
+        updateQueueRemovalFailures[id] = nil
         updateQueue.entries.removeAll { $0.id == id }
         if gameOperation?.id == id, gameOperation?.isQueuedUpdate == true { gameTask?.cancel() }
         if pausedDownloadForPlay?.token.id == id, pausedDownloadForPlay?.token.isQueuedUpdate == true {
@@ -566,6 +578,19 @@ import GameLibrary
         pausingDownloadForPlay != nil || (pausedDownloadForPlay.map(canResumePlayDownload) ?? false)
     }
 
+    private var queueHasStartSlot: Bool {
+        startupFinished && gameOperation == nil && !isStarting &&
+            languageRestart == nil && !updater.isInstallingUpdate &&
+            !storageCleanupInProgress && prefixResetGame == nil && !gameMoveRecoveryReservation &&
+            runtimeCatalogMutationID == nil && !isRuntimeOperationRunning && launchStartupError == nil
+    }
+
+    private func queueEntryCanPrepare(_ entry: UpdateQueue.Entry) -> Bool {
+        updateQueueUncommittedEntries[entry.id] == nil && !updateQueuePendingRemovals.contains(entry.id) &&
+            canOperateGameDuringPlay(entry.id, isDownload: true) &&
+            gameUpdateCheck[entry.id] != .checking && gameUpdateCheckTasks[entry.id] == nil
+    }
+
     func evaluateUpdateQueue() {
         guard startupFinished, !updateQueueShuttingDown else { return }
         let signals = queueSignals()
@@ -596,11 +621,7 @@ import GameLibrary
             gameTask?.cancel()
             return
         }
-        guard updateQueueTask == nil, gameOperation == nil, !isStarting,
-            languageRestart == nil, !updater.isInstallingUpdate,
-            !storageCleanupInProgress, prefixResetGame == nil, !gameMoveRecoveryReservation,
-            runtimeCatalogMutationID == nil, !isRuntimeOperationRunning,
-            launchStartupError == nil else { return }
+        guard updateQueueTask == nil, queueHasStartSlot else { return }
         if let saved = pausedDownloadForPlay, saved.token.isQueuedUpdate,
             !updateQueue.entries.contains(where: { $0.id == saved.token.id && !$0.paused }) {
             // A held row keeps its durable plan, but cannot block other work.
@@ -611,8 +632,7 @@ import GameLibrary
             return
         }
         if let entry = nextQueuedUpdate {
-            guard updateQueueUncommittedEntries[entry.id] == nil, !updateQueuePendingRemovals.contains(entry.id), queueEnvironmentPermits(entry),
-                canOperateGameDuringPlay(entry.id, isDownload: true), gameUpdateCheckTasks[entry.id] == nil else { return }
+            guard queueEntryCanPrepare(entry), queueEnvironmentPermits(entry) else { return }
             updateQueuePreparingEntry = entry
             updateQueueTask = Task { [weak self] in
                 guard let self else { return }
@@ -750,6 +770,7 @@ import GameLibrary
         if case .completed = outcome {
             updateQueue.entries.remove(at: index)
             updateQueueFailures[token.id] = nil
+            updateQueueRemovalFailures[token.id] = nil
             persistUpdateQueue()
         } else if case .needsApproval(let required, let available) = activity {
             // The transfer consumer already owns post-start notifications.

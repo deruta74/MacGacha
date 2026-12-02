@@ -226,6 +226,7 @@ final class AppModel {
     var gameMoveRecoveryReservation = false
     var updateQueue = UpdateQueue()
     var updateQueueFailures: [String: UpdateQueueFailure] = [:]
+    var updateQueueRemovalFailures: [String: LauncherError] = [:]
     var updateQueuePersistenceFailure: LauncherError?
     var isKeepingMacAwakeForQueue = false
     @ObservationIgnored var updateQueueAssertionGame: String?
@@ -237,7 +238,7 @@ final class AppModel {
     @ObservationIgnored var updateQueueWriteRevision: UUID?
     @ObservationIgnored var updateQueueLastSaved: UpdateQueue?
     @ObservationIgnored var updateQueueEnqueueWriteFailures: [UUID: LauncherError] = [:]
-    @ObservationIgnored var updateQueuePendingRemovals: Set<String> = []
+    var updateQueuePendingRemovals: Set<String> = []
     @ObservationIgnored var updateQueueShuttingDown = false
     var updateQueueNetworkAllowed = false
     var updateQueueNetworkAvailable = false

@@ -196,10 +196,12 @@ import Testing
         try await model.queueUpdateAfterCurrent("genshin")
         #expect(!model.canQueueAfterCurrent("genshin"))
         model.gameOperation = nil
-        #expect(model.canQueueAfterCurrent("hi3-jp"))
+        #expect(!model.canQueueAfterCurrent("hi3-jp"))
+        model.gameOperation = .init(id: "zzz", generation: UUID())
         await fake.makePending("starrail")
         try await setUpdateAvailable("starrail", model: model, fake: fake)
         #expect(!model.canQueueAfterCurrent("starrail"))
+        model.gameOperation = nil
     }
 
     @Test func changedStateBeforeTurnFailsTyped() async throws {
@@ -314,7 +316,7 @@ import Testing
         await complete("zzz", model: model, fake: fake)
     }
 
-    @Test func gatedScheduledRowsDoNotOfferAfterCurrent() async throws {
+    @Test func onlyAnActiveOrRunnableQueueOffersAfterCurrent() async throws {
         let fake = QueueGameServices(), signals = QueueSignals()
         let model = helpers.fixture(fake, signals: signals)
         signals.network = false
@@ -335,8 +337,27 @@ import Testing
         #expect(!model.canQueueAfterCurrent("starrail"))
         model.removeQueuedUpdate("genshin")
         try await enqueueAfter("genshin", model: model, fake: fake)
+        #expect(!model.canQueueAfterCurrent("starrail"))
+        #expect(!model.canQueueAfterCurrent("hi3-kr"))
+
+        let metadata = await fake.blockNextUpdateCheck("genshin")
+        defer { metadata.finish() }
+        signals.network = true
+        signals.constrained = true
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.checks == ["genshin"] }
+        #expect(model.gameOperation == nil)
         #expect(model.canQueueAfterCurrent("starrail"))
         #expect(model.canQueueAfterCurrent("hi3-kr"))
+        model.launchSlotOwner = "zzz"
+        #expect(!model.canQueueAfterCurrent("starrail"))
+        model.launchSlotOwner = nil
+
+        metadata.finish()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        #expect(model.canQueueAfterCurrent("starrail"))
+        model.saveUpdateQueue { $0.enabled = false }
+        await complete("genshin", model: model, fake: fake)
     }
 
     @Test func retryOfOlderAfterCurrentEntryPrecedesYoungerPlayContinuation() async throws {
@@ -686,6 +707,29 @@ import Testing
         #expect(notifier.delivered.map(\.gameID) == ["genshin"])
     }
 
+    @Test(arguments: [false, true]) func activeQueueEjectNotifiesExactlyOnce(afterCurrent: Bool) async throws {
+        let fake = QueueGameServices(), notifier = TestGameNotificationCenter()
+        notifier.authorization = .allowed
+        let model = helpers.fixture(fake, notifications: notifier)
+        if afterCurrent { try await enqueueAfter("genshin", model: model, fake: fake) }
+        else { try await enqueueScheduled("genshin", model: model, fake: fake) }
+        await model.start()
+        try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+        let transfer = try #require(model.gameTask)
+        let path = try #require(model.gameRecord("genshin")?.installPath)
+
+        model.receiveVolumeEvent(.unmounted(path.deletingLastPathComponent()))
+        await transfer.value
+        await model.volumeEventTask?.value
+        await model.notificationTask?.value
+
+        #expect(transfer.isCancelled)
+        #expect(model.queueFailure(for: "genshin") == .operation(.installVolumeUnavailable))
+        #expect(model.updateQueue.entries.first?.paused == true)
+        #expect(notifier.delivered.map(\.kind) == [.operationFailed])
+        #expect(notifier.delivered.map(\.gameID) == ["genshin"])
+    }
+
     @Test(arguments: [false, true]) func failedRemovalRetainsTheEntryAndDoesNotCancelItsTransfer(active: Bool) async throws {
         let fake = QueueGameServices(), signals = QueueSignals()
         let id = "genshin"
@@ -712,14 +756,20 @@ import Testing
 
         #expect(model.updateQueueEntriesInRunOrder.first == before)
         #expect(model.updateQueuePersistenceFailure == .io("Test queue removal failed"))
+        #expect(model.queueRemovalFailure(for: id) == .io("Test queue removal failed"))
         #expect(model.lastError != nil)
         #expect(transfer?.isCancelled != true)
+        model.saveUpdateQueue { $0.requiresAC = true }
+        await model.flushUpdateQueueWrites()
+        #expect(model.updateQueuePersistenceFailure == nil)
+        #expect(model.queueRemovalFailure(for: id) == .io("Test queue removal failed"))
         let restored = helpers.fixture(fake, store: store, signals: signals)
         await restored.loadUpdateQueue()
         #expect(restored.updateQueue.entries == [before])
 
         model.removeQueuedUpdate(id)
         await model.flushUpdateQueueWrites()
+        #expect(model.queueRemovalFailure(for: id) == nil)
         #expect(model.updateQueueEntriesInRunOrder.isEmpty)
         #expect(try store.load(migrating: nil).entries.isEmpty)
         if let transfer {

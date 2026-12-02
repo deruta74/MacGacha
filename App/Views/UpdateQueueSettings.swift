@@ -89,6 +89,7 @@ struct UpdateQueueSettings: View {
 
     /// Problems first, then why it waits, then when a planned install starts.
     private func status(_ entry: UpdateQueue.Entry) -> (text: String, isProblem: Bool)? {
+        if let failure = model.queueRemovalFailure(for: entry.id) { return (failure.userMessage, true) }
         if let failure = model.queueFailure(for: entry.id) {
             if case .approvalRequired = failure {
                 return (String(localized: "Not enough free space to install in one go."), true)
