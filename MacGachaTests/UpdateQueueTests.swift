@@ -665,6 +665,8 @@ actor QueueGameServices: GameServices {
     private(set) var enteredRecordGates: Set<String> = []
     private var updateChecks: [String: GameStatus] = [:]
     private var gatedChecks: [String: (AsyncStream<Void>, LauncherError?)] = [:]
+    private var preDownloadDeleteGate: AsyncStream<Void>?
+    private(set) var preDownloadDeletions: [String] = []
     struct InstallCall: Sendable, Equatable {
         let id: String
         let location: URL
@@ -701,6 +703,22 @@ actor QueueGameServices: GameServices {
         gatedChecks[id] = (gate.stream, failure)
         return gate.continuation
     }
+    func blockPreDownloadDeletion() -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        preDownloadDeleteGate = gate.stream
+        return gate.continuation
+    }
+
+    func deletePreDownload(_ id: String) async throws {
+        preDownloadDeletions.append(id)
+        if let gate = preDownloadDeleteGate {
+            preDownloadDeleteGate = nil
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
+    }
+
     func blockNextRecord(_ id: String) -> AsyncStream<Void>.Continuation {
         let gate = AsyncStream<Void>.makeStream()
         gatedRecords[id] = gate.stream

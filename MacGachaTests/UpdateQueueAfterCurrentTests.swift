@@ -308,12 +308,83 @@ import Testing
         model.evaluateUpdateQueue()
         #expect(model.isResumingPlayDownload)
         #expect(model.updateQueueTask == nil)
+        #expect(!model.canQueueAfterCurrent("hi3-jp"))
         #expect(await fake.calls == ["update:genshin"])
         recordGate.finish()
         try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin"] }
         await complete("genshin", model: model, fake: fake)
         try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin", "update:zzz"] }
         await complete("zzz", model: model, fake: fake)
+    }
+
+    @Test func headAfterCurrentOffersQueueingWhileItRechecksAfterPlay() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await fake.deferNextUpdatePlan("genshin")
+        await model.start()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        let token = try #require(model.gameOperation)
+        model.launchSlotOwner = "zzz"
+        try await model.pauseDownloadForPlay(token)
+        try await setUpdateAvailable("starrail", model: model, fake: fake)
+        #expect(!model.canQueueAfterCurrent("starrail"))
+
+        let metadata = await fake.blockNextUpdateCheck("genshin")
+        defer { metadata.finish() }
+        model.launchSlotOwner = nil
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.checks == ["genshin", "genshin"] }
+        #expect(model.gameOperation == nil)
+        #expect(model.isResumingPlayDownload)
+        #expect(model.canQueueAfterCurrent("starrail"))
+
+        signals.network = false
+        model.refreshUpdateQueueEnvironment()
+        #expect(!model.canQueueAfterCurrent("starrail"))
+        signals.network = true
+        model.refreshUpdateQueueEnvironment()
+        try await model.queueUpdateAfterCurrent("starrail")
+        #expect(model.afterCurrentPosition(for: "starrail") == 2)
+        #expect(await fake.calls == ["update:genshin"])
+
+        metadata.finish()
+        try await helpers.eventually { await fake.calls == ["update:genshin", "update:genshin"] }
+        #expect(model.afterCurrentPosition(for: "genshin") == nil)
+        #expect(model.afterCurrentPosition(for: "starrail") == 1)
+        await complete("genshin", model: model, fake: fake)
+        try await helpers.eventually { await fake.calls == ["update:genshin", "update:genshin", "update:starrail"] }
+        await complete("starrail", model: model, fake: fake)
+    }
+
+    @Test func deletingPreDownloadDoesNotChangeWaitingQueuePositions() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        signals.network = false
+        await model.start()
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueAfter("starrail", model: model, fake: fake)
+        model.preDownloads["genshin"] = PreDownloadOverlay(info: .init(state: .ready, version: "2.0", canDelete: true))
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.afterCurrentPosition(for: "starrail") == 2)
+
+        let deleteGate = await fake.blockPreDownloadDeletion()
+        defer { deleteGate.finish() }
+        let deletion = Task { await model.deletePreDownload("genshin") }
+        try await helpers.eventually { await fake.preDownloadDeletions == ["genshin"] }
+        let operation = try #require(model.gameOperation)
+        #expect(operation.id == "genshin")
+        #expect(operation.isPreDownload && operation.isUninstall && !operation.isQueuedUpdate)
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.afterCurrentPosition(for: "starrail") == 2)
+        #expect(await fake.calls.isEmpty)
+
+        deleteGate.finish()
+        await deletion.value
+        #expect(model.gameOperation == nil)
+        #expect(model.preDownloadState(for: "genshin").state == .unavailable)
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.afterCurrentPosition(for: "starrail") == 2)
     }
 
     @Test func onlyAnActiveOrRunnableQueueOffersAfterCurrent() async throws {
@@ -607,14 +678,14 @@ import Testing
         let fake = QueueGameServices(), signals = QueueSignals()
         let model = helpers.fixture(fake, signals: signals)
         try await enqueueAfter("genshin", model: model, fake: fake)
-        try await enqueueAfter("starrail", model: model, fake: fake)
         await model.start()
         try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
-        signals.network = false
         let transfer = try #require(model.gameTask)
         await fake.requireApproval("genshin", required: 20, available: 10)
         await transfer.value
+        signals.network = false
         model.refreshUpdateQueueEnvironment()
+        try await enqueueAfter("starrail", model: model, fake: fake)
         let held = try #require(model.updateQueue.entries.first)
         #expect(held.approval == .init(required: 20, available: 10))
 

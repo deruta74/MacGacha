@@ -70,7 +70,11 @@ import GameLibrary
         guard canEditUpdateQueue, canEnqueueAfterCurrent(id) else { return false }
         if gameOperation != nil { return true }
         guard let next = nextAfterCurrent, updateQueueNetworkAvailable, queueHasStartSlot,
-            !playContinuationBlocksQueueStart else { return false }
+            pausingDownloadForPlay == nil else { return false }
+        if let continuation = runnablePlayContinuation {
+            // The head can be about to start through its own Play continuation.
+            return continuation.token.isQueuedUpdate && continuation.token.id == next.id
+        }
         return queueEntryCanPrepare(next)
     }
 
@@ -118,9 +122,10 @@ import GameLibrary
     }
 
     func afterCurrentPosition(for id: String) -> Int? {
-        // A saved pending plan is still waiting when its queue row is not held or running.
-        updateQueue.entries.lazy.filter {
-            $0.afterCurrent && !$0.paused && $0.id != self.gameOperation?.id && self.updateQueueUncommittedEntries[$0.id] == nil
+        // Unrelated work on the same edition does not start its queued transfer.
+        let runningQueueID = gameOperation?.isQueuedUpdate == true ? gameOperation?.id : nil
+        return updateQueue.entries.lazy.filter {
+            $0.afterCurrent && !$0.paused && $0.id != runningQueueID && self.updateQueueUncommittedEntries[$0.id] == nil
         }
             .enumerated().first(where: { $0.element.id == id }).map { $0.offset + 1 }
     }
@@ -574,8 +579,13 @@ import GameLibrary
         return first.id != entry.id
     }
 
+    private var runnablePlayContinuation: PlayPausedDownload? {
+        guard let saved = pausedDownloadForPlay, canResumePlayDownload(saved) else { return nil }
+        return saved
+    }
+
     private var playContinuationBlocksQueueStart: Bool {
-        pausingDownloadForPlay != nil || (pausedDownloadForPlay.map(canResumePlayDownload) ?? false)
+        pausingDownloadForPlay != nil || runnablePlayContinuation != nil
     }
 
     private var queueHasStartSlot: Bool {
