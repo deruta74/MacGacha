@@ -133,6 +133,39 @@ import TestSupport
         #expect(try fixture.output() == Data("old".utf8))
     }
 
+    @Test func cachedPatchFallbackFitsWhenOnlyOutputSpaceRemains() async throws {
+        let fixture = try PatchOperationFixture(), disk = PatchBudgetProbe()
+        let cache = FixtureFallbackCache()
+        try fixture.fs.writeAtomically(Data("ol!".utf8), to: cache.source)
+        let operation = try InstallOperation(plan: fixture.plan, installRoot: fixture.temp.url, fetcher: stagingFetcher(fixture.cdn),
+            disk: disk, patchApplier: FailingPatchApplier(wrongOutput: false, disk: disk), objectCache: cache)
+        var last: OperationEvent?
+        for try await event in operation.run() { last = event }
+        #expect(last == .phase(.completed))
+        #expect(try fixture.output() == Data("ol!".utf8))
+        #expect(fixture.cdn.requestLog.map(\.path) == ["container"])
+        #expect(try fixture.fs.size(at: cache.source) == nil)
+    }
+
+    @Test func sharedPatchFallbackAdoptsOnceAfterContainerWithdrawal() async throws {
+        let fixture = try PatchOperationFixture(referrers: 8), cache = FixtureFallbackCache()
+        try fixture.fs.writeAtomically(Data("ol!".utf8), to: cache.source)
+        fixture.cdn.enqueueFault("container", .status(410))
+        let hashes = Mutex([String: Int]())
+        let operation = try InstallOperation(plan: fixture.plan, installRoot: fixture.temp.url, fetcher: stagingFetcher(fixture.cdn),
+            patchApplier: HDiff13PatchApplier(), objectCache: cache)
+        try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
+            var last: OperationEvent?
+            for try await event in operation.run() { last = event }
+            #expect(last == .phase(.completed))
+        }
+        #expect(hashes.withLock { $0["chunk"] } == 1)
+        #expect(fixture.cdn.requestLog.map(\.path) == ["container"])
+        for file in fixture.plan.files {
+            #expect(try fixture.fs.readFile(at: file.path, maxBytes: 3) == Data("ol!".utf8))
+        }
+    }
+
     @Test func batchPartitionPreservesPatchSourcesUntilDependentsStage() throws {
         let fixture = try PatchOperationFixture(), first = fixture.plan.files[0]
         let second = FileTask(path: try SafeRelativePath("dependent"), size: first.size, digest: first.digest,
@@ -261,5 +294,15 @@ private struct FailingPatchApplier: WholeFilePatchApplier {
         if let disk { disk.remaining.withLock { $0 = SpaceBudget.margin + 5 } }
         if wrongOutput { try fs.fileOps.writeAll(Data("bad".utf8), to: output.fileDescriptor) }
         else { throw LauncherError.unsupportedCompressor }
+    }
+}
+
+private struct FixtureFallbackCache: InstallObjectCache {
+    let providesFallbackChunks = true
+    let source = try! SafeRelativePath("cached-chunk")
+    func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool {
+        guard object.id == "chunk", try await ChunkFetcher.verifiedPart(object, fs: fs, part: source) else { return false }
+        try fs.rename(from: source, to: destination)
+        return true
     }
 }

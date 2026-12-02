@@ -416,7 +416,7 @@ private actor CommitSession {
                 }
             }
             operationStager = try Stager(plan: plan, fs: fs, fetcher: fetcher,
-                journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedParts(verifiedParts).forOperation()
+                journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedParts(verifiedParts).forOperation(objectCache: objectCache)
             let previous = max(state.currentBatch ?? -1, state.commitStartedBatches.max() ?? -1)
             guard previous < Int.max else { throw LauncherError.journalCorrupt("Batch index overflow") }
             nextCommitIndex = previous + 1
@@ -504,7 +504,7 @@ private actor CommitSession {
             } else {
                 try await record(.fileUnstaged(path: file.path))
                 let stager = try Stager(plan: plan, fs: fs, fetcher: fetcher, journal: context().journal, disk: disk, maxConcurrentObjects: maxConcurrentObjects, crashHooks: crashHooks, pipeline: pipeline, patchApplier: patchApplier, log: log, deliveryWorkController: deliveryWorkController).sharingVerifiedParts(verifiedParts).forRecovery()
-                let recovery = try stager.forOperation()
+                let recovery = try stager.forOperation(objectCache: objectCache)
                 for try await _ in recovery.stage(files: [file], holding: lock, retaining: retainedOwner) {}
                 try await refresh()
                 guard state.stagedFiles.contains(file.path), try fs.size(at: staged) == file.size else {

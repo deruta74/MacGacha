@@ -1638,6 +1638,52 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
+    @Test(arguments: ["modified-source", "missing-container", "corrupt-cached-chunk"])
+    func patchFallbackAdoptsVerifiedPreDownloadChunks(failure: String) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        try f.advertise(2, enableLdiff: true, diffTags: ["1.0"])
+        try f.advertisePatches()
+        let executableChunk = md5Library(Data("v2!!!".utf8)).hex
+        if failure == "missing-container" {
+            f.cdn.enqueueFault("diffs/base", .status(404))
+        } else {
+            // The reusable "common" extent still matches, but the patch source MD5 fails.
+            try f.fs.writeAtomically(Data("commonBAD!!".utf8), to: SafeRelativePath(game.executableName))
+            if failure == "corrupt-cached-chunk" {
+                let object = try #require(saved.plan.containers[executableChunk]?.object)
+                try f.fs.writeAtomically(Data(repeating: 0, count: Int(object.transferSize)), to: cache.part(object))
+            }
+        }
+        let start = f.cdn.requestLog.count
+        #expect(try await libraryCollect(await f.library.update(game, approved: true)).last == .phase(.completed))
+        let requests = f.cdn.requestLog.dropFirst(start).filter { $0.path.hasPrefix("chunks/") }
+        #expect(requests.map(\.path) == (failure == "corrupt-cached-chunk" ? ["chunks/" + executableChunk] : []))
+        try f.assertFiles(2)
+        #expect(try cache.load() == nil)
+    }
+
+    @Test func unavailableContainerWithPatchOnlyCachePreservesUpdateForRetry() async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload()
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        for entry in saved.plan.containers.values { try f.fs.removeFile(at: cache.part(entry.object)) }
+        try f.advertise(2, enableLdiff: true, diffTags: ["1.0"])
+        try f.advertisePatches()
+        f.cdn.enqueueFault("diffs/base", .status(404))
+        let start = f.cdn.requestLog.count
+        await #expect(throws: LauncherError.http(status: 404, url: URL(string: "https://cdn.hoyoverse.com/diffs/base")!)) {
+            _ = try await libraryCollect(await f.library.update(game, approved: true))
+        }
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        #expect(try await f.store.load(game.id)?.installed?.tag == "1.0")
+    }
+
     @Test func disabledLdiffChunkPreflightKeepsMatchingCacheUntilDurableCompletion() async throws {
         let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
         try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()

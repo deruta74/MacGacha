@@ -8,6 +8,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
     let cache: PreDownloadStore
     let plan: PreDownloadPlan
     let hooks: CrashHooks
+    var providesFallbackChunks: Bool { plan.kind == .chunks }
 
     static func prepare(edition: String, record: GameRecord, target: InstalledBuild, plan: InstallPlan,
         fs: ContainedFileSystem, hooks: CrashHooks) throws -> PreDownloadObjectCache? {
@@ -32,9 +33,8 @@ struct PreDownloadObjectCache: InstallObjectCache {
     private func releaseSelection(for target: InstalledBuild, released: InstallPlan) -> (retained: Set<String>?, canAdopt: Bool) {
         guard plan.targetTag == target.tag else { return (nil, false) }
         if plan.kind == .chunks, released.files.contains(where: { $0.recipe != nil }) {
-            // Keep chunks displaced by patch recipes. Mixed releases can still
-            // adopt the primary chunks of files without recipes.
-            return (nil, released.files.contains(where: { $0.recipe == nil }))
+            // A released recipe can switch to its chunk extents during staging.
+            return (nil, true)
         }
         let needed = plan.kind == .chunks ? InstallPlan.primaryObjectIDs(in: released.files) : Set(released.files.compactMap { $0.recipe?.containerID })
         // An all-chunk fallback cannot establish that saved patch metadata is obsolete.
