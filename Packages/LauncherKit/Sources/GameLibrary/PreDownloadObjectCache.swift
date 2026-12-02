@@ -14,10 +14,9 @@ struct PreDownloadObjectCache: InstallObjectCache {
         let cache = try PreDownloadStore(fs: fs)
         guard var saved = try cache.loadOrRetireInvalid() else { return nil }
         guard saved.plan.edition == edition, saved.plan.sourceTag == record.installed?.tag else { try cache.remove(); return nil }
-        guard saved.plan.targetTag == target.tag else {
-            if target.tag != record.installed?.tag { try cache.remove() }
-            return nil
-        }
+        // The durable installed record still owns caches for later targets.
+        // Completion reconciles their source after the record advances.
+        guard saved.plan.targetTag == target.tag else { return nil }
         let adapter = PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
         if saved.plan.kind == .chunks, plan.files.contains(where: { $0.recipe != nil }) {
             // Patch recipes can displace previously downloaded chunks. Keep those

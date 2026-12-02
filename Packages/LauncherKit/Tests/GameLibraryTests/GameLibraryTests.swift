@@ -2043,6 +2043,28 @@ extension GameLibraryTests {
         #expect(f.cdn.requestLog.dropFirst(start).contains { $0.path == String(url.path.dropFirst()) && $0.rangeFrom == 3 })
     }
 
+    @Test(arguments: [false, true]) func intermediateUpdateKeepsFutureCacheUntilRecordAdvances(ldiff: Bool) async throws {
+        let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: ldiff, target: "3.0", mainTag: "2.0", futureVersion: 3)
+        if ldiff { try f.advertisePatches(tag: "3.0", buildID: "build-3") }
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        let sample = try #require(saved.plan.containers.values.first?.object)
+        let path = try cache.part(sample), identity = try f.fs.regularFileIdentity(at: path)
+        try f.advertise(2)
+        disk.bytes.withLock { $0 = 0 }
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.update(game, approved: true)) }
+        let paused = try #require(try await f.store.load(game.id))
+        #expect(paused.pending?.target.tag == "2.0" && paused.installed?.tag == "1.0")
+        #expect(try cache.load() == saved)
+        #expect(try f.fs.regularFileIdentity(at: path) == identity)
+        disk.bytes.withLock { $0 = .max }
+        _ = try await libraryCollect(await f.library.resume(game, approved: true))
+        #expect(try await f.store.load(game.id)?.installed?.tag == "2.0")
+        #expect(try cache.load() == nil)
+    }
+
     @Test func failedOfferPublicationKeepsSupersededCache() async throws {
         let gate = BranchWriteGate(failingSuffix: "deleting"), f = try LibraryFixture(fileOps: gate)
         try f.advertise(1); try await f.installGame()
