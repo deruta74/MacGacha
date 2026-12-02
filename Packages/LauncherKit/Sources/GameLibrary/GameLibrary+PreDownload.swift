@@ -74,30 +74,24 @@ extension GameLibrary {
                 }
                 return try scope.cache.info(promoted, installed: installed, edition: game.id)
             }
+            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
             if let offered {
                 if let current {
-                    let old = current.plan
-                    if old.edition == offered.edition, old.sourceTag == offered.sourceTag, old.kind == offered.kind {
-                        let sameCampaign = old.sourceTag == branches.main.tag && old.targetTag == offered.targetTag
-                        let state = try await BlockingIO.run { try scope.cache.prepareReplacement(offered, from: current) }
-                        if sameCampaign || (offered.kind == .chunks && !state.verified.isEmpty) {
-                            try scope.cache.publishReplacement(state)
-                            return try scope.cache.info(state, installed: installed, edition: game.id)
-                        }
+                    let state = try await BlockingIO.run { try scope.cache.prepareReplacement(offered, from: current) }
+                    if current.plan.sameCampaign(as: offered) || (offered.kind == .chunks && !state.verified.isEmpty) {
+                        try scope.cache.publishReplacement(state)
+                        return try scope.cache.info(state, installed: installed, edition: game.id)
                     }
-                    try scope.cache.remove()
+                    try scope.cache.retire(forOffer: state)
                 }
                 return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
             }
-            // Without a replacement, branch selectors can still establish
-            // staleness when the new config/build/manifest could not be loaded.
             if let old = current, old.plan.edition != game.id || old.plan.sourceTag != installed.tag
                 || (branches.main.tag != old.plan.sourceTag && branches.main.tag != old.plan.targetTag)
                 || branches.preDownload.map({ $0.tag != old.plan.targetTag }) == true {
                 try scope.cache.remove()
                 return .unavailable
             }
-            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
             if var current {
                 current.withdrawn = branches.main.tag != current.plan.targetTag || !current.completed
                 try scope.cache.save(current)
@@ -108,11 +102,8 @@ extension GameLibrary {
             // A live session or another operation can defer mutation. Preserve
             // the existing overlay when the discovered campaign still agrees;
             // do not hide a paused/ready cache merely because it cannot prune.
-            if let saved,
-                saved.plan.edition == game.id, saved.plan.sourceTag == installed.tag,
-                branches.main.tag == saved.plan.sourceTag || branches.main.tag == saved.plan.targetTag,
-                branches.main.tag == saved.plan.targetTag || (branches.preDownload.map({ $0.tag == saved.plan.targetTag }) ?? true),
-                discoveryFailed || branches.main.tag == saved.plan.targetTag || offered != nil {
+            if let saved, discoveryFailed || saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main)
+                || offered.map(saved.plan.sameCampaign(as:)) == true {
                 return try cache.info(saved, installed: installed, edition: game.id)
             }
             return PreDownloadInfo(state: .unavailable, canDelete: saved != nil)
@@ -284,6 +275,11 @@ extension PreDownloadStore {
 }
 
 private extension PreDownloadPlan {
+    func sameCampaign(as other: Self) -> Bool {
+        edition == other.edition && sourceTag == other.sourceTag && kind == other.kind && targetTag == other.targetTag
+    }
+
+
     func matchesMain(edition: String, installed: InstalledBuild, main: GameBranch) -> Bool {
         self.edition == edition && sourceTag == installed.tag && targetTag == main.tag
     }

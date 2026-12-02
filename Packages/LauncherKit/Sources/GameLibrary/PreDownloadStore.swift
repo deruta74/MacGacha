@@ -70,14 +70,23 @@ struct PreDownloadStore: Sendable {
         }
         return state
     }
-    func save(_ state: PreDownloadState) throws {
+    func save(_ state: PreDownloadState) throws { try publish(state, at: Self.statePath) }
+
+    /// Publish the replacement descriptors as a retirement marker. An interrupted
+    /// cleanup cannot make this unrequested offer appear as a paused transfer.
+    func retire(forOffer state: PreDownloadState) throws {
+        try publish(state, at: Self.deleting)
+        try remove()
+    }
+
+    private func publish(_ state: PreDownloadState, at destination: SafeRelativePath) throws {
         try state.validate()
         guard state.plan.installation == (try fs.rootIdentity()) else { throw LauncherError.journalCorrupt("pre-download installation changed") }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(state)
         guard data.count <= Self.maximumBytes else { throw LauncherError.io("pre-download state size limit") }
         try fs.createDirectoryDurably(at: Self.objects)
-        try fs.writeAtomically(data, to: Self.statePath)
+        try fs.writeAtomically(data, to: destination)
     }
     @discardableResult func replace(_ plan: PreDownloadPlan, updating: (inout PreDownloadState) -> Void = { _ in }) throws -> PreDownloadState {
         if try fs.size(at: Self.deleting) != nil { try remove() }

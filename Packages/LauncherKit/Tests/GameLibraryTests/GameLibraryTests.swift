@@ -1870,11 +1870,11 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
-    @Test(arguments: ["patch", "chunks", "patch-to-chunks", "chunks-to-patch", "edition", "source", "main"])
+    @Test(arguments: ["patch", "chunks", "patch-to-chunks", "chunks-to-patch", "edition", "source"])
     func refreshOffersFreshCampaignWhenCacheCannotCarryOver(scenario: String) async throws {
         let f = try LibraryFixture()
         try f.advertise(1); try await f.installGame()
-        let oldPatch = ["patch", "patch-to-chunks", "main"].contains(scenario)
+        let oldPatch = ["patch", "patch-to-chunks"].contains(scenario)
         try f.advertisePreDownload(enableLdiff: oldPatch)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs)
@@ -1887,9 +1887,9 @@ extension GameLibraryTests {
             try cache.save(PreDownloadState(plan: stale))
         }
         let version = ["patch", "chunks"].contains(scenario) ? 3 : 2
-        let patch = ["patch", "chunks-to-patch", "main"].contains(scenario)
+        let patch = ["patch", "chunks-to-patch"].contains(scenario)
         let target = "\(version).0"
-        try f.advertisePreDownload(enableLdiff: patch, target: target, mainTag: scenario == "main" ? "1.1" : "1.0", futureVersion: version)
+        try f.advertisePreDownload(enableLdiff: patch, target: target, futureVersion: version)
         if patch { try f.advertisePatches(tag: target, buildID: "build-\(version)") }
         let info = try await f.library.preDownloadInfo(game)
         #expect(info.state == .available && info.version == target && info.bytes > 0)
@@ -2012,15 +2012,63 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
-    @Test func newCampaignPrunesOldCacheEvenWhenItsMetadataFails() async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload()
+    @Test(arguments: [false, true]) func eligiblePausedCampaignSurvivesIntermediateMain(ldiff: Bool) async throws {
+        let disk = LibraryDisk(), f = try LibraryFixture(disk: disk)
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: ldiff, target: "3.0", mainTag: "2.0", futureVersion: 3)
+        if ldiff { try f.advertisePatches(tag: "3.0", buildID: "build-3") }
+        disk.bytes.withLock { $0 = 0 }
+        await #expect(throws: LauncherError.self) { _ = try await libraryCollect(await f.library.preDownload(game)) }
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        let object = try #require(saved.plan.containers.values.first?.object)
+        let path = try cache.transferPart(object)
+        let url = try #require(object.urls.first)
+        let (_, body) = try await f.cdn.get(url, byteRangeFrom: nil)
+        var data = Data()
+        for try await piece in body { data.append(piece) }
+        try f.fs.writeAtomically(data.prefix(3), to: path)
+        let paused = try await f.library.preDownloadInfo(game, refresh: false)
+        try #require(paused.state == .paused && saved.verified.isEmpty)
+        do {
+            let lease = try await f.store.acquireOperationLease()
+            defer { withExtendedLifetime(lease) {} }
+            #expect(try await f.library.preDownloadInfo(game) == paused)
+        }
+        #expect(try await f.library.preDownloadInfo(game) == paused)
+        #expect(try cache.load() == saved)
+        #expect(try f.fs.size(at: path) == 3)
+        disk.bytes.withLock { $0 = .max }
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.resumePreDownload(game, expectedPlanID: paused.planID))
+        #expect(f.cdn.requestLog.dropFirst(start).contains { $0.path == String(url.path.dropFirst()) && $0.rangeFrom == 3 })
+    }
+
+    @Test func failedOfferPublicationKeepsSupersededCache() async throws {
+        let gate = BranchWriteGate(failingSuffix: "deleting"), f = try LibraryFixture(fileOps: gate)
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
         _ = try await libraryCollect(await f.library.preDownload(game))
-        // Branch discovery succeeds, but the advertised future tag does not
-        // match the available build response. Stale bytes still need pruning.
-        try f.advertisePreDownload(target: "3.0")
-        let info = try await f.library.preDownloadInfo(game)
-        #expect(info.state == .unavailable && !info.canDelete)
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3)
+        await #expect(throws: LauncherError.self) { _ = try await f.library.preDownloadInfo(game) }
+        #expect(try cache.load() == saved)
+        gate.release()
+        #expect(try await f.library.preDownloadInfo(game).state == .available)
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
+    @Test func supersedingManifestOutagePreservesCacheUntilReplacement() async throws {
+        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), old = try #require(try cache.load())
+        let ready = try await f.library.preDownloadInfo(game, refresh: false)
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true, voiceSources: .independent)
+        f.cdn.enqueueFault("manifests/v3-base", .status(503))
+        #expect(try await f.library.preDownloadInfo(game) == ready)
+        #expect(try cache.load() == old)
+        let next = try await f.library.preDownloadInfo(game)
+        #expect(next.version == "3.0" && next.state == .paused && next.downloaded > 0)
     }
 
     @Test func readyCacheSurvivesRefreshWhileMutationLeaseIsBusy() async throws {
