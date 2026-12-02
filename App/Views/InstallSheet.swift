@@ -90,7 +90,7 @@ struct InstallSheet: View {
                 }
                 Section {
                     Picker("When", selection: $later) {
-                        Text("Now").tag(false)
+                        if afterCurrent { Text("After Current").tag(false) } else { Text("Now").tag(false) }
                         Text(verbatim: model.installLaterLabel).tag(true)
                     }
                     .pickerStyle(.segmented)
@@ -143,7 +143,9 @@ struct InstallSheet: View {
             }
         }
         .confirmationDialog("Install in parts?", isPresented: $confirmingParts) {
-            Button("Install in Parts") { if later { schedule(approved: true) } else { start(approved: true) } }
+            Button("Install in Parts") {
+                if later { schedule(approved: true) } else if afterCurrent { queue(approved: true) } else { start(approved: true) }
+            }
         } message: {
             Text("\(game.name) can't be played until the install finishes.")
         }
@@ -233,6 +235,10 @@ struct InstallSheet: View {
             Button("Schedule") { if immediateVerdict == .batchedOnly { confirmingParts = true } else { schedule(approved: false) } }
                 .keyboardShortcut(.defaultAction)
                 .disabled(scheduling || startDate <= Date() || (immediateVerdict != .whole && immediateVerdict != .batchedOnly))
+        } else if afterCurrent {
+            Button("Install After Current") { if immediateVerdict == .batchedOnly { confirmingParts = true } else { queue(approved: false) } }
+                .keyboardShortcut(.defaultAction)
+                .disabled(scheduling || (immediateVerdict != .whole && immediateVerdict != .batchedOnly))
         } else if immediateVerdict == .batchedOnly {
             Button("Install in Parts…") { confirmingParts = true }
                 .keyboardShortcut(.defaultAction)
@@ -258,6 +264,21 @@ struct InstallSheet: View {
             defer { scheduling = false }
             do {
                 try await model.scheduleInstall(game.id, voices: voices, at: location, approved: approved, startDate: startDate)
+                dismiss()
+            } catch { model.show(error) }
+        }
+    }
+
+    /// Another game holds the download slot, so "now" means right after it.
+    private var afterCurrent: Bool { model.canQueueAfterCurrent(game.id) }
+
+    private func queue(approved: Bool) {
+        guard !scheduling, immediateVerdict == .whole || (approved && immediateVerdict == .batchedOnly) else { return }
+        scheduling = true
+        Task {
+            defer { scheduling = false }
+            do {
+                try await model.queueInstallAfterCurrent(game.id, voices: voices, at: location, approved: approved)
                 dismiss()
             } catch { model.show(error) }
         }

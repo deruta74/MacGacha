@@ -377,9 +377,16 @@ struct GameFooter: View {
     private var busyElsewhere: String? {
         if action == .play, model.canPlayAlongsideGameOperation(game.id) { return nil }
         guard model.isGameOperationRunning, state.activity == nil else { return nil }
+        if model.afterCurrentPosition(for: game.id) != nil {
+            return String(localized: "Starts by itself when the downloads ahead of it finish")
+        }
         let other = LauncherGame.all.first { $0.id != game.id && model.games[$0.id]?.activity != nil }
         guard let other, case .working(let phase, _, _, _, _) = model.games[other.id]?.activity else {
             return String(localized: "Another game is busy — this one can start when it finishes")
+        }
+        if phase == .staging, model.canQueueAfterCurrent(game.id) {
+            return String(localized: "\(model.editionDisplayName(other)) is downloading — this one can start right after it",
+                comment: "The argument is another game's name; the button beside it queues this game")
         }
         return phase == .staging
             ? String(localized: "\(model.editionDisplayName(other)) is downloading — pause it to start this one", comment: "The argument is another game's name")
@@ -446,7 +453,13 @@ struct PrimaryActionButton: View {
         case .preparing:
             waiting("Preparing…", spinner: true)
         case .install:
-            prominent("Install") { gameSheet = .install(game.id) }
+            if let position = model.afterCurrentPosition(for: game.id) {
+                queued(position)
+            } else if model.canQueueAfterCurrent(game.id) {
+                prominent("Install After Current", alwaysEnabled: true) { gameSheet = .install(game.id) }
+            } else {
+                prominent("Install") { gameSheet = .install(game.id) }
+            }
         case .resume:
             prominent("Resume") { model.resumeGame(game.id) }
         case .continueInParts:
@@ -454,7 +467,13 @@ struct PrimaryActionButton: View {
         case .finishUninstall:
             prominent("Finish Uninstall") { confirmingUninstall = true }
         case .update(let tag):
-            prominent("Update to \(tag)") { model.updateGame(game.id) }
+            if let position = model.afterCurrentPosition(for: game.id) {
+                queued(position)
+            } else if model.canQueueAfterCurrent(game.id) {
+                prominent("Update After Current", alwaysEnabled: true) { model.queueUpdateAfterCurrent(game.id) }
+            } else {
+                prominent("Update to \(tag)") { model.updateGame(game.id) }
+            }
         case .setUpRuntimes:
             // Runtime downloads don't compete with a game download.
             if case .installing(let item, let step, let total, let fraction) = model.runtimeSetupProgress[game.id] {
@@ -502,6 +521,23 @@ struct PrimaryActionButton: View {
         .help(blocked && !alwaysEnabled
             ? (blockedDuringPlay ? Text("Available after the game closes.") : Text("Wait for the other game's download to finish or pause it"))
             : Text(verbatim: ""))
+    }
+
+    /// Waiting for the running download: its place in line, and a way out of the queue.
+    private func queued(_ position: Int) -> some View {
+        Menu {
+            Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "clock").accessibilityHidden(true)
+                Text("Queued · #\(position)", comment: "Footer button of a game waiting for the current download; the number is its place in line.")
+            }
+            .frame(minWidth: 180, minHeight: labelHeight)
+        }
+        .menuStyle(.button)
+        .launcherGlassButton()
+        .buttonBorderShape(.capsule)
+        .font(.title3)
     }
 
     private func waiting(_ title: LocalizedStringKey, spinner: Bool = false, symbol: String? = nil) -> some View {
@@ -808,7 +844,8 @@ struct GameMenu: View {
         }
         if model.updateQueue.entries.contains(where: { $0.id == game.id }) {
             Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
-        } else {
+        } else if case .updateAvailable = state.status {
+            // For a scheduled download; with another game busy, the footer offers Update After Current instead.
             Button("Queue Update", systemImage: "text.badge.plus") { model.enqueueUpdate(game.id) }
                 .disabled(model.gameRecord(game.id)?.pending != nil || model.gameOperation?.id == game.id)
         }

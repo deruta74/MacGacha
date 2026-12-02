@@ -68,6 +68,15 @@ extension AppModel {
                 ($0.id, $0.id == busy ? downloading : GameState(status: .notInstalled))
             }), region: region)
             model?.gameOperation = GameOperationToken(id: busy, generation: UUID())
+            // `-MacGachaDebugAfterCurrent genshin,starrail` queues those editions behind the busy one, in memory.
+            if let queued = defaults.string(forKey: "MacGachaDebugAfterCurrent"), let preview = model {
+                Task {
+                    for id in queued.split(separator: ",").map(String.init) where id != busy {
+                        try? await preview.queueInstallAfterCurrent(id, voices: [], at: URL(fileURLWithPath: "/tmp/MacGacha-debug"),
+                            approved: true)
+                    }
+                }
+            }
         } else if let name, name.hasPrefix("dependencies") {
             let scenario = defaults.string(forKey: "MacGachaDebugAutoUpdate")
             // The consent case is about the footer, so every game is installed and idle.
