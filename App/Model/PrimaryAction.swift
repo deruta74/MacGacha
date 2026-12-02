@@ -49,6 +49,15 @@ enum PrimaryAction: Sendable, Equatable {
         }
     }
 
+    /// A waiting or held queue entry keeps its own control (place in line, or Retry and Remove), even after
+    /// the game was installed elsewhere or its update withdrawn, so it replaces every action except running work and a live game.
+    var showsHeldQueueEntry: Bool {
+        switch self {
+        case .progress, .preparing, .launching, .playing, .recoveryNeeded: false
+        default: true
+        }
+    }
+
     static func resolve(_ state: GameState, runtimesReady: Bool,
         launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown,
         localRecordKnown: Bool = true) -> Self {

@@ -254,6 +254,14 @@ struct GameFooter: View {
     }
 
     private var statusLine: String {
+        // A held queue entry explains itself first: its button offers Retry or Remove, not the action below.
+        if action.showsHeldQueueEntry, model.heldAfterCurrent(for: game.id) {
+            if let failure = model.queueFailure(for: game.id) {
+                if case .approvalRequired = failure { return String(localized: "Not enough free space to install in one go.") }
+                return failure.userMessage
+            }
+            return String(localized: "Paused — retry when ready.")
+        }
         if case .working(let phase, _, _, _, _) = state.activity, !state.isAutomaticSandboxUpdate {
             switch phase {
             case .committing, .deleting, .cleaningUp: return String(localized: "Finishing up — this can't be paused")
@@ -377,9 +385,16 @@ struct GameFooter: View {
     private var busyElsewhere: String? {
         if action == .play, model.canPlayAlongsideGameOperation(game.id) { return nil }
         guard model.isGameOperationRunning, state.activity == nil else { return nil }
+        if model.afterCurrentPosition(for: game.id) != nil {
+            return String(localized: "Starts by itself when the downloads ahead of it finish")
+        }
         let other = LauncherGame.all.first { $0.id != game.id && model.games[$0.id]?.activity != nil }
         guard let other, case .working(let phase, _, _, _, _) = model.games[other.id]?.activity else {
             return String(localized: "Another game is busy — this one can start when it finishes")
+        }
+        if phase == .staging, model.canQueueAfterCurrent(game.id) {
+            return String(localized: "\(model.editionDisplayName(other)) is downloading — this one can start right after it",
+                comment: "The argument is another game's name; the button beside it queues this game")
         }
         return phase == .staging
             ? String(localized: "\(model.editionDisplayName(other)) is downloading — pause it to start this one", comment: "The argument is another game's name")
@@ -424,6 +439,9 @@ struct PrimaryActionButton: View {
     @Binding var panel: Panel?
     @Binding var gameSheet: GameSheet?
     @Binding var confirmingParts: Bool
+    /// Space approval for a queued After Current job keeps it in the queue, unlike the manual Continue in Parts.
+    @State private var confirmingQueuedParts = false
+    @State private var submittingUpdate = false
     @Binding var confirmingUninstall: Bool
     @Binding var progressHovered: Bool
 
@@ -440,13 +458,27 @@ struct PrimaryActionButton: View {
     }
 
     var body: some View {
+        if action.showsHeldQueueEntry, let position = model.afterCurrentPosition(for: game.id) {
+            queued(position)
+        } else if action.showsHeldQueueEntry, model.heldAfterCurrent(for: game.id) {
+            held
+        } else {
+            actionButton
+        }
+    }
+
+    @ViewBuilder private var actionButton: some View {
         switch action {
         case .progress:
             progress
         case .preparing:
             waiting("Preparing…", spinner: true)
         case .install:
-            prominent("Install") { gameSheet = .install(game.id) }
+            if model.canQueueAfterCurrent(game.id) {
+                prominent("Install After Current", alwaysEnabled: true) { gameSheet = .install(game.id) }
+            } else {
+                prominent("Install") { gameSheet = .install(game.id) }
+            }
         case .resume:
             prominent("Resume") { model.resumeGame(game.id) }
         case .continueInParts:
@@ -454,7 +486,18 @@ struct PrimaryActionButton: View {
         case .finishUninstall:
             prominent("Finish Uninstall") { confirmingUninstall = true }
         case .update(let tag):
-            prominent("Update to \(tag)") { model.updateGame(game.id) }
+            if model.canQueueAfterCurrent(game.id) {
+                prominent("Update After Current", alwaysEnabled: true) {
+                    submittingUpdate = true
+                    Task {
+                        defer { submittingUpdate = false }
+                        do { try await model.queueUpdateAfterCurrent(game.id) } catch { model.show(error) }
+                    }
+                }
+                .disabled(submittingUpdate)
+            } else {
+                prominent("Update to \(tag)") { model.updateGame(game.id) }
+            }
         case .setUpRuntimes:
             // Runtime downloads don't compete with a game download.
             if case .installing(let item, let step, let total, let fraction) = model.runtimeSetupProgress[game.id] {
@@ -502,6 +545,51 @@ struct PrimaryActionButton: View {
         .help(blocked && !alwaysEnabled
             ? (blockedDuringPlay ? Text("Available after the game closes.") : Text("Wait for the other game's download to finish or pause it"))
             : Text(verbatim: ""))
+    }
+
+    /// An After Current entry that couldn't start; the status line above says why.
+    private var held: some View {
+        Menu {
+            if case .approvalRequired = model.queueFailure(for: game.id) {
+                Button("Continue in Parts…", systemImage: "square.stack") { confirmingQueuedParts = true }
+            } else {
+                Button("Retry", systemImage: "arrow.clockwise") { model.retryQueuedUpdate(game.id) }
+            }
+            Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                Text("Held in Queue", comment: "Footer button of a queued game that couldn't start; its menu offers Retry and Remove.")
+            }
+            .frame(minWidth: 180, minHeight: labelHeight)
+        }
+        .menuStyle(.button)
+        .launcherGlassButton()
+        .buttonBorderShape(.capsule)
+        .font(.title3)
+        .confirmationDialog("Continue in parts?", isPresented: $confirmingQueuedParts) {
+            // Stays queued: it runs when its turn comes, also if another game is busy or the Mac is offline now.
+            Button("Continue in Parts") { model.approveQueuedAfterCurrentSpace(game.id) }
+        } message: {
+            Text("Not enough free space to install in one go.")
+        }
+    }
+
+    /// Waiting for the running download: its place in line, and a way out of the queue.
+    private func queued(_ position: Int) -> some View {
+        Menu {
+            Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "clock").accessibilityHidden(true)
+                Text("Queued · #\(position)", comment: "Footer button of a game waiting for the current download; the number is its place in line.")
+            }
+            .frame(minWidth: 180, minHeight: labelHeight)
+        }
+        .menuStyle(.button)
+        .launcherGlassButton()
+        .buttonBorderShape(.capsule)
+        .font(.title3)
     }
 
     private func waiting(_ title: LocalizedStringKey, spinner: Bool = false, symbol: String? = nil) -> some View {
@@ -808,7 +896,8 @@ struct GameMenu: View {
         }
         if model.updateQueue.entries.contains(where: { $0.id == game.id }) {
             Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
-        } else {
+        } else if case .updateAvailable = state.status {
+            // For a scheduled download; with another game busy, the footer offers Update After Current instead.
             Button("Queue Update", systemImage: "text.badge.plus") { model.enqueueUpdate(game.id) }
                 .disabled(model.gameRecord(game.id)?.pending != nil || model.gameOperation?.id == game.id)
         }

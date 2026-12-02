@@ -335,18 +335,18 @@ private struct GameSnapshot: Sendable {
     }
 
     func installGame(_ id: String, voices: Set<String>, at location: URL, approved: Bool) {
+        guard !hasQueuedAfterCurrentInstall(id) else { return }
         if beginGame(id, .install(voices, location, approved)) != nil { cancelScheduledInstall(id) }
     }
     func adoptGame(_ id: String, folder: URL, voices: Set<String>) {
         if beginGame(id, .adopt(folder, voices)) != nil { cancelScheduledInstall(id) }
     }
     func updateGame(_ id: String) {
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .update)
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .update) }
     }
     func resumeGame(_ id: String, expectedPending: PendingOperation? = nil) {
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .resume(false), expectedPending: expectedPending)
+        guard afterCurrentPosition(for: id) == nil else { return }
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .resume(false), expectedPending: expectedPending) }
     }
     func resumeUnplannedDownload(_ initial: PlayUnplannedDownload, for id: String) {
         if case .preDownload = initial.request { restartUnplannedPreDownload(id, initial: initial); return }
@@ -393,9 +393,12 @@ private struct GameSnapshot: Sendable {
         if gameOperation?.id == id { gameTask?.cancel() }
     }
     func approveBatches(_ id: String) {
+        if updateQueue.entries.contains(where: { $0.id == id && $0.afterCurrent }) {
+            approveQueuedAfterCurrentSpace(id)
+            return
+        }
         guard case .needsApproval = games[id]?.activity else { return }
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .resume(true)) // Resume the exact saved plan; never rebuild it.
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .resume(true)) } // Resume the exact saved plan.
     }
     func canMoveGame(_ id: String) -> Bool {
         guard GameDefinition.find(id) != nil, canOperateGameDuringPlay(id, isDownload: false), !isStarting, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
@@ -454,9 +457,10 @@ private struct GameSnapshot: Sendable {
         guard canBeginGameOrRuntimeOperation(reportBusy: !queued), canOperateGameDuringPlay(id, isDownload: isDownload) else { return nil }
         guard GameDefinition.all.contains(where: { $0.id == id }) else { if !queued { show(LauncherError.io("Unknown game")) }; return nil }
         guard gameOperation == nil || (isMoving && gameOperation?.id == id && gameOperation?.isPreDownload == true && gameOperation?.isUninstall == false) else { if !queued { show(LauncherError.busy("another game operation is running")) }; return nil }
-        let quiet = queued && quietDownloads
+        let scheduledQueue = queued && updateQueue.entries.first(where: { $0.id == id })?.afterCurrent != true
+        let quiet = scheduledQueue && quietDownloads
         let token = GameOperationToken(id: id, generation: UUID(), kind: kind, notificationCompletion: notificationCompletion, isVerification: isVerification, isUninstall: isUninstall, isDownload: isDownload, isQueuedUpdate: queued,
-            isScheduledQueueDownload: queued && (updateQueue.scheduled || scheduledInstall(for: id) != nil),
+            isScheduledQueueDownload: scheduledQueue && (updateQueue.scheduled || scheduledInstall(for: id) != nil),
             deliveryProfile: quiet ? .quiet : .standard, quietSpeedLimit: quiet ? quietDownloadSpeedLimit : nil, unplannedDownload: unplannedDownload, isMoving: isMoving, isSandbox: isSandbox, automaticSandboxVersion: automaticSandboxVersion, moveDestination: moveDestination, installPath: installPath)
         cancelPlayDownloadResume(for: id)
         gameOperation = token; gameRevisions[id] = token.generation
@@ -623,12 +627,15 @@ private struct GameSnapshot: Sendable {
             self.lastGameConsumerOutcome = (token, failed || snapshot.error != nil ? .failed : completed ? .completed : .stopped)
             let queueFailure = [failure, snapshot.error, self.gameLocationPauseReasons[id]].compactMap { $0 }
                 .first { $0 != .cancelled }
+            // Volume events cancel the stream, but the drive loss still holds the queue entry.
+            let queuedVolumeFailure = token.isQueuedUpdate &&
+                (queueFailure == .installVolumeUnavailable || self.gameLocationPauseReasons[id] == .installVolumeUnavailable)
             self.releaseGame(token, activity: activity, queueFailure: queueFailure)
             if let completion = notificationCompletion {
                 if completed { self.notify(completion, gameID: id) }
                 else if approval != nil { self.notify(.pausedForSpace, gameID: id) }
                 else if case .insufficientSpace = failure { self.notify(.pausedForSpace, gameID: id) }
-                else if failed { self.notify(.operationFailed, gameID: id) }
+                else if failed || queuedVolumeFailure { self.notify(.operationFailed, gameID: id) }
             }
             if completed, request.refreshCanStartSandbox, self.sandboxFailures[id] == nil {
                 self.startAutomaticSandboxIfEligible(id, status: snapshot.status, offer: snapshot.sandbox)

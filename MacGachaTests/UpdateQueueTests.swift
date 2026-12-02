@@ -11,6 +11,23 @@ import Testing
 @testable import MacGacha
 
 @Suite struct UpdateQueueTests {
+    @Test func discoveryDeadlinesRoundTripAndIgnoreLegacyBatchTimestamp() throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        var queue = UpdateQueue()
+        queue.automaticGames = ["genshin", "zzz"]
+        let data = try JSONEncoder().encode(queue)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["lastDiscovery"] = date.timeIntervalSinceReferenceDate
+        let migrated = try JSONDecoder().decode(UpdateQueue.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(migrated.discoveryDeadline(for: "genshin") == nil)
+        #expect(migrated.automaticGames == queue.automaticGames)
+
+        queue.setDiscoveryDeadline(date, for: "genshin")
+        let reloaded = try JSONDecoder().decode(UpdateQueue.self, from: JSONEncoder().encode(queue))
+        #expect(reloaded.discoveryDeadline(for: "genshin") == date)
+        #expect(reloaded.discoveryDeadline(for: "zzz") == nil)
+    }
+
     @Test func dailyWindowIncludesStartExcludesEndAndWrapsMidnight() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -418,6 +435,29 @@ import Testing
         #expect(await fake.checks.isEmpty)
     }
 
+    @Test func failedDiscoveryRetriesItsEditionWithoutResettingCompletedChecks() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals(), model = fixture(fake, signals: signals)
+        let date = signals.clock.date.withLock { $0 }
+        for id in ["genshin", "zzz"] { await fake.setUpdateCheck(.installed(tag: "1.0"), for: id) }
+        let failingCheck = await fake.blockNextUpdateCheck("zzz", failure: .transport("temporary test failure"))
+        failingCheck.finish()
+        model.saveUpdateQueue {
+            $0.automatic = true
+            $0.automaticGames = ["genshin", "zzz"]
+        }
+        await model.start()
+        try await eventually { model.updateQueue.discoveryDeadline(for: "zzz") != nil }
+        #expect(model.updateQueue.discoveryDeadline(for: "genshin") == date.addingTimeInterval(6 * 3600))
+        #expect(model.updateQueue.discoveryDeadline(for: "zzz") == date.addingTimeInterval(3600))
+        #expect(await fake.checks == ["genshin", "zzz"])
+
+        signals.clock.date.withLock { $0 = date.addingTimeInterval(3600) }
+        model.refreshUpdateQueueEnvironment()
+        try await eventually { model.updateQueue.discoveryDeadline(for: "zzz") == date.addingTimeInterval(7 * 3600) }
+        #expect(await fake.checks == ["genshin", "zzz", "zzz"])
+        #expect(model.queueFailure(for: "zzz") == nil)
+    }
+
     @Test func heldEntryDoesNotBlockLaterUpdate() async throws {
         let fake = QueueGameServices(), model = fixture(fake)
         try await enqueue("genshin", model: model, fake: fake)
@@ -474,14 +514,32 @@ import Testing
         model.pauseGame("genshin"); await model.gameTask?.value
     }
 
-    @Test func automaticDiscoveryRearmsTimerForActiveUpdate() async throws {
-        let fake = QueueGameServices(), model = fixture(fake)
-        model.updateQueue.automatic = true; model.updateQueue.automaticGames = ["genshin"]
-        await model.start(); model.evaluateUpdateQueue()
+    @Test func automaticDiscoveryRearmsAndFiresTimerAfterActiveUpdate() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals(), sleeper = QueueTestSleeper()
+        let model = fixture(fake, signals: signals, sleep: { try await sleeper.sleep($0) })
+        await fake.setUpdateCheck(.installed(tag: "1.0"), for: "zzz")
+        model.updateQueue.automatic = true
+        model.updateQueue.automaticGames = ["genshin", "zzz"]
+        await model.start()
         try await eventually { model.gameOperation?.isQueuedUpdate == true }
-        #expect(model.nextUpdateQueueDelay() <= 30)
-        model.pauseGame("genshin"); await model.gameTask?.value
-        #expect(model.nextUpdateQueueDelay() > 3600)
+        try await eventually { await sleeper.scheduled(.seconds(30), after: 0) }
+        let activeTimer = try #require(model.updateQueueTimer)
+        let armedCount = await sleeper.count()
+        let transfer = try #require(model.gameTask)
+        model.pauseGame("genshin")
+        await transfer.value
+
+        let interval = 6 * 3600
+        try await eventually { await sleeper.scheduled(.seconds(interval), after: armedCount) }
+        #expect(activeTimer.isCancelled)
+        #expect(model.updateQueueTimer != nil)
+        #expect(await fake.checks == ["genshin", "zzz", "genshin"])
+
+        signals.clock.date.withLock { $0 = $0.addingTimeInterval(Double(interval)) }
+        try #require(await sleeper.wake(.seconds(interval), after: armedCount))
+        try await eventually { await fake.checks == ["genshin", "zzz", "genshin", "zzz"] }
+        await model.updateQueueTask?.value
+        await model.stopUpdateQueueForQuit()?.value
     }
 
     @Test func heldPlayContinuationDoesNotBlockNextQueuedGame() async throws {
@@ -514,13 +572,16 @@ import Testing
         model.pauseGame("genshin"); await model.gameTask?.value
     }
 
-    private func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: UpdateQueueStore? = nil,
-        signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil) -> AppModel {
+    func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: (any UpdateQueuePersisting)? = nil,
+        signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil,
+        notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) -> AppModel {
         let clock = signals.clock
         return AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/Queue")),
             services: PreviewRuntimeServices(), defaults: defaults, gameServices: fake,
-            launchPreferences: QueueLaunchPreferences(), eventsNow: { clock.date.withLock { $0 } }, updateQueueStore: store,
-            updateQueuePowerAssertion: power, updateQueueSignals: { (signals.network, signals.onAC, signals.idle) })
+            launchPreferences: QueueLaunchPreferences(), notifications: notifications, notificationIsFrontmost: { false },
+            eventsNow: { clock.date.withLock { $0 } }, eventsSleep: sleep, updateQueueStore: store,
+            updateQueuePowerAssertion: power, updateQueueSignals: { (signals.network && !signals.constrained, signals.onAC, signals.idle, signals.network) })
     }
 
     private func enqueue(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
@@ -536,12 +597,36 @@ import Testing
         }
     }
 
-    private func eventually(_ condition: () async -> Bool) async throws {
+    func eventually(_ condition: () async -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !(await condition()) {
             guard ContinuousClock.now < deadline else { Issue.record("Queue condition timed out"); return }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+}
+
+private actor QueueTestSleeper {
+    private var requests: [(delay: Duration, wake: AsyncStream<Void>.Continuation)] = []
+
+    func sleep(_ delay: Duration) async throws {
+        let signal = AsyncStream<Void>.makeStream()
+        requests.append((delay, signal.continuation))
+        var iterator = signal.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        try Task.checkCancellation()
+    }
+
+    func count() -> Int { requests.count }
+
+    func scheduled(_ delay: Duration, after index: Int) -> Bool {
+        requests.dropFirst(index).contains { $0.delay == delay }
+    }
+
+    func wake(_ delay: Duration, after index: Int) -> Bool {
+        guard let request = requests.dropFirst(index).last(where: { $0.delay == delay }) else { return false }
+        if case .enqueued = request.wake.yield(()) { return true }
+        return false
     }
 }
 
@@ -559,20 +644,29 @@ private struct QueueLaunchPreferences: LaunchPreferencesPersistence {
     func release() { releases += 1 }
 }
 
-private final class QueueWallClock: Sendable {
+final class QueueWallClock: Sendable {
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
 }
 
-@MainActor private final class QueueSignals {
+@MainActor final class QueueSignals {
     let clock = QueueWallClock()
     var network = true
+    var constrained = false
     var onAC: Bool? = true
     var idle: TimeInterval = 3600
 }
 
-private actor QueueGameServices: GameServices {
+actor QueueGameServices: GameServices {
     var calls: [String] = []
     var checks: [String] = []
+    private(set) var deliveredProfiles: [String: DeliveryProfile] = [:]
+    private var deferredPlans: Set<String> = []
+    private var gatedRecords: [String: AsyncStream<Void>] = [:]
+    private(set) var enteredRecordGates: Set<String> = []
+    private var updateChecks: [String: GameStatus] = [:]
+    private var gatedChecks: [String: (AsyncStream<Void>, LauncherError?)] = [:]
+    private var preDownloadDeleteGate: AsyncStream<Void>?
+    private(set) var preDownloadDeletions: [String] = []
     struct InstallCall: Sendable, Equatable {
         let id: String
         let location: URL
@@ -581,6 +675,7 @@ private actor QueueGameServices: GameServices {
     }
     private(set) var installRequests: [InstallCall] = []
     private(set) var resumeApproval: Bool?
+    private(set) var resumeExpectation: GameDeliveryExpectation?
     private let resumed = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var uninstalled: Set<String> = []
     private var records: [String: GameRecord] = [:]
@@ -594,9 +689,53 @@ private actor QueueGameServices: GameServices {
         return .installed(tag: records[id]?.installed?.tag ?? "1.0")
     }
     func checkForUpdate(_ id: String) async throws -> GameStatus {
-        checks.append(id); return .updateAvailable(from: "1.0", to: "2.0")
+        checks.append(id)
+        if let (gate, failure) = gatedChecks.removeValue(forKey: id) {
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+            if let failure { throw failure }
+        }
+        return updateChecks[id] ?? .updateAvailable(from: "1.0", to: "2.0")
     }
+    func blockNextUpdateCheck(_ id: String, failure: LauncherError? = nil) -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        gatedChecks[id] = (gate.stream, failure)
+        return gate.continuation
+    }
+    func blockPreDownloadDeletion() -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        preDownloadDeleteGate = gate.stream
+        return gate.continuation
+    }
+
+    func deletePreDownload(_ id: String) async throws {
+        preDownloadDeletions.append(id)
+        if let gate = preDownloadDeleteGate {
+            preDownloadDeleteGate = nil
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
+    }
+
+    func blockNextRecord(_ id: String) -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        gatedRecords[id] = gate.stream
+        return gate.continuation
+    }
+
     func record(_ id: String) async throws -> GameRecord? {
+        if let gate = gatedRecords.removeValue(forKey: id) {
+            enteredRecordGates.insert(id)
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
+        return try recordLocally(id)
+    }
+
+    private func recordLocally(_ id: String) throws -> GameRecord? {
         if let record = records[id] { return record }
         if uninstalled.contains(id) { return nil }
         let record = GameRecord(installPath: URL(fileURLWithPath: "/inert/\(id)"), ownership: .created,
@@ -604,6 +743,13 @@ private actor QueueGameServices: GameServices {
             installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: UInt64(records.count + 1)))
         records[id] = record; return record
     }
+    func setUpdateCheck(_ status: GameStatus, for id: String) { updateChecks[id] = status }
+
+    func makeInstalled(_ id: String) throws {
+        uninstalled.remove(id)
+        _ = try recordLocally(id)
+    }
+
     func makeUninstalled(_ id: String) {
         uninstalled.insert(id)
         records[id] = nil
@@ -630,19 +776,33 @@ private actor QueueGameServices: GameServices {
         records[id]?.pending = nil
         streams[id]?.yield(.phase(.completed)); streams[id]?.finish(); streams[id] = nil
     }
+    func deferNextUpdatePlan(_ id: String) { deferredPlans.insert(id) }
+
     func update(_ id: String, approved: Bool) async -> GameEventStream {
         await update(id, approved: approved, profile: .standard, expectation: nil)
     }
     func update(_ id: String, approved: Bool, profile: DeliveryProfile,
         expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("update:\(id)")
+        deliveredProfiles[id] = profile
+        if deferredPlans.remove(id) != nil {
+            let pair = GameEventStream.makeStream()
+            streams[id] = pair.continuation
+            return pair.stream
+        }
         await makePending(id)
         records[id]?.deliveryQueueOwner = expectation?.queueOwner
         return stream(id)
     }
     func resume(_ id: String, approved: Bool) async -> GameEventStream {
+        await resume(id, approved: approved, profile: .standard, expectation: nil)
+    }
+    func resume(_ id: String, approved: Bool, profile: DeliveryProfile,
+        expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("resume:\(id)")
+        deliveredProfiles[id] = profile
         resumeApproval = approved
+        resumeExpectation = expectation
         let result = stream(id)
         resumed.continuation.yield(())
         return result
@@ -664,6 +824,7 @@ private actor QueueGameServices: GameServices {
     func install(_ id: String, voices: Set<String>, at location: URL, approved: Bool,
         profile: DeliveryProfile, expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("install:\(id)")
+        deliveredProfiles[id] = profile
         installRequests.append(.init(id: id, location: location, voices: voices, approved: approved))
         await publishInstallPlan(id, location: location, owner: expectation?.queueOwner)
         return stream(id)

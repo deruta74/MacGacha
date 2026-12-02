@@ -7,7 +7,9 @@ import Network
 
 /// Observes system policy only while the scheduler has work. No global input monitor or event tap.
 @MainActor final class UpdateQueueEnvironment {
-    private(set) var permitsNetwork = false
+    private(set) var networkAvailable = false
+    private var networkConstrained = false
+    var permitsNetwork: Bool { Self.permitsTransfer(available: networkAvailable, constrained: networkConstrained) }
     private(set) var onAC: Bool?
     private var pathMonitor: NWPathMonitor?
     private var powerSource: CFRunLoopSource?
@@ -57,7 +59,7 @@ import Network
             MainActor.assumeIsolated {
                 guard let self, self.pathMonitor != nil else { return }
                 self.pathMonitor?.cancel()
-                self.permitsNetwork = false
+                self.networkAvailable = false
                 self.observePath()
                 self.updatePower()
                 self.onChange?()
@@ -69,10 +71,12 @@ import Network
         let monitor = NWPathMonitor()
         pathMonitor = monitor
         monitor.pathUpdateHandler = { [weak self, weak monitor] path in
-            let allowed = Self.permitsTransfer(available: path.status == .satisfied, constrained: path.isConstrained)
+            let available = path.status == .satisfied
+            let constrained = path.isConstrained
             DispatchQueue.main.async {
                 guard let self, let monitor, self.pathMonitor === monitor else { return }
-                self.permitsNetwork = allowed
+                self.networkAvailable = available
+                self.networkConstrained = constrained
                 self.onChange?()
             }
         }
@@ -98,7 +102,8 @@ import Network
         wakeObserver = nil
         for observer in clockObservers { NotificationCenter.default.removeObserver(observer) }
         clockObservers.removeAll()
-        permitsNetwork = false
+        networkAvailable = false
+        networkConstrained = false
         onAC = nil
     }
 

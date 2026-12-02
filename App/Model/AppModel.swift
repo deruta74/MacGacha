@@ -134,6 +134,7 @@ final class AppModel {
     @ObservationIgnored var automaticSandboxYieldingToPlay: UUID?
     var pausedDownloadForPlay: PlayPausedDownload?
     var isResumingPlayDownload = false
+    var pausingDownloadForPlay: GameOperationToken?
     @ObservationIgnored var playDownloadPauseTask: Task<Void, Never>?
     @ObservationIgnored var playDownloadResumeWatchID: UUID?
     @ObservationIgnored var playDownloadResumeInvalidations: [String: UUID] = [:]
@@ -151,6 +152,7 @@ final class AppModel {
     @ObservationIgnored let notificationReveal: @MainActor () -> Void
     @ObservationIgnored let notificationSettings: @MainActor () -> Void
     @ObservationIgnored var notificationTask: Task<Void, Never>?
+    @ObservationIgnored var notificationTaskID: UUID?
     @ObservationIgnored var notificationActivationTask: Task<Void, Never>?
     private(set) var launcherRevealed = false
     private(set) var artCacheStates: [Region: ArtCacheState] = [:]
@@ -224,26 +226,31 @@ final class AppModel {
     var gameMoveRecoveryReservation = false
     var updateQueue = UpdateQueue()
     var updateQueueFailures: [String: UpdateQueueFailure] = [:]
+    var updateQueueRemovalFailures: [String: LauncherError] = [:]
     var updateQueuePersistenceFailure: LauncherError?
     var isKeepingMacAwakeForQueue = false
     @ObservationIgnored var updateQueueAssertionGame: String?
     @ObservationIgnored let updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)?
     @ObservationIgnored var updateQueueLoaded = false
-    @ObservationIgnored let updateQueueStore: UpdateQueueStore?
+    @ObservationIgnored let updateQueueStore: (any UpdateQueuePersisting)?
     @ObservationIgnored let updateQueueLog: EventLog?
     @ObservationIgnored var updateQueueWriteTask: Task<Void, Never>?
     @ObservationIgnored var updateQueueWriteRevision: UUID?
+    @ObservationIgnored var updateQueueLastSaved: UpdateQueue?
+    @ObservationIgnored var updateQueueEnqueueWriteFailures: [UUID: LauncherError] = [:]
+    var updateQueuePendingRemovals: Set<String> = []
     @ObservationIgnored var updateQueueShuttingDown = false
     var updateQueueNetworkAllowed = false
+    var updateQueueNetworkAvailable = false
     var updateQueueOnAC: Bool?
     var updateQueueIdleSeconds: TimeInterval = 0
     var updateQueueObservedDate: Date?
-    @ObservationIgnored var updateQueueUncommittedInstalls: Set<String> = []
+    var updateQueueUncommittedEntries: [String: PendingOperation.Kind] = [:]
     @ObservationIgnored let updateQueueEnvironment = UpdateQueueEnvironment()
-    @ObservationIgnored let updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))?
+    @ObservationIgnored let updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))?
     @ObservationIgnored var updateQueueTimer: Task<Void, Never>?
     @ObservationIgnored var updateQueueTask: Task<Void, Never>?
-    @ObservationIgnored var updateQueueTaskIsAutomatic = false
+    @ObservationIgnored var updateQueuePreparingEntry: UpdateQueue.Entry?
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
@@ -414,9 +421,9 @@ final class AppModel {
         terminateAfterLanguageRestart: @escaping @MainActor () -> Void = {},
         launchArguments: [String] = ProcessInfo.processInfo.arguments,
         prefixResetter: (any WinePrefixResetting)? = nil,
-        updateQueueStore: UpdateQueueStore? = nil, updateQueueLog: EventLog? = nil,
+        updateQueueStore: (any UpdateQueuePersisting)? = nil, updateQueueLog: EventLog? = nil,
         updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)? = nil,
-        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval))? = nil,
+        updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))? = nil,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.operatingSystemVersion = operatingSystemVersion
         self.updateQueuePowerAssertion = updateQueuePowerAssertion
