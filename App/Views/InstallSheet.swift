@@ -42,7 +42,10 @@ struct InstallSheet: View {
     private var verdict: SpaceVerdict? { estimate.map(SpaceVerdict.of) }
     private var immediateVerdict: SpaceVerdict? { estimate.map(SpaceVerdict.immediate) }
     /// Another game's operation holds the one slot; starting here would only fail as busy.
-    private var blocked: Bool { model.isGameOperationRunning || !model.canOperateGameDuringPlay(game.id, isDownload: true) }
+    private var blocked: Bool {
+        scheduling || model.hasQueuedAfterCurrentInstall(game.id) ||
+            model.isGameOperationRunning || !model.canOperateGameDuringPlay(game.id, isDownload: true)
+    }
     private var adoptionBlocked: Bool { model.isGameOperationRunning || !model.canOperateGameDuringPlay(game.id, isDownload: false) }
     private var displayPath: String {
         let path = location.path(percentEncoded: false)

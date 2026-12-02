@@ -63,7 +63,7 @@ import GameLibrary
 
     func canQueueAfterCurrent(_ id: String) -> Bool {
         guard canEditUpdateQueue, canEnqueueAfterCurrent(id) else { return false }
-        return gameOperation != nil || hasPendingQueueEntries
+        return gameOperation != nil || nextAfterCurrent != nil
     }
 
     private func canEnqueueAfterCurrent(_ id: String) -> Bool {
@@ -87,9 +87,28 @@ import GameLibrary
         saveUpdateQueue { $0.entries.append(.init(id: id, source: source, ownershipID: UUID(), afterCurrent: true)) }
     }
 
+    /// Priority order before per-entry gates. Gated and held rows stay visible.
+    var updateQueueEntriesInRunOrder: [UpdateQueue.Entry] {
+        updateQueue.entries.filter(\.afterCurrent) + updateQueue.entries.filter { !$0.afterCurrent }
+    }
+
+    private var nextAfterCurrent: UpdateQueue.Entry? {
+        updateQueue.entries.first { $0.afterCurrent && !$0.paused }
+    }
+
     func afterCurrentPosition(for id: String) -> Int? {
-        updateQueue.entries.filter { $0.afterCurrent && !$0.paused && $0.id != gameOperation?.id }
-            .firstIndex(where: { $0.id == id }).map { $0 + 1 }
+        // A saved pending plan is still waiting when its queue row is not held or running.
+        updateQueue.entries.lazy.filter { $0.afterCurrent && !$0.paused && $0.id != self.gameOperation?.id }
+            .enumerated().first(where: { $0.element.id == id }).map { $0.offset + 1 }
+    }
+
+    func heldAfterCurrent(for id: String) -> Bool {
+        updateQueue.entries.contains { $0.id == id && $0.afterCurrent && $0.paused }
+    }
+
+    func hasQueuedAfterCurrentInstall(_ id: String) -> Bool {
+        updateQueueUncommittedInstalls.contains(id) ||
+            updateQueue.entries.contains { $0.id == id && $0.afterCurrent && $0.plannedInstall != nil }
     }
 
     private func enqueueInstall(_ id: String, voices: Set<String>, at location: URL, approved: Bool,
@@ -109,12 +128,11 @@ import GameLibrary
             updateQueueUncommittedInstalls.remove(id)
             refreshUpdateQueueEnvironment()
         }
-        saveUpdateQueue { $0.entries.append(.init(id: id, ownershipID: owner, plannedInstall: request, afterCurrent: afterCurrent)) }
-        await flushUpdateQueueWrites()
-        if let updateQueuePersistenceFailure {
-            updateQueue.entries.removeAll { $0.ownershipID == owner }
-            throw updateQueuePersistenceFailure
+        let write = editUpdateQueue(committingInstall: owner) {
+            $0.entries.append(.init(id: id, ownershipID: owner, plannedInstall: request, afterCurrent: afterCurrent))
         }
+        await write?.value
+        if let failure = updateQueueInstallWriteFailures.removeValue(forKey: owner) { throw failure }
     }
 
     func cancelScheduledInstall(_ id: String) {
@@ -179,7 +197,11 @@ import GameLibrary
     }
 
     func saveUpdateQueue(_ edit: (inout UpdateQueue) -> Void) {
-        guard canEditUpdateQueue else { return }
+        _ = editUpdateQueue(edit)
+    }
+
+    private func editUpdateQueue(committingInstall: UUID? = nil, _ edit: (inout UpdateQueue) -> Void) -> Task<Void, Never>? {
+        guard canEditUpdateQueue else { return nil }
         let wasAutomatic = updateQueue.automatic, previousGames = updateQueue.automaticGames
         edit(&updateQueue)
         if updateQueue.automatic && (!wasAutomatic || updateQueue.automaticGames != previousGames) { updateQueue.lastDiscovery = nil }
@@ -189,10 +211,11 @@ import GameLibrary
             updateQueueFailures[id] = nil
             if pausedDownloadForPlay?.token.id == id, pausedDownloadForPlay?.token.isQueuedUpdate == true { cancelPlayDownloadResume(for: id) }
         }
-        persistUpdateQueue()
+        let write = persistUpdateQueue(committingInstall: committingInstall)
         updateQueueTimer?.cancel(); updateQueueTimer = nil
         startUpdateQueueMonitoring()
         evaluateUpdateQueue()
+        return write
     }
 
     func enqueueUpdate(_ id: String) {
@@ -214,14 +237,19 @@ import GameLibrary
         }
     }
 
-    func moveQueuedUpdate(_ id: String, before target: String) {
+    @discardableResult
+    func moveQueuedUpdate(_ id: String, before target: String) -> Bool {
+        let scheduled = updateQueue.entries.filter { !$0.afterCurrent }
+        guard canEditUpdateQueue,
+            let from = scheduled.firstIndex(where: { $0.id == id }),
+            let to = scheduled.firstIndex(where: { $0.id == target }),
+            from != to, from + 1 != to else { return false }
         saveUpdateQueue { queue in
-            guard id != target, let from = queue.entries.firstIndex(where: { $0.id == id }),
-                !queue.entries[from].afterCurrent,
-                queue.entries.contains(where: { $0.id == target }) else { return }
+            guard let from = queue.entries.firstIndex(where: { $0.id == id }) else { return }
             let entry = queue.entries.remove(at: from)
             if let to = queue.entries.firstIndex(where: { $0.id == target }) { queue.entries.insert(entry, at: to) }
         }
+        return true
     }
 
     var updateQueueWaitingReason: String? { updateQueueWaiting?.userMessage }
@@ -254,13 +282,21 @@ import GameLibrary
 
     private var queueIdleThreshold: TimeInterval { Double(max(1, updateQueue.idleMinutes)) * 60 }
 
+    private func scheduledMoveIndices(_ id: String, offset: Int) -> (from: Int, to: Int)? {
+        guard canEditUpdateQueue, offset != 0 else { return nil }
+        let scheduled = updateQueue.entries.indices.filter { !updateQueue.entries[$0].afterCurrent }
+        guard let index = scheduled.firstIndex(where: { updateQueue.entries[$0].id == id }),
+            (-index..<(scheduled.count - index)).contains(offset) else { return nil }
+        return (scheduled[index], scheduled[index + offset])
+    }
+
+    func canMoveQueuedUpdate(_ id: String, offset: Int) -> Bool {
+        scheduledMoveIndices(id, offset: offset) != nil
+    }
+
     func moveQueuedUpdate(_ id: String, by offset: Int) {
-        saveUpdateQueue { queue in
-            let scheduled = queue.entries.indices.filter { !queue.entries[$0].afterCurrent }
-            guard let index = scheduled.firstIndex(where: { queue.entries[$0].id == id }),
-                scheduled.indices.contains(index + offset) else { return }
-            queue.entries.swapAt(scheduled[index], scheduled[index + offset])
-        }
+        guard let indices = scheduledMoveIndices(id, offset: offset) else { return }
+        saveUpdateQueue { $0.entries.swapAt(indices.from, indices.to) }
     }
 
     func retryQueuedUpdate(_ id: String, approved: Bool = false) {
@@ -289,6 +325,7 @@ import GameLibrary
         let legacy = defaults?.data(forKey: UpdateQueueStore.legacyKey)
         do {
             let loaded = try await BlockingIO.run { try store.load(migrating: legacy) }
+            updateQueueLastSaved = loaded
             updateQueue = loaded
             defaults?.removeObject(forKey: UpdateQueueStore.legacyKey)
         } catch {
@@ -296,22 +333,33 @@ import GameLibrary
         }
     }
 
-    func persistUpdateQueue() {
-        guard let store = updateQueueStore else { return }
-        let snapshot = updateQueue, previous = updateQueueWriteTask, revision = UUID()
+    @discardableResult
+    func persistUpdateQueue(committingInstall owner: UUID? = nil) -> Task<Void, Never>? {
+        guard let store = updateQueueStore else { return nil }
+        let previous = updateQueueWriteTask, revision = UUID()
         updateQueueWriteRevision = revision
-        updateQueueWriteTask = Task { [weak self] in
+        let write = Task { [weak self] in
             await previous?.value
-            guard let self, self.updateQueueWriteRevision == revision else { return }
+            guard let self, owner != nil || self.updateQueueWriteRevision == revision else { return }
+            // Capture after the preceding write settled. A rejected install must not
+            // be carried into a successor snapshot that was queued while it saved.
+            let snapshot = self.updateQueue
             do {
                 try await BlockingIO.run { try store.save(snapshot) }
+                self.updateQueueLastSaved = snapshot
                 if self.updateQueueWriteRevision == revision { self.updateQueuePersistenceFailure = nil }
                 self.defaults?.removeObject(forKey: UpdateQueueStore.legacyKey)
             } catch {
+                if let owner, self.updateQueueLastSaved?.entries.contains(where: { $0.ownershipID == owner }) != true {
+                    self.updateQueueInstallWriteFailures[owner] = launcherError(error)
+                    self.updateQueue.entries.removeAll { $0.ownershipID == owner }
+                }
                 if self.updateQueueWriteRevision == revision { self.reportUpdateQueuePersistenceFailure(error) }
             }
             if self.updateQueueWriteRevision == revision { self.updateQueueWriteTask = nil }
         }
+        updateQueueWriteTask = write
+        return write
     }
 
     func flushUpdateQueueWrites() async {
@@ -417,12 +465,26 @@ import GameLibrary
     func queuedPlayContinuationPermitted(_ token: GameOperationToken) -> Bool {
         guard token.isQueuedUpdate else { return true }
         guard let entry = updateQueue.entries.first(where: { $0.id == token.id }), !entry.paused else { return false }
-        return !afterCurrentPrecedesContinuation(entry) &&
+        return !olderAfterCurrentPrecedesContinuation(entry) &&
             (!entry.automatic || updateQueue.automaticGames.contains(entry.id)) && queueEnvironmentPermits(entry)
     }
 
-    private func afterCurrentPrecedesContinuation(_ entry: UpdateQueue.Entry) -> Bool {
-        !entry.afterCurrent && nextQueuedUpdate?.afterCurrent == true
+    private func olderAfterCurrentPrecedesContinuation(_ entry: UpdateQueue.Entry) -> Bool {
+        guard entry.afterCurrent, let first = nextAfterCurrent else { return false }
+        return first.id != entry.id
+    }
+
+    private func playContinuationHasPriority(_ saved: PlayPausedDownload) -> Bool {
+        guard saved.token.isQueuedUpdate else { return true }
+        guard let entry = updateQueue.entries.first(where: { $0.id == saved.token.id && !$0.paused }) else { return false }
+        // A disabled scheduled queue cannot reserve the slot against After Current.
+        if !entry.afterCurrent, !updateQueue.enabled, nextAfterCurrent != nil { return false }
+        return !olderAfterCurrentPrecedesContinuation(entry)
+    }
+
+    private var playContinuationBlocksQueueStart: Bool {
+        pausingDownloadForPlay != nil || isResumingPlayDownload ||
+            (pausedDownloadForPlay.map(playContinuationHasPriority) ?? false)
     }
 
     func evaluateUpdateQueue() {
@@ -435,12 +497,17 @@ import GameLibrary
         updateQueueObservedDate = eventsNow()
         refreshQueuePowerAssertion()
         watchUpdateQueueReservations()
-        if let preparation = updateQueueTask,
-            !queueCanContinue(updateQueuePreparingEntry) ||
-                (updateQueuePreparingEntry?.afterCurrent != true && nextQueuedUpdate?.afterCurrent == true) {
+        if let preparation = updateQueueTask {
+            let permitted = queueCanContinue(updateQueuePreparingEntry)
+            let preemptedByAfterCurrent = updateQueuePreparingEntry?.afterCurrent != true && nextAfterCurrent != nil
             // A queued transfer that already owns the slot can finish. Lower-priority
             // preparation and discovery do not own it and must yield.
-            preparation.cancel()
+            if !permitted || preemptedByAfterCurrent || playContinuationBlocksQueueStart {
+                if preemptedByAfterCurrent, updateQueuePreparingEntry == nil, !preparation.isCancelled {
+                    updateQueueDiscoveryPreempted = true
+                }
+                preparation.cancel()
+            }
         }
         if let token = gameOperation, token.isQueuedUpdate {
             let entry = updateQueue.entries.first { $0.id == token.id }
@@ -453,17 +520,14 @@ import GameLibrary
             !storageCleanupInProgress, prefixResetGame == nil, !gameMoveRecoveryReservation,
             runtimeCatalogMutationID == nil, !isRuntimeOperationRunning,
             launchStartupError == nil else { return }
-        if let saved = pausedDownloadForPlay, saved.token.isQueuedUpdate {
-            if let entry = updateQueue.entries.first(where: { $0.id == saved.token.id && !$0.paused }) {
-                if !afterCurrentPrecedesContinuation(entry) {
-                    if queuedPlayContinuationPermitted(saved.token) { resumeDownloadAfterPlayIfPossible() }
-                    return
-                }
-            } else {
-                // Batch approval may race Play's pause. Keep the entry's exact
-                // saved plan, but do not let its held continuation block others.
-                cancelPlayDownloadResume(for: saved.token.id)
-            }
+        if let saved = pausedDownloadForPlay, saved.token.isQueuedUpdate,
+            !updateQueue.entries.contains(where: { $0.id == saved.token.id && !$0.paused }) {
+            // A held row keeps its durable plan, but cannot block other work.
+            cancelPlayDownloadResume(for: saved.token.id)
+        }
+        if playContinuationBlocksQueueStart {
+            resumeDownloadAfterPlayIfPossible()
+            return
         }
         if let entry = nextQueuedUpdate {
             guard !updateQueueUncommittedInstalls.contains(entry.id), queueEnvironmentPermits(entry),
@@ -496,7 +560,9 @@ import GameLibrary
             await flushUpdateQueueWrites()
             try Task.checkCancellation()
             guard queueEntryCanStart(entry) else { return }
-            if let updateQueuePersistenceFailure { throw updateQueuePersistenceFailure }
+            if updateQueueStore != nil, updateQueueLastSaved?.entries.contains(entry) != true {
+                throw updateQueuePersistenceFailure ?? LauncherError.io("Queue entry is not saved")
+            }
 
             try await gameServices.waitUntilIdle(entry.id)
             let record = try await gameServices.record(entry.id)
@@ -534,12 +600,8 @@ import GameLibrary
             let status = try await gameServices.checkForUpdate(entry.id)
             try Task.checkCancellation()
             guard queueEntryCanStart(entry) else { return }
-            switch status {
-            case .updateAvailable: beginQueuedGame(entry.id, initial: .init(request: .update, record: record))
-            case .installed where entry.afterCurrent: holdQueuedUpdate(entry.id, failure: .installationChanged)
-            case .installed: removeQueuedUpdate(entry.id)
-            case .locationUnavailable: holdQueuedUpdate(entry.id, failure: .operation(.installVolumeUnavailable))
-            default: holdQueuedUpdate(entry.id, failure: .installationChanged)
+            if queuedUpdateCanStart(entry, status: status) {
+                beginQueuedGame(entry.id, initial: .init(request: .update, record: record))
             }
         } catch {
             if !Task.isCancelled, queueEntryCanStart(entry) {
@@ -550,8 +612,20 @@ import GameLibrary
 
     private func queueEntryCanStart(_ entry: UpdateQueue.Entry) -> Bool {
         nextQueuedUpdate == entry && gameOperation == nil && !isRuntimeOperationRunning &&
+            !playContinuationBlocksQueueStart &&
             !updateQueueUncommittedInstalls.contains(entry.id) && queueEnvironmentPermits(entry) &&
             canBeginGameOrRuntimeOperation(reportBusy: false) && canOperateGameDuringPlay(entry.id, isDownload: true)
+    }
+
+    /// Fresh metadata decides both ordinary queue starts and unresolved Play resumptions.
+    func queuedUpdateCanStart(_ entry: UpdateQueue.Entry, status: GameStatus) -> Bool {
+        switch status {
+        case .updateAvailable: return true
+        case .installed where !entry.afterCurrent: removeQueuedUpdate(entry.id)
+        case .locationUnavailable: holdQueuedUpdate(entry.id, failure: .operation(.installVolumeUnavailable))
+        default: holdQueuedUpdate(entry.id, failure: .installationChanged)
+        }
+        return false
     }
 
     func recordQueueFailure(_ id: String, _ failure: UpdateQueueFailure) {
@@ -598,7 +672,7 @@ import GameLibrary
 
     private var nextQueuedUpdate: UpdateQueue.Entry? {
         // Keep an in-flight install save at the head until it becomes durable.
-        if let after = updateQueue.entries.first(where: { $0.afterCurrent && !$0.paused }) { return after }
+        if let after = nextAfterCurrent { return after }
         let date = eventsNow()
         return updateQueue.entries.first { entry in
             !entry.paused && !updateQueueUncommittedInstalls.contains(entry.id) && (entry.plannedInstall.map { $0.startDate <= date } ?? updateQueue.isInsideDailyWindow(at: date))
@@ -614,6 +688,7 @@ import GameLibrary
             _ = languageRestart; _ = storageCleanupInProgress; _ = prefixResetGame
             _ = gameMoveRecoveryReservation; _ = runtimeCatalogMutationID; _ = isRuntimeOperationRunning
             _ = globalLaunchSettings; _ = updater.isInstallingUpdate; _ = gameUpdateCheck
+            _ = pausedDownloadForPlay; _ = pausingDownloadForPlay; _ = isResumingPlayDownload
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.updateQueueWatchID == generation else { return }
@@ -660,11 +735,17 @@ import GameLibrary
             queueEnvironmentPermits(nil),
             updateQueue.lastDiscovery.map({ eventsNow().timeIntervalSince($0) >= 6 * 3600 }) ?? true else { return }
         let chosen = updateQueue.automaticGames
-        updateQueue.lastDiscovery = eventsNow(); persistUpdateQueue()
+        let discoveryDate = eventsNow()
+        updateQueueDiscoveryPreempted = false
+        updateQueue.lastDiscovery = discoveryDate; persistUpdateQueue()
         updateQueueTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if Task.isCancelled { self.updateQueue.lastDiscovery = nil; self.persistUpdateQueue() }
+                if Task.isCancelled, !self.updateQueueDiscoveryPreempted, self.updateQueue.lastDiscovery == discoveryDate {
+                    self.updateQueue.lastDiscovery = nil
+                    self.persistUpdateQueue()
+                }
+                self.updateQueueDiscoveryPreempted = false
                 self.updateQueueTask = nil; self.refreshUpdateQueueEnvironment()
             }
             for game in GameDefinition.all where chosen.contains(game.id) {

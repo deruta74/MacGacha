@@ -55,6 +55,10 @@ struct PlayPausedDownload {
     }
 
     func pauseDownloadForPlay(_ token: GameOperationToken) async throws {
+        pausingDownloadForPlay = token
+        defer {
+            if pausingDownloadForPlay == token { pausingDownloadForPlay = nil }
+        }
         let intent = playDownloadResumeInvalidations[token.id]
         let outcome = try await stopGameOperation(token)
         guard playDownloadResumeInvalidations[token.id] == intent else { return }
@@ -107,6 +111,15 @@ struct PlayPausedDownload {
                         let current = try await self.gameServices.preDownloadInfo(saved.token.id, refresh: false)
                         guard self.canResumePlayDownload(saved) else { self.watchPlayDownloadResume(saved); return }
                         guard current == offer else { self.discardPlayDownloadResume(saved); return }
+                    }
+                    if saved.token.isQueuedUpdate, case .update = initial.request {
+                        let status = try await self.gameServices.checkForUpdate(saved.token.id)
+                        guard self.canResumePlayDownload(saved) else { self.watchPlayDownloadResume(saved); return }
+                        guard let entry = self.updateQueue.entries.first(where: { $0.id == saved.token.id }),
+                            self.queuedUpdateCanStart(entry, status: status) else {
+                            self.discardPlayDownloadResume(saved)
+                            return
+                        }
                     }
                     self.setGameRecord(saved.token.id, record)
                     if saved.token.isQueuedUpdate { self.beginQueuedGame(saved.token.id, initial: initial) }

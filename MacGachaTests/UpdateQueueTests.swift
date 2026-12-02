@@ -514,7 +514,7 @@ import Testing
         model.pauseGame("genshin"); await model.gameTask?.value
     }
 
-    func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: UpdateQueueStore? = nil,
+    func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: (any UpdateQueuePersisting)? = nil,
         signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil) -> AppModel {
         let clock = signals.clock
         return AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/Queue")),
@@ -574,6 +574,10 @@ final class QueueWallClock: Sendable {
 actor QueueGameServices: GameServices {
     var calls: [String] = []
     var checks: [String] = []
+    private(set) var deliveredProfiles: [String: DeliveryProfile] = [:]
+    private var deferredPlans: Set<String> = []
+    private var gatedRecords: [String: AsyncStream<Void>] = [:]
+    private(set) var enteredRecordGates: Set<String> = []
     private var updateChecks: [String: GameStatus] = [:]
     private var gatedChecks: [String: AsyncStream<Void>] = [:]
     struct InstallCall: Sendable, Equatable {
@@ -610,7 +614,21 @@ actor QueueGameServices: GameServices {
         gatedChecks[id] = gate.stream
         return gate.continuation
     }
-    func record(_ id: String) async throws -> GameRecord? { try recordLocally(id) }
+    func blockNextRecord(_ id: String) -> AsyncStream<Void>.Continuation {
+        let gate = AsyncStream<Void>.makeStream()
+        gatedRecords[id] = gate.stream
+        return gate.continuation
+    }
+
+    func record(_ id: String) async throws -> GameRecord? {
+        if let gate = gatedRecords.removeValue(forKey: id) {
+            enteredRecordGates.insert(id)
+            var iterator = gate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
+        return try recordLocally(id)
+    }
 
     private func recordLocally(_ id: String) throws -> GameRecord? {
         if let record = records[id] { return record }
@@ -653,18 +671,31 @@ actor QueueGameServices: GameServices {
         records[id]?.pending = nil
         streams[id]?.yield(.phase(.completed)); streams[id]?.finish(); streams[id] = nil
     }
+    func deferNextUpdatePlan(_ id: String) { deferredPlans.insert(id) }
+
     func update(_ id: String, approved: Bool) async -> GameEventStream {
         await update(id, approved: approved, profile: .standard, expectation: nil)
     }
     func update(_ id: String, approved: Bool, profile: DeliveryProfile,
         expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("update:\(id)")
+        deliveredProfiles[id] = profile
+        if deferredPlans.remove(id) != nil {
+            let pair = GameEventStream.makeStream()
+            streams[id] = pair.continuation
+            return pair.stream
+        }
         await makePending(id)
         records[id]?.deliveryQueueOwner = expectation?.queueOwner
         return stream(id)
     }
     func resume(_ id: String, approved: Bool) async -> GameEventStream {
+        await resume(id, approved: approved, profile: .standard, expectation: nil)
+    }
+    func resume(_ id: String, approved: Bool, profile: DeliveryProfile,
+        expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("resume:\(id)")
+        deliveredProfiles[id] = profile
         resumeApproval = approved
         let result = stream(id)
         resumed.continuation.yield(())
@@ -687,6 +718,7 @@ actor QueueGameServices: GameServices {
     func install(_ id: String, voices: Set<String>, at location: URL, approved: Bool,
         profile: DeliveryProfile, expectation: GameDeliveryExpectation?) async -> GameEventStream {
         calls.append("install:\(id)")
+        deliveredProfiles[id] = profile
         installRequests.append(.init(id: id, location: location, voices: voices, approved: approved))
         await publishInstallPlan(id, location: location, owner: expectation?.queueOwner)
         return stream(id)

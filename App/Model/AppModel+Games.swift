@@ -335,6 +335,7 @@ private struct GameSnapshot: Sendable {
     }
 
     func installGame(_ id: String, voices: Set<String>, at location: URL, approved: Bool) {
+        guard !hasQueuedAfterCurrentInstall(id) else { return }
         if beginGame(id, .install(voices, location, approved)) != nil { cancelScheduledInstall(id) }
     }
     func adoptGame(_ id: String, folder: URL, voices: Set<String>) {
@@ -345,6 +346,7 @@ private struct GameSnapshot: Sendable {
         beginGame(id, .update)
     }
     func resumeGame(_ id: String, expectedPending: PendingOperation? = nil) {
+        guard afterCurrentPosition(for: id) == nil else { return }
         if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
         beginGame(id, .resume(false), expectedPending: expectedPending)
     }

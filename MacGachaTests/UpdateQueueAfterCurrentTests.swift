@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import DownloadEngine
 import GameLibrary
+import LauncherCore
+import Synchronization
 import Testing
 @testable import MacGacha
 
@@ -43,6 +46,7 @@ import Testing
         await fake.finish("genshin")
         try await helpers.eventually { await fake.calls == ["update:genshin", "install:hi3-jp"] }
         #expect(await fake.installRequests == [.init(id: "hi3-jp", location: location, voices: ["ja-jp"], approved: true)])
+        #expect(await fake.deliveredProfiles["hi3-jp"] == .standard)
         await complete("hi3-jp", model: model, fake: fake)
     }
 
@@ -70,6 +74,9 @@ import Testing
         #expect(!transfer.isCancelled)
         #expect(model.gameOperation?.id == "genshin")
         await complete("genshin", model: model, fake: fake)
+        model.evaluateUpdateQueue()
+        #expect(model.updateQueueTask == nil)
+        #expect(model.gameOperation == nil)
         #expect(await fake.calls == ["update:genshin"])
     }
 
@@ -78,7 +85,10 @@ import Testing
         try await enqueueScheduled("zzz", model: model, fake: fake)
         try await enqueueAfter("genshin", model: model, fake: fake)
         try await enqueueAfter("starrail", model: model, fake: fake)
-        model.moveQueuedUpdate("starrail", before: "genshin")
+        #expect(!model.moveQueuedUpdate("starrail", before: "genshin"))
+        #expect(!model.moveQueuedUpdate("zzz", before: "genshin"))
+        #expect(!model.canMoveQueuedUpdate("genshin", offset: 1))
+        #expect(model.updateQueueEntriesInRunOrder.map(\.id) == ["genshin", "starrail", "zzz"])
         model.moveQueuedUpdate("zzz", by: 1)
         #expect(model.afterCurrentPosition(for: "genshin") == 1)
         #expect(model.afterCurrentPosition(for: "starrail") == 2)
@@ -108,6 +118,9 @@ import Testing
         model.refreshUpdateQueueEnvironment()
         #expect(!transfer.isCancelled)
         await complete("genshin", model: model, fake: fake)
+        model.evaluateUpdateQueue()
+        #expect(model.updateQueueTask == nil)
+        #expect(model.gameOperation == nil)
         #expect(await fake.calls == ["update:genshin"])
         #expect(!model.keepsUpdateQueueRunning)
     }
@@ -125,10 +138,12 @@ import Testing
         model.refreshUpdateQueueEnvironment()
         try await helpers.eventually { await fake.calls == ["update:genshin"] }
         #expect(model.gameOperation?.deliveryProfile == .standard)
+        #expect(await fake.deliveredProfiles["genshin"] == .standard)
         #expect(model.effectiveDownloadSpeedLimit == 4_000_000)
         await complete("genshin", model: model, fake: fake)
         try await helpers.eventually { await fake.calls == ["update:genshin", "update:zzz"] }
         #expect(model.gameOperation?.deliveryProfile == .quiet)
+        #expect(await fake.deliveredProfiles["zzz"] == .quiet)
         #expect(model.effectiveDownloadSpeedLimit == 2_000_000)
         await complete("zzz", model: model, fake: fake)
     }
@@ -207,6 +222,7 @@ import Testing
         #expect(model.updateQueue.entries.filter(\.paused).map(\.id) == ["hi3-jp", "genshin", "starrail"])
         #expect(await fake.calls.isEmpty)
         #expect(model.afterCurrentPosition(for: "hi3-jp") == nil)
+        #expect(model.heldAfterCurrent(for: "hi3-jp"))
     }
 
     @Test func removingWaitingAndRunningEntriesOnlyCancelsTheRunningEntry() async throws {
@@ -229,7 +245,8 @@ import Testing
     }
 
     @Test func afterCurrentPreemptsAutomaticDiscoveryWithoutCancellingActiveGameWork() async throws {
-        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        let signals = QueueSignals(), fake = QueueGameServices()
+        let model = helpers.fixture(fake, signals: signals)
         let check = await fake.blockNextUpdateCheck("zzz")
         defer { check.finish() }
         model.saveUpdateQueue {
@@ -245,15 +262,20 @@ import Testing
         check.finish()
         try await helpers.eventually { await fake.calls == ["update:genshin"] }
         #expect(model.gameTask?.isCancelled == false)
-        model.saveUpdateQueue { $0.automatic = false }
+        let discoveryDate = signals.clock.date.withLock { $0 }
+        #expect(model.updateQueue.lastDiscovery == discoveryDate)
         await complete("genshin", model: model, fake: fake)
+        model.evaluateUpdateQueue()
+        #expect(model.updateQueueTask == nil)
+        #expect(await fake.checks == ["zzz", "genshin"])
     }
 
-    @Test func afterCurrentRunsBeforeScheduledContinuationWithoutBypassingPlay() async throws {
+    @Test(arguments: [false, true]) func playPausedDownloadResumesBeforeAfterCurrent(queued: Bool) async throws {
         let fake = QueueGameServices(), model = helpers.fixture(fake)
-        try await enqueueScheduled("genshin", model: model, fake: fake)
+        if queued { try await enqueueScheduled("genshin", model: model, fake: fake) }
         await model.start()
-        try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+        if !queued { model.updateGame("genshin") }
+        try await helpers.eventually { model.gameRecords["genshin"]?.pending != nil }
         let token = try #require(model.gameOperation)
         model.launchSlotOwner = "starrail"
         try await model.pauseDownloadForPlay(token)
@@ -261,12 +283,200 @@ import Testing
         #expect(await fake.calls == ["update:genshin"])
         #expect(model.pausedDownloadForPlay?.token == token)
 
+        let recordGate = await fake.blockNextRecord("genshin")
+        defer { recordGate.finish() }
+        model.launchSlotOwner = nil
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.enteredRecordGates.contains("genshin") }
+        model.evaluateUpdateQueue()
+        #expect(model.isResumingPlayDownload)
+        #expect(model.updateQueueTask == nil)
+        #expect(await fake.calls == ["update:genshin"])
+        recordGate.finish()
+        try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin"] }
+        await complete("genshin", model: model, fake: fake)
+        try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin", "update:zzz"] }
+        await complete("zzz", model: model, fake: fake)
+    }
+
+    @Test func gatedScheduledRowsDoNotOfferAfterCurrent() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        signals.network = false
+        await fake.makeUninstalled("hi3-jp")
+        await fake.makeUninstalled("hi3-kr")
+        await model.start()
+        try await setUpdateAvailable("starrail", model: model, fake: fake)
+        try await enqueueScheduled("zzz", model: model, fake: fake)
+        try await model.scheduleInstall("hi3-jp", voices: [], at: location, approved: false,
+            startDate: signals.clock.date.withLock { $0.addingTimeInterval(3600) })
+        #expect(!model.canQueueAfterCurrent("starrail"))
+        #expect(!model.canQueueAfterCurrent("hi3-kr"))
+        model.saveUpdateQueue {
+            $0.automatic = true
+            $0.automaticGames = ["genshin"]
+        }
+        model.saveUpdateQueue { $0.entries.append(.init(id: "genshin", automatic: true)) }
+        #expect(!model.canQueueAfterCurrent("starrail"))
+        model.removeQueuedUpdate("genshin")
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        #expect(model.canQueueAfterCurrent("starrail"))
+        #expect(model.canQueueAfterCurrent("hi3-kr"))
+    }
+
+    @Test func retryOfOlderAfterCurrentEntryPrecedesYoungerPlayContinuation() async throws {
+        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        model.holdQueuedUpdate("genshin", failure: .approvalRequired(required: 10, available: 1))
+        try await enqueueAfter("zzz", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.gameRecords["zzz"]?.pending != nil }
+        let token = try #require(model.gameOperation)
+        model.launchSlotOwner = "starrail"
+        try await model.pauseDownloadForPlay(token)
+        model.retryQueuedUpdate("genshin", approved: true)
+        #expect(model.afterCurrentPosition(for: "zzz") == 2)
+
+        model.launchSlotOwner = nil
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.calls == ["update:zzz", "update:genshin"] }
+        await complete("genshin", model: model, fake: fake)
+        try await helpers.eventually { await fake.calls == ["update:zzz", "update:genshin", "resume:zzz"] }
+        await complete("zzz", model: model, fake: fake)
+    }
+
+    @Test func disabledScheduledContinuationDoesNotBlockAfterCurrent() async throws {
+        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        try await enqueueScheduled("genshin", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.gameRecords["genshin"]?.pending != nil }
+        let token = try #require(model.gameOperation)
+        model.launchSlotOwner = "starrail"
+        try await model.pauseDownloadForPlay(token)
+        try await enqueueAfter("zzz", model: model, fake: fake)
+        model.saveUpdateQueue { $0.enabled = false }
+
         model.launchSlotOwner = nil
         model.refreshUpdateQueueEnvironment()
         try await helpers.eventually { await fake.calls == ["update:genshin", "update:zzz"] }
+        #expect(model.pausedDownloadForPlay?.token == token)
+        model.removeQueuedUpdate("genshin")
         await complete("zzz", model: model, fake: fake)
-        try await helpers.eventually { await fake.calls == ["update:genshin", "update:zzz", "resume:genshin"] }
+    }
+
+    @Test func withdrawnUnresolvedUpdateDoesNotRestartAfterPlay() async throws {
+        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await fake.deferNextUpdatePlan("genshin")
+        await model.start()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        let token = try #require(model.gameOperation)
+        model.launchSlotOwner = "starrail"
+        try await model.pauseDownloadForPlay(token)
+        if case .unresolved = model.pausedDownloadForPlay?.plan {} else { Issue.record("Expected an unresolved continuation") }
+        await fake.setUpdateCheck(.installed(tag: "1.0"), for: "genshin")
+        model.launchSlotOwner = nil
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { model.queueFailure(for: "genshin") != nil || model.gameOperation != nil }
+        #expect(model.queueFailure(for: "genshin") == .installationChanged)
+        #expect(model.heldAfterCurrent(for: "genshin"))
+        #expect(model.pausedDownloadForPlay == nil)
+        #expect(await fake.checks == ["genshin", "genshin"])
+        #expect(await fake.calls == ["update:genshin"])
+    }
+
+    @Test func activeScheduledTransferPausesOnAvailableConstrainedPath() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        try await enqueueScheduled("zzz", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.gameRecords["zzz"]?.pending != nil }
+        let transfer = try #require(model.gameTask)
+        signals.constrained = true
+        model.refreshUpdateQueueEnvironment()
+        #expect(transfer.isCancelled)
+        if transfer.isCancelled { await transfer.value }
+        #expect(model.updateQueueNetworkAvailable)
+        #expect(model.queueWaiting(for: "zzz") == .connection)
+        #expect(await fake.calls == ["update:zzz"])
+    }
+
+    @Test func offlinePendingAfterCurrentEntryKeepsItsPositionAndOwner() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueAfter("zzz", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.gameRecords["genshin"]?.pending != nil }
+        let transfer = try #require(model.gameTask)
+        signals.network = false
+        model.refreshUpdateQueueEnvironment()
+        try #require(transfer.isCancelled)
+        await transfer.value
+
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.afterCurrentPosition(for: "zzz") == 2)
+        #expect(!model.heldAfterCurrent(for: "genshin"))
+        model.resumeGame("genshin")
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.gameTask == nil)
+        #expect(await fake.calls == ["update:genshin"])
+
+        signals.network = true
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin"] }
+        #expect(await fake.deliveredProfiles["genshin"] == .standard)
+        model.removeQueuedUpdate("zzz")
         await complete("genshin", model: model, fake: fake)
+    }
+
+    @Test func scheduleReorderOnlyMovesWithinScheduledRows() async throws {
+        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        try await enqueueScheduled("zzz", model: model, fake: fake)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueScheduled("starrail", model: model, fake: fake)
+        #expect(model.canMoveQueuedUpdate("zzz", offset: 1))
+        #expect(!model.canMoveQueuedUpdate("zzz", offset: -1))
+        #expect(!model.canMoveQueuedUpdate("zzz", offset: Int.max))
+        #expect(!model.moveQueuedUpdate("zzz", before: "starrail"))
+        #expect(model.moveQueuedUpdate("starrail", before: "zzz"))
+        #expect(model.updateQueueEntriesInRunOrder.map(\.id) == ["genshin", "starrail", "zzz"])
+        model.moveQueuedUpdate("starrail", by: 1)
+        #expect(model.updateQueueEntriesInRunOrder.map(\.id) == ["genshin", "zzz", "starrail"])
+    }
+
+    @Test(arguments: [false, true]) func installResultBelongsToItsOwnDurableWrite(firstSucceeds: Bool) async throws {
+        let store = FaultingQueueStore(firstSucceeds: firstSucceeds), fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, store: store, signals: signals)
+        signals.network = false
+        await fake.makeUninstalled("hi3-jp")
+        await model.start()
+        let enqueue = Task {
+            try await model.queueInstallAfterCurrent("hi3-jp", voices: [], at: location, approved: true)
+        }
+        defer { store.releaseFirstWrite() }
+        try await helpers.eventually { store.firstWriteStarted }
+
+        model.installGame("hi3-jp", voices: [], at: location, approved: false)
+        #expect(model.gameOperation == nil)
+        model.saveUpdateQueue { $0.requiresAC = true }
+        store.releaseFirstWrite()
+
+        switch await enqueue.result {
+        case .success: #expect(firstSucceeds)
+        case .failure: #expect(!firstSucceeds)
+        }
+        await model.flushUpdateQueueWrites()
+        #expect(try store.load(migrating: nil).entries.map(\.id) == (firstSucceeds ? ["hi3-jp"] : []))
+        #expect(model.updateQueue.entries.map(\.id) == (firstSucceeds ? ["hi3-jp"] : []))
+        #expect(await fake.calls.isEmpty)
+        if firstSucceeds {
+            signals.network = true
+            model.refreshUpdateQueueEnvironment()
+            try await helpers.eventually { await fake.calls == ["install:hi3-jp"] }
+            #expect(await fake.installRequests.first?.approved == true)
+            await complete("hi3-jp", model: model, fake: fake)
+        }
     }
 
     private func enqueueScheduled(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
@@ -292,5 +502,38 @@ import Testing
         let transfer = model.gameTask
         await fake.finish(id)
         await transfer?.value
+    }
+}
+
+/// The gate blocks only the synchronous store callback running on BlockingIO.
+private final class FaultingQueueStore: UpdateQueuePersisting {
+    private struct State {
+        var saved = UpdateQueue()
+        var firstWriteStarted = false
+    }
+    private let state = Mutex(State())
+    private let firstWriteGate = DispatchSemaphore(value: 0)
+    private let firstSucceeds: Bool
+
+    init(firstSucceeds: Bool) { self.firstSucceeds = firstSucceeds }
+    var firstWriteStarted: Bool { state.withLock { $0.firstWriteStarted } }
+    func releaseFirstWrite() { firstWriteGate.signal() }
+
+    func load(migrating legacy: Data?) throws -> UpdateQueue { state.withLock { $0.saved } }
+
+    func save(_ queue: UpdateQueue) throws {
+        let first = state.withLock {
+            guard !$0.firstWriteStarted else { return false }
+            $0.firstWriteStarted = true
+            return true
+        }
+        if first {
+            guard firstWriteGate.wait(timeout: .now() + 10) == .success, firstSucceeds else {
+                throw LauncherError.io("First test write failed")
+            }
+        } else if firstSucceeds && queue.requiresAC {
+            throw LauncherError.io("Later test write failed")
+        }
+        state.withLock { $0.saved = queue }
     }
 }

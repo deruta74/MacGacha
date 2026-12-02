@@ -193,7 +193,12 @@ struct AutomaticCheckGameGroup: Identifiable, Equatable {
 }
 
 /// Filesystem calls belong on BlockingIO. A valid file always wins over legacy defaults.
-struct UpdateQueueStore: Sendable {
+protocol UpdateQueuePersisting: Sendable {
+    func load(migrating legacy: Data?) throws -> UpdateQueue
+    func save(_ queue: UpdateQueue) throws
+}
+
+struct UpdateQueueStore: UpdateQueuePersisting {
     static let legacyKey = "updateQueue.v1"
     private static let limit = 1_048_576
     let root: URL

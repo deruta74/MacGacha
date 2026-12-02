@@ -134,6 +134,7 @@ final class AppModel {
     @ObservationIgnored var automaticSandboxYieldingToPlay: UUID?
     var pausedDownloadForPlay: PlayPausedDownload?
     var isResumingPlayDownload = false
+    var pausingDownloadForPlay: GameOperationToken?
     @ObservationIgnored var playDownloadPauseTask: Task<Void, Never>?
     @ObservationIgnored var playDownloadResumeWatchID: UUID?
     @ObservationIgnored var playDownloadResumeInvalidations: [String: UUID] = [:]
@@ -229,10 +230,12 @@ final class AppModel {
     @ObservationIgnored var updateQueueAssertionGame: String?
     @ObservationIgnored let updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)?
     @ObservationIgnored var updateQueueLoaded = false
-    @ObservationIgnored let updateQueueStore: UpdateQueueStore?
+    @ObservationIgnored let updateQueueStore: (any UpdateQueuePersisting)?
     @ObservationIgnored let updateQueueLog: EventLog?
     @ObservationIgnored var updateQueueWriteTask: Task<Void, Never>?
     @ObservationIgnored var updateQueueWriteRevision: UUID?
+    @ObservationIgnored var updateQueueLastSaved: UpdateQueue?
+    @ObservationIgnored var updateQueueInstallWriteFailures: [UUID: LauncherError] = [:]
     @ObservationIgnored var updateQueueShuttingDown = false
     var updateQueueNetworkAllowed = false
     var updateQueueNetworkAvailable = false
@@ -245,6 +248,7 @@ final class AppModel {
     @ObservationIgnored var updateQueueTimer: Task<Void, Never>?
     @ObservationIgnored var updateQueueTask: Task<Void, Never>?
     @ObservationIgnored var updateQueuePreparingEntry: UpdateQueue.Entry?
+    @ObservationIgnored var updateQueueDiscoveryPreempted = false
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
@@ -415,7 +419,7 @@ final class AppModel {
         terminateAfterLanguageRestart: @escaping @MainActor () -> Void = {},
         launchArguments: [String] = ProcessInfo.processInfo.arguments,
         prefixResetter: (any WinePrefixResetting)? = nil,
-        updateQueueStore: UpdateQueueStore? = nil, updateQueueLog: EventLog? = nil,
+        updateQueueStore: (any UpdateQueuePersisting)? = nil, updateQueueLog: EventLog? = nil,
         updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)? = nil,
         updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))? = nil,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
