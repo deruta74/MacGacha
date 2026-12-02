@@ -43,13 +43,17 @@ Spätere Versionen erhältst du über **Nach Aktualisierungen suchen …** im Ma
 |---|---|
 | ![Genshin-Impact-Einstellungen mit Freischaltung der Bildrate und Surround-Sound](../assets/screenshots/game-settings.jpg) | ![Einmalige Warnung mit Countdown vor der Freischaltung der Bildrate in Genshin Impact](../assets/screenshots/fps-warning.jpg) |
 
-| Installation | Download |
+| Danach installieren | Warteschlange |
 |---|---|
-| ![Installationsdialog mit Speicherort, Sprachpaketen und geschätztem Speicherbedarf](../assets/screenshots/install.jpg) | ![Laufender Download mit Pausefunktion](../assets/screenshots/progress.jpg) |
+| ![Installationsdialog mit der Option „Danach“, während ein anderes Spiel lädt, mit Sprachpaketen und geschätztem Speicherbedarf](../assets/screenshots/install.jpg) | ![Petit Planet an zweiter Stelle der Warteschlange, startet von selbst, sobald die Downloads davor fertig sind](../assets/screenshots/queued.jpg) |
 
-| Einrichtung mit einem Klick | Festlandchina |
+| Download | Einrichtung mit einem Klick |
 |---|---|
-| ![Einrichtungsdialog mit benötigter Laufzeitumgebung und deren Größe](../assets/screenshots/setup.jpg) | ![Region Festlandchina mit Oberfläche auf vereinfachtem Chinesisch](../assets/screenshots/region-cn.jpg) |
+| ![Laufender Download von Zenless Zone Zero mit Geschwindigkeit, Restzeit und Pausefunktion](../assets/screenshots/progress.jpg) | ![Einrichtungsdialog mit benötigter Laufzeitumgebung und deren Größe](../assets/screenshots/setup.jpg) |
+
+| Festlandchina |
+|---|
+| ![Region Festlandchina mit Oberfläche auf vereinfachtem Chinesisch](../assets/screenshots/region-cn.jpg) |
 
 <p align="center"><img src="../assets/screenshots/settings.jpg" width="360" alt="Einstellungen für Sprache, Region, Updates und Spielmodus"></p>
 

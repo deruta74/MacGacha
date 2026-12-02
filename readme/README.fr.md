@@ -43,13 +43,17 @@ Les versions suivantes sont proposées via **Rechercher les mises à jour…** d
 |---|---|
 | ![Réglages de Genshin Impact avec déblocage de la fréquence d’images et son surround](../assets/screenshots/game-settings.jpg) | ![Avertissement unique avec compte à rebours avant le déblocage de la fréquence d’images dans Genshin Impact](../assets/screenshots/fps-warning.jpg) |
 
-| Installation | Téléchargement |
+| Installer ensuite | File d’attente |
 |---|---|
-| ![Fenêtre d’installation avec emplacement, packs de voix et estimation de l’espace disque](../assets/screenshots/install.jpg) | ![Téléchargement en cours avec mise en pause](../assets/screenshots/progress.jpg) |
+| ![Fenêtre d’installation avec l’option « Après l’actuel » pendant le téléchargement d’un autre jeu, avec packs de voix et estimation de l’espace disque](../assets/screenshots/install.jpg) | ![Petit Planet en deuxième position de la file, qui démarre d’elle-même une fois les téléchargements précédents terminés](../assets/screenshots/queued.jpg) |
 
-| Configuration en un clic | Chine continentale |
+| Téléchargement | Configuration en un clic |
 |---|---|
-| ![Fenêtre de configuration indiquant l’environnement nécessaire au jeu et sa taille](../assets/screenshots/setup.jpg) | ![Région Chine continentale avec l’interface en chinois simplifié](../assets/screenshots/region-cn.jpg) |
+| ![Téléchargement de Zenless Zone Zero en cours, avec vitesse, temps restant et mise en pause](../assets/screenshots/progress.jpg) | ![Fenêtre de configuration indiquant l’environnement nécessaire au jeu et sa taille](../assets/screenshots/setup.jpg) |
+
+| Chine continentale |
+|---|
+| ![Région Chine continentale avec l’interface en chinois simplifié](../assets/screenshots/region-cn.jpg) |
 
 <p align="center"><img src="../assets/screenshots/settings.jpg" width="360" alt="Réglages de langue, de région, de mises à jour et de mode Jeu"></p>
 

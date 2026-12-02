@@ -43,13 +43,17 @@ xattr -dr com.apple.quarantine /Applications/MacGacha.app
 |---|---|
 | ![《原神》设置中的帧率解锁和环绕声选项](../assets/screenshots/game-settings.jpg) | ![首次启用《原神》帧率解锁前的警告，带有倒计时](../assets/screenshots/fps-warning.jpg) |
 
-| 安装 | 下载中 |
+| 当前完成后安装 | 排队中 |
 |---|---|
-| ![安装窗口中的位置、语音包和磁盘空间估算](../assets/screenshots/install.jpg) | ![正在下载，可暂停](../assets/screenshots/progress.jpg) |
+| ![其他游戏下载时选择“当前完成后”的安装窗口，含语音包和磁盘空间估算](../assets/screenshots/install.jpg) | ![排在第 2 位的 Petit Planet，前面的下载完成后将自动开始](../assets/screenshots/queued.jpg) |
 
-| 一键配置 | 中国大陆 |
+| 下载中 | 一键配置 |
 |---|---|
-| ![配置窗口列出游戏所需的运行环境及其大小](../assets/screenshots/setup.jpg) | ![中国大陆区域，界面语言为简体中文](../assets/screenshots/region-cn.jpg) |
+| ![正在下载《绝区零》，显示速度、剩余时间并可暂停](../assets/screenshots/progress.jpg) | ![配置窗口列出游戏所需的运行环境及其大小](../assets/screenshots/setup.jpg) |
+
+| 中国大陆 |
+|---|
+| ![中国大陆区域，界面语言为简体中文](../assets/screenshots/region-cn.jpg) |
 
 <p align="center"><img src="../assets/screenshots/settings.jpg" width="360" alt="语言、区域、更新和游戏模式设置"></p>
 

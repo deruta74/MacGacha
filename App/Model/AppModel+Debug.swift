@@ -244,7 +244,7 @@ extension AppModel {
         // `ready` is an idle installed game with every runtime present, so the footer shows Play.
         guard state != nil || recoveryNotice || name == "ready" else { return nil }
         let model = AppModel.preview(logLines: [], games: Dictionary(uniqueKeysWithValues:
-            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: "1.0"))) }), region: region)
+            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: debugVersion($0.id)))) }), region: region)
         model.debugLaunchRuntimesReady = true
         for game in LauncherGame.games(in: region) {
             model.launchStates[game.id] = state
@@ -254,6 +254,15 @@ extension AppModel {
         if name == "playing" || name == "launching" { model.liveLaunchGames.insert(owner) }
         if recoveryNotice, let notice = debugRecoveryNotice(in: region) { model.recoveryNotices = [notice] }
         return model
+    }
+
+    /// Current game versions, so screenshots show believable version capsules.
+    private static func debugVersion(_ id: String) -> String {
+        if id.hasPrefix("genshin") { return "7.2.0" }
+        if id.hasPrefix("starrail") { return "4.7.0" }
+        if id.hasPrefix("zzz") { return "3.4.0" }
+        if id.hasPrefix("hi3") { return "9.1.0" }
+        return "1.0.0"
     }
 
     /// A failed attempt after a runtime and backend switch, compared with a good D3DMetal session.
