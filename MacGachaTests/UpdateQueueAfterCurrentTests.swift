@@ -244,30 +244,45 @@ import Testing
         #expect(await fake.calls == ["update:genshin"])
     }
 
-    @Test func afterCurrentPreemptsAutomaticDiscoveryWithoutCancellingActiveGameWork() async throws {
+    @Test(arguments: ["genshin", "starrail"])
+    func afterCurrentPreemptionThrottlesOnlyCompletedDiscovery(interrupted: String) async throws {
         let signals = QueueSignals(), fake = QueueGameServices()
         let model = helpers.fixture(fake, signals: signals)
-        let check = await fake.blockNextUpdateCheck("zzz")
+        for id in ["genshin", "starrail", "zzz"] { await fake.setUpdateCheck(.installed(tag: "1.0"), for: id) }
+        let check = await fake.blockNextUpdateCheck(interrupted)
         defer { check.finish() }
         model.saveUpdateQueue {
             $0.automatic = true
-            $0.automaticGames = ["zzz"]
+            $0.automaticGames = ["genshin", "starrail", "zzz"]
         }
         await model.start()
-        try await helpers.eventually { await fake.checks == ["zzz"] }
+        let firstPass = interrupted == "genshin" ? ["genshin"] : ["genshin", "starrail"]
+        try await helpers.eventually { await fake.checks == firstPass }
         let discovery = try #require(model.updateQueueTask)
 
-        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueAfter("hi3-jp", model: model, fake: fake)
         #expect(discovery.isCancelled)
         check.finish()
-        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        try await helpers.eventually { await fake.calls == ["update:hi3-jp"] }
         #expect(model.gameTask?.isCancelled == false)
-        let discoveryDate = signals.clock.date.withLock { $0 }
-        #expect(model.updateQueue.lastDiscovery == discoveryDate)
-        await complete("genshin", model: model, fake: fake)
+        let deadline = signals.clock.date.withLock { $0.addingTimeInterval(6 * 3600) }
+        #expect(model.updateQueue.discoveryDeadline(for: interrupted) == nil)
+        #expect(model.updateQueue.discoveryDeadline(for: "zzz") == nil)
+        if interrupted == "starrail" {
+            #expect(model.updateQueue.discoveryDeadline(for: "genshin") == deadline)
+        }
+        await complete("hi3-jp", model: model, fake: fake)
+        let remaining = interrupted == "genshin" ? ["genshin", "starrail", "zzz"] : ["starrail", "zzz"]
+        let checks = firstPass + ["hi3-jp"] + remaining
+        try await helpers.eventually { await fake.checks == checks }
+        await model.updateQueueTask?.value
         model.evaluateUpdateQueue()
         #expect(model.updateQueueTask == nil)
-        #expect(await fake.checks == ["zzz", "genshin"])
+        #expect(model.nextUpdateQueueDelay() > 3600)
+        for id in ["genshin", "starrail", "zzz"] {
+            #expect(model.updateQueue.discoveryDeadline(for: id) == deadline)
+        }
+        #expect(await fake.checks == checks)
     }
 
     @Test(arguments: [false, true]) func playPausedDownloadResumesBeforeAfterCurrent(queued: Bool) async throws {
@@ -345,8 +360,11 @@ import Testing
         await complete("zzz", model: model, fake: fake)
     }
 
-    @Test func disabledScheduledContinuationDoesNotBlockAfterCurrent() async throws {
-        let fake = QueueGameServices(), model = helpers.fixture(fake)
+    enum ScheduledGate: CaseIterable, Sendable { case disabled, constrained, acPower, idle, dailyWindow }
+
+    @Test(arguments: ScheduledGate.allCases) func gatedScheduledContinuationDoesNotBlockAfterCurrent(gate: ScheduledGate) async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
         try await enqueueScheduled("genshin", model: model, fake: fake)
         await model.start()
         try await helpers.eventually { model.gameRecords["genshin"]?.pending != nil }
@@ -354,14 +372,67 @@ import Testing
         model.launchSlotOwner = "starrail"
         try await model.pauseDownloadForPlay(token)
         try await enqueueAfter("zzz", model: model, fake: fake)
-        model.saveUpdateQueue { $0.enabled = false }
+        switch gate {
+        case .disabled: model.saveUpdateQueue { $0.enabled = false }
+        case .constrained: signals.constrained = true
+        case .acPower:
+            signals.onAC = false
+            model.saveUpdateQueue { $0.requiresAC = true }
+        case .idle:
+            signals.idle = 0
+            model.saveUpdateQueue { $0.requiresIdle = true }
+        case .dailyWindow:
+            model.saveUpdateQueue { $0.scheduled = true; $0.endMinute = $0.startMinute }
+        }
 
         model.launchSlotOwner = nil
         model.refreshUpdateQueueEnvironment()
         try await helpers.eventually { await fake.calls == ["update:genshin", "update:zzz"] }
         #expect(model.pausedDownloadForPlay?.token == token)
-        model.removeQueuedUpdate("genshin")
+        try #require(model.gameOperation?.id == "zzz")
         await complete("zzz", model: model, fake: fake)
+
+        signals.constrained = false
+        signals.onAC = true
+        signals.idle = 3600
+        model.saveUpdateQueue { $0.enabled = true; $0.scheduled = false }
+        try await helpers.eventually { await fake.calls == ["update:genshin", "update:zzz", "resume:genshin"] }
+        await complete("genshin", model: model, fake: fake)
+    }
+
+    @Test(arguments: [false, true]) func transientPlayResumeCheckReturnsToNormalQueue(offline: Bool) async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await fake.deferNextUpdatePlan("genshin")
+        await model.start()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        let token = try #require(model.gameOperation)
+        model.launchSlotOwner = "starrail"
+        try await model.pauseDownloadForPlay(token)
+        let check = await fake.blockNextUpdateCheck("genshin", failure: .transport("interrupted test request"))
+        defer { check.finish() }
+        model.launchSlotOwner = nil
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.checks == ["genshin", "genshin"] }
+        if offline {
+            signals.network = false
+            model.refreshUpdateQueueEnvironment()
+        }
+        check.finish()
+        try await helpers.eventually { model.pausedDownloadForPlay == nil }
+        #expect(model.queueFailure(for: "genshin") == nil)
+        #expect(!model.heldAfterCurrent(for: "genshin"))
+        if offline {
+            #expect(model.afterCurrentPosition(for: "genshin") == 1)
+            #expect(model.queueWaiting(for: "genshin") == .networkUnavailable)
+            #expect(await fake.calls == ["update:genshin"])
+            signals.network = true
+            model.refreshUpdateQueueEnvironment()
+        }
+        try await helpers.eventually { await fake.calls == ["update:genshin", "update:genshin"] }
+        #expect(await fake.checks == ["genshin", "genshin", "genshin"])
+        await complete("genshin", model: model, fake: fake)
     }
 
     @Test func withdrawnUnresolvedUpdateDoesNotRestartAfterPlay() async throws {

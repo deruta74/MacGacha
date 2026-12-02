@@ -11,6 +11,23 @@ import Testing
 @testable import MacGacha
 
 @Suite struct UpdateQueueTests {
+    @Test func discoveryDeadlinesRoundTripAndIgnoreLegacyBatchTimestamp() throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        var queue = UpdateQueue()
+        queue.automaticGames = ["genshin", "zzz"]
+        let data = try JSONEncoder().encode(queue)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["lastDiscovery"] = date.timeIntervalSinceReferenceDate
+        let migrated = try JSONDecoder().decode(UpdateQueue.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(migrated.discoveryDeadline(for: "genshin") == nil)
+        #expect(migrated.automaticGames == queue.automaticGames)
+
+        queue.setDiscoveryDeadline(date, for: "genshin")
+        let reloaded = try JSONDecoder().decode(UpdateQueue.self, from: JSONEncoder().encode(queue))
+        #expect(reloaded.discoveryDeadline(for: "genshin") == date)
+        #expect(reloaded.discoveryDeadline(for: "zzz") == nil)
+    }
+
     @Test func dailyWindowIncludesStartExcludesEndAndWrapsMidnight() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -418,6 +435,29 @@ import Testing
         #expect(await fake.checks.isEmpty)
     }
 
+    @Test func failedDiscoveryRetriesItsEditionWithoutResettingCompletedChecks() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals(), model = fixture(fake, signals: signals)
+        let date = signals.clock.date.withLock { $0 }
+        for id in ["genshin", "zzz"] { await fake.setUpdateCheck(.installed(tag: "1.0"), for: id) }
+        let failingCheck = await fake.blockNextUpdateCheck("zzz", failure: .transport("temporary test failure"))
+        failingCheck.finish()
+        model.saveUpdateQueue {
+            $0.automatic = true
+            $0.automaticGames = ["genshin", "zzz"]
+        }
+        await model.start()
+        try await eventually { model.updateQueue.discoveryDeadline(for: "zzz") != nil }
+        #expect(model.updateQueue.discoveryDeadline(for: "genshin") == date.addingTimeInterval(6 * 3600))
+        #expect(model.updateQueue.discoveryDeadline(for: "zzz") == date.addingTimeInterval(3600))
+        #expect(await fake.checks == ["genshin", "zzz"])
+
+        signals.clock.date.withLock { $0 = date.addingTimeInterval(3600) }
+        model.refreshUpdateQueueEnvironment()
+        try await eventually { model.updateQueue.discoveryDeadline(for: "zzz") == date.addingTimeInterval(7 * 3600) }
+        #expect(await fake.checks == ["genshin", "zzz", "zzz"])
+        #expect(model.queueFailure(for: "zzz") == nil)
+    }
+
     @Test func heldEntryDoesNotBlockLaterUpdate() async throws {
         let fake = QueueGameServices(), model = fixture(fake)
         try await enqueue("genshin", model: model, fake: fake)
@@ -475,13 +515,14 @@ import Testing
     }
 
     @Test func automaticDiscoveryRearmsTimerForActiveUpdate() async throws {
-        let fake = QueueGameServices(), model = fixture(fake)
+        let fake = QueueGameServices(), signals = QueueSignals(), model = fixture(fake, signals: signals)
         model.updateQueue.automatic = true; model.updateQueue.automaticGames = ["genshin"]
         await model.start(); model.evaluateUpdateQueue()
         try await eventually { model.gameOperation?.isQueuedUpdate == true }
         #expect(model.nextUpdateQueueDelay() <= 30)
         model.pauseGame("genshin"); await model.gameTask?.value
-        #expect(model.nextUpdateQueueDelay() > 3600)
+        #expect(model.updateQueue.discoveryDeadline(for: "genshin") == signals.clock.date.withLock { $0.addingTimeInterval(6 * 3600) })
+        #expect(model.nextUpdateQueueDelay() >= 3600)
     }
 
     @Test func heldPlayContinuationDoesNotBlockNextQueuedGame() async throws {
@@ -579,7 +620,7 @@ actor QueueGameServices: GameServices {
     private var gatedRecords: [String: AsyncStream<Void>] = [:]
     private(set) var enteredRecordGates: Set<String> = []
     private var updateChecks: [String: GameStatus] = [:]
-    private var gatedChecks: [String: AsyncStream<Void>] = [:]
+    private var gatedChecks: [String: (AsyncStream<Void>, LauncherError?)] = [:]
     struct InstallCall: Sendable, Equatable {
         let id: String
         let location: URL
@@ -602,16 +643,17 @@ actor QueueGameServices: GameServices {
     }
     func checkForUpdate(_ id: String) async throws -> GameStatus {
         checks.append(id)
-        if let gate = gatedChecks.removeValue(forKey: id) {
+        if let (gate, failure) = gatedChecks.removeValue(forKey: id) {
             var iterator = gate.makeAsyncIterator()
             _ = await iterator.next()
             try Task.checkCancellation()
+            if let failure { throw failure }
         }
         return updateChecks[id] ?? .updateAvailable(from: "1.0", to: "2.0")
     }
-    func blockNextUpdateCheck(_ id: String) -> AsyncStream<Void>.Continuation {
+    func blockNextUpdateCheck(_ id: String, failure: LauncherError? = nil) -> AsyncStream<Void>.Continuation {
         let gate = AsyncStream<Void>.makeStream()
-        gatedChecks[id] = gate.stream
+        gatedChecks[id] = (gate.stream, failure)
         return gate.continuation
     }
     func blockNextRecord(_ id: String) -> AsyncStream<Void>.Continuation {

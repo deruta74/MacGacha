@@ -202,9 +202,11 @@ import GameLibrary
 
     private func editUpdateQueue(committingInstall: UUID? = nil, _ edit: (inout UpdateQueue) -> Void) -> Task<Void, Never>? {
         guard canEditUpdateQueue else { return nil }
-        let wasAutomatic = updateQueue.automatic, previousGames = updateQueue.automaticGames
+        let previousGames = updateQueue.automaticGames
         edit(&updateQueue)
-        if updateQueue.automatic && (!wasAutomatic || updateQueue.automaticGames != previousGames) { updateQueue.lastDiscovery = nil }
+        if updateQueue.automaticGames != previousGames {
+            updateQueue.retainDiscoveryDeadlines(for: updateQueue.automaticGames)
+        }
         let removed = updateQueue.entries.filter { $0.automatic && (!updateQueue.automatic || !updateQueue.automaticGames.contains($0.id)) }.map(\.id)
         updateQueue.entries.removeAll { removed.contains($0.id) }
         for id in removed {
@@ -474,17 +476,8 @@ import GameLibrary
         return first.id != entry.id
     }
 
-    private func playContinuationHasPriority(_ saved: PlayPausedDownload) -> Bool {
-        guard saved.token.isQueuedUpdate else { return true }
-        guard let entry = updateQueue.entries.first(where: { $0.id == saved.token.id && !$0.paused }) else { return false }
-        // A disabled scheduled queue cannot reserve the slot against After Current.
-        if !entry.afterCurrent, !updateQueue.enabled, nextAfterCurrent != nil { return false }
-        return !olderAfterCurrentPrecedesContinuation(entry)
-    }
-
     private var playContinuationBlocksQueueStart: Bool {
-        pausingDownloadForPlay != nil || isResumingPlayDownload ||
-            (pausedDownloadForPlay.map(playContinuationHasPriority) ?? false)
+        pausingDownloadForPlay != nil || (pausedDownloadForPlay.map(canResumePlayDownload) ?? false)
     }
 
     func evaluateUpdateQueue() {
@@ -503,9 +496,6 @@ import GameLibrary
             // A queued transfer that already owns the slot can finish. Lower-priority
             // preparation and discovery do not own it and must yield.
             if !permitted || preemptedByAfterCurrent || playContinuationBlocksQueueStart {
-                if preemptedByAfterCurrent, updateQueuePreparingEntry == nil, !preparation.isCancelled {
-                    updateQueueDiscoveryPreempted = true
-                }
                 preparation.cancel()
             }
         }
@@ -689,6 +679,7 @@ import GameLibrary
             _ = gameMoveRecoveryReservation; _ = runtimeCatalogMutationID; _ = isRuntimeOperationRunning
             _ = globalLaunchSettings; _ = updater.isInstallingUpdate; _ = gameUpdateCheck
             _ = pausedDownloadForPlay; _ = pausingDownloadForPlay; _ = isResumingPlayDownload
+            _ = gameRecords
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.updateQueueWatchID == generation else { return }
@@ -722,54 +713,76 @@ import GameLibrary
             if permitsNetworkAndPower { deadlines.append(date.addingTimeInterval(30)) }
         }
         if updateQueueNetworkAllowed, !updateQueue.requiresAC || updateQueueOnAC == true {
-            if hasAutomaticQueueDiscovery, updateQueue.isInsideDailyWindow(at: date) {
-                let discoveryAt = updateQueue.lastDiscovery?.addingTimeInterval(6 * 3600) ?? date
+            if updateQueue.isInsideDailyWindow(at: date),
+                let discoveryAt = automaticDiscoveryCandidates.map({ updateQueue.discoveryDeadline(for: $0) ?? date }).min() {
                 deadlines.append(max(date.addingTimeInterval(30), discoveryAt))
             }
         }
         return max(1, deadlines.min().map { date.distance(to: $0) } ?? 3600)
     }
 
+    private var automaticDiscoveryCandidates: [String] {
+        guard updateQueue.enabled, hasAutomaticQueueDiscovery else { return [] }
+        let queued = Set(updateQueue.entries.map(\.id))
+        return GameDefinition.all.map(\.id).filter { id in
+            updateQueue.automaticGames.contains(id) && !queued.contains(id) && canDiscoverUpdate(for: gameRecords[id])
+        }
+    }
+
+    private func canDiscoverUpdate(for record: GameRecord?) -> Bool {
+        record?.installed != nil && record?.pending == nil && record?.uninstalling == false
+    }
+
+    private func deferDiscovery(_ id: String, completed: Bool) {
+        updateQueue.setDiscoveryDeadline(eventsNow().addingTimeInterval(completed ? 6 * 3600 : 3600), for: id)
+        persistUpdateQueue()
+    }
+
     private func discoverQueuedUpdatesIfNeeded() {
-        guard updateQueue.automatic, !updateQueue.automaticGames.isEmpty,
-            queueEnvironmentPermits(nil),
-            updateQueue.lastDiscovery.map({ eventsNow().timeIntervalSince($0) >= 6 * 3600 }) ?? true else { return }
-        let chosen = updateQueue.automaticGames
-        let discoveryDate = eventsNow()
-        updateQueueDiscoveryPreempted = false
-        updateQueue.lastDiscovery = discoveryDate; persistUpdateQueue()
+        guard queueEnvironmentPermits(nil) else { return }
+        let date = eventsNow()
+        let due = automaticDiscoveryCandidates.filter { (updateQueue.discoveryDeadline(for: $0) ?? date) <= date }
+        guard !due.isEmpty else { return }
         updateQueueTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if Task.isCancelled, !self.updateQueueDiscoveryPreempted, self.updateQueue.lastDiscovery == discoveryDate {
-                    self.updateQueue.lastDiscovery = nil
-                    self.persistUpdateQueue()
-                }
-                self.updateQueueDiscoveryPreempted = false
                 self.updateQueueTask = nil; self.refreshUpdateQueueEnvironment()
             }
-            for game in GameDefinition.all where chosen.contains(game.id) {
-                guard !Task.isCancelled, self.updateQueue.automatic, self.updateQueue.automaticGames.contains(game.id),
-                    self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
+            for id in due {
+                guard !Task.isCancelled, self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
+                guard self.automaticDiscoveryCandidates.contains(id) else { continue }
                 do {
-                    let record = try await self.gameServices.record(game.id)
-                    guard record?.installed != nil, record?.pending == nil, record?.uninstalling == false else { continue }
-                    let status = try await self.gameServices.checkForUpdate(game.id)
-                    let current = try await self.gameServices.record(game.id)
-                    guard !Task.isCancelled, self.updateQueue.automatic, self.updateQueue.automaticGames.contains(game.id),
-                        self.queueEnvironmentPermits(nil), self.gameOperation == nil,
-                        !self.updateQueue.entries.contains(where: { $0.id == game.id }), current == record else { continue }
-                    self.updateQueueFailures[game.id] = nil
-                    if case .updateAvailable = status {
-                        self.updateQueue.entries.append(.init(id: game.id, source: record, automatic: true, ownershipID: UUID()))
-                        self.persistUpdateQueue()
+                    let record = try await self.gameServices.record(id)
+                    guard !Task.isCancelled, self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
+                    guard self.automaticDiscoveryCandidates.contains(id) else { continue }
+                    guard self.canDiscoverUpdate(for: record) else {
+                        self.deferDiscovery(id, completed: false)
+                        continue
+                    }
+                    let status = try await self.gameServices.checkForUpdate(id)
+                    try Task.checkCancellation()
+                    let current = try await self.gameServices.record(id)
+                    guard !Task.isCancelled, self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
+                    guard self.automaticDiscoveryCandidates.contains(id) else { continue }
+                    guard current == record else {
+                        self.deferDiscovery(id, completed: false)
+                        continue
+                    }
+                    self.updateQueueFailures[id] = nil
+                    switch status {
+                    case .updateAvailable:
+                        self.updateQueue.entries.append(.init(id: id, source: record, automatic: true, ownershipID: UUID()))
+                        self.deferDiscovery(id, completed: true)
+                    case .installed:
+                        self.deferDiscovery(id, completed: true)
+                    default:
+                        self.deferDiscovery(id, completed: false)
                     }
                 } catch {
-                    guard !Task.isCancelled else { return }
-                    self.recordQueueFailure(game.id, .operation(launcherError(error)))
-                    // A failed metadata check has no authority to change a queue or installation.
-                    self.updateQueue.lastDiscovery = self.eventsNow().addingTimeInterval(-5 * 3600)
-                    self.persistUpdateQueue()
+                    guard !Task.isCancelled, self.queueEnvironmentPermits(nil), self.gameOperation == nil else { return }
+                    guard self.automaticDiscoveryCandidates.contains(id) else { continue }
+                    self.recordQueueFailure(id, .operation(launcherError(error)))
+                    self.deferDiscovery(id, completed: false)
                 }
             }
         }

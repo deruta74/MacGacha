@@ -63,7 +63,8 @@ struct UpdateQueue: Codable, Equatable, Sendable {
     var idleMinutes = 5
     var automatic = false
     var automaticGames: Set<String> = []
-    var lastDiscovery: Date? = nil
+    // Old queues only recorded a batch timestamp, which cannot identify completed checks.
+    private var discoveryDeadlines: [String: Date]?
     private var quietDownloadsPreference: Bool?
     var quietDownloadSpeedLimit: Int64?
     private var keepAwakePreference: Bool?
@@ -76,6 +77,19 @@ struct UpdateQueue: Codable, Equatable, Sendable {
     var quietDownloads: Bool {
         get { quietDownloadsPreference ?? true }
         set { quietDownloadsPreference = newValue }
+    }
+
+    func discoveryDeadline(for id: String) -> Date? {
+        discoveryDeadlines?[id]
+    }
+
+    mutating func setDiscoveryDeadline(_ date: Date, for id: String) {
+        if discoveryDeadlines == nil { discoveryDeadlines = [:] }
+        discoveryDeadlines?[id] = date
+    }
+
+    mutating func retainDiscoveryDeadlines(for ids: Set<String>) {
+        discoveryDeadlines = discoveryDeadlines?.filter { ids.contains($0.key) }
     }
 
     func permits(at date: Date, calendar: Calendar = .current, onAC: Bool?) -> Bool {

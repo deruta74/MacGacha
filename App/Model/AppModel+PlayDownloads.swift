@@ -113,7 +113,17 @@ struct PlayPausedDownload {
                         guard current == offer else { self.discardPlayDownloadResume(saved); return }
                     }
                     if saved.token.isQueuedUpdate, case .update = initial.request {
-                        let status = try await self.gameServices.checkForUpdate(saved.token.id)
+                        let status: GameStatus
+                        do {
+                            status = try await self.gameServices.checkForUpdate(saved.token.id)
+                        } catch {
+                            guard self.pausedDownloadForPlay?.token == saved.token else { return }
+                            guard !self.canResumePlayDownload(saved) || self.retryablePlayUpdateCheckFailure(error) else { throw error }
+                            // The durable entry can retry through normal scheduling, without
+                            // a one-shot continuation occupying its place in the queue.
+                            self.discardPlayDownloadResume(saved)
+                            return
+                        }
                         guard self.canResumePlayDownload(saved) else { self.watchPlayDownloadResume(saved); return }
                         guard let entry = self.updateQueue.entries.first(where: { $0.id == saved.token.id }),
                             self.queuedUpdateCanStart(entry, status: status) else {
@@ -199,9 +209,17 @@ struct PlayPausedDownload {
         return globalLaunchSettings.downloadWhilePlaying && canOperateGameDuringPlay(id, isDownload: true)
     }
 
-    private func canResumePlayDownload(_ saved: PlayPausedDownload) -> Bool {
+    func canResumePlayDownload(_ saved: PlayPausedDownload) -> Bool {
         pausedDownloadForPlay?.token == saved.token && queuedPlayContinuationPermitted(saved.token) && gameOperation == nil && playDownloadCanResumeInCurrentSession(saved.token.id) &&
             languageRestart == nil && !updater.isInstallingUpdate && !storageCleanupInProgress && prefixResetGame == nil &&
             !gameMoveRecoveryReservation && runtimeCatalogMutationID == nil
+    }
+
+    private func retryablePlayUpdateCheckFailure(_ error: any Error) -> Bool {
+        switch launcherError(error) {
+        case .cancelled, .transport: true
+        case .http(let status, _): status == 408 || status == 429 || (500...599).contains(status)
+        default: false
+        }
     }
 }

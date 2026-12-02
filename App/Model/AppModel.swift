@@ -248,7 +248,6 @@ final class AppModel {
     @ObservationIgnored var updateQueueTimer: Task<Void, Never>?
     @ObservationIgnored var updateQueueTask: Task<Void, Never>?
     @ObservationIgnored var updateQueuePreparingEntry: UpdateQueue.Entry?
-    @ObservationIgnored var updateQueueDiscoveryPreempted = false
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
