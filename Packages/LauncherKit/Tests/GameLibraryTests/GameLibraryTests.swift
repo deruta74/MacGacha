@@ -1904,18 +1904,27 @@ extension GameLibraryTests {
         #expect(try cache.load() == saved)
     }
 
-    @Test func refreshPublishesReplacementBeforePruningSharedChunks() async throws {
+    @Test(arguments: ["unchanged", "added", "removed", "corrupt"])
+    func refreshPublishesReplacementBeforePruningSharedChunks(checksum: String) async throws {
         let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)
         let library = f.restarted()
         try f.advertise(1)
         _ = try await libraryCollect(await library.install(game, voices: ["en-us"], at: f.install, approved: true))
-        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent)
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: true, voiceSources: .independent, includeTransferMD5: checksum == "removed")
         _ = try await libraryCollect(await library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs), old = try #require(try cache.load())
         let sharedID = md5Library(Data("japanese-source".utf8)).hex
         let shared = try #require(old.plan.containers[sharedID]?.object)
         let sharedPath = try cache.part(shared), sharedIdentity = try f.fs.regularFileIdentity(at: sharedPath)
-        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true, voiceSources: .independent)
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3, reuseVoice: true, voiceSources: .independent, includeTransferMD5: checksum == "added" || checksum == "corrupt")
+        if checksum == "corrupt" {
+            try f.fs.writeAtomically(Data(repeating: 0, count: Int(shared.transferSize)), to: sharedPath)
+            gate.release()
+            let info = try await f.library.preDownloadInfo(game)
+            #expect(info.state == .available && info.version == "3.0" && !info.canDelete)
+            #expect(try cache.load() == nil)
+            return
+        }
         await #expect(throws: LauncherError.self) { _ = try await f.library.preDownloadInfo(game) }
         #expect(try cache.load() == old)
         gate.release()
@@ -1923,7 +1932,14 @@ extension GameLibraryTests {
         #expect(info.state == .paused && info.version == "3.0" && info.downloaded == shared.transferSize)
         let replacement = try #require(try cache.load())
         #expect(try replacement.plan.id == info.planID)
-        #expect(try f.fs.regularFileIdentity(at: sharedPath) == sharedIdentity)
+        let replacementObject = try #require(replacement.plan.containers[sharedID]?.object)
+        let newPath = try cache.part(replacementObject)
+        if checksum == "unchanged" { #expect(try f.fs.regularFileIdentity(at: newPath) == sharedIdentity) }
+        else {
+            #expect(newPath != sharedPath)
+            #expect(try f.fs.size(at: sharedPath) == nil)
+            #expect(try f.fs.size(at: newPath) == shared.transferSize)
+        }
         let start = f.cdn.requestLog.count
         _ = try await libraryCollect(await library.resumePreDownload(game, expectedPlanID: info.planID))
         #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path == "chunks/" + sharedID })
@@ -1978,8 +1994,8 @@ private enum FixtureVoiceSources: Sendable {
 }
 
 private extension LibraryFixture {
-    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english, rechunkBase: Bool = false) throws {
-        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, reuseVoice: reuseVoice, voiceSources: voiceSources, rechunkBase: rechunkBase)
+    func advertisePreDownload(enableLdiff: Bool = true, diffTags: [String] = ["1.0"], target: String = "2.0", changedVoices: Bool = false, edition: GameDefinition = game, mainTag: String = "1.0", futureVersion: Int = 2, reuseVoice: Bool = false, voiceSources: FixtureVoiceSources = .english, rechunkBase: Bool = false, includeTransferMD5: Bool = false) throws {
+        try advertise(futureVersion, games: [edition], enableLdiff: enableLdiff, changedVoices: changedVoices, includeTransferMD5: includeTransferMD5, reuseVoice: reuseVoice, voiceSources: voiceSources, rechunkBase: rechunkBase)
         if enableLdiff { try advertisePatches() }
         let groups = voiceSources.groups
         let categories: [[String: Any]] = groups.map { id, matching in ["category_id": id, "matching_field": matching,

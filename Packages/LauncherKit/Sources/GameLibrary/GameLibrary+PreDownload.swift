@@ -79,7 +79,7 @@ extension GameLibrary {
                     let old = current.plan
                     if old.edition == offered.edition, old.sourceTag == branches.main.tag,
                         old.sourceTag == offered.sourceTag, old.kind == offered.kind {
-                        let state = try scope.cache.replacementState(offered, from: current)
+                        let state = try await scope.cache.prepareReplacement(offered, from: current)
                         if old.targetTag == offered.targetTag || !state.verified.isEmpty {
                             try scope.cache.publishReplacement(state)
                             return try scope.cache.info(state, installed: installed, edition: game.id)
@@ -140,14 +140,16 @@ extension GameLibrary {
         } else {
             guard let installed = scope.record.installed else { throw LauncherError.io("game is not installed") }
             let branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID)
-            if let saved = try scope.cache.loadOrRetireInvalid(), saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+            let saved = try scope.cache.loadOrRetireInvalid()
+            if let saved, saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
                 throw LauncherError.io("pre-download cache belongs to the available update")
             }
             guard let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag else {
                 throw LauncherError.io("pre-download unavailable")
             }
             let plan = try await discoverPreDownload(game, record: scope.record, branch: future)
-            state = try scope.cache.replace(plan)
+            state = try await scope.cache.prepareReplacement(plan, from: saved)
+            try scope.cache.publishReplacement(state)
             hooks.reach(.afterPreDownloadPlanStored)
         }
         state.completed = false
