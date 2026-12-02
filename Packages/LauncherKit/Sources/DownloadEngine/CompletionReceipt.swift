@@ -122,5 +122,5 @@ func cleanupInstallStaging(planID: SafeIdentifier, fs: ContainedFileSystem) thro
     }
     // Retire the plan before recursive removal can delete its completion journal.
     try fs.removeFile(at: SafeRelativePath(".macgacha-staging/\(planID)/plan.json"))
-    try fs.removeItem(at: SafeRelativePath(".macgacha-staging/\(planID)"))
+    try fs.removeOwnedItem(at: SafeRelativePath(".macgacha-staging/\(planID)"))
 }

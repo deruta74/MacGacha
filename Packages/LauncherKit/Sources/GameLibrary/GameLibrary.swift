@@ -220,6 +220,7 @@ public actor GameLibrary {
             try await store.save(record, for: game.id) // 1. Persist intent before removal.
             try checkLocation(record.installPath, records: records, game: game)
             if let fs {
+                try PreDownloadStore(fs: fs).remove()
                 if record.ownership == .created {
                     try fs.removePinnedRoot(onlyIfEmpty: false)
                 } else {
@@ -235,9 +236,9 @@ public actor GameLibrary {
                         } catch LauncherError.unsafePath { skipped += 1 }
                     }
                     if skipped > 0 { await log?.log(.info, "game-library", "Managed paths left untouched", metadata: ["count": String(skipped)]) }
-                    for name in [".macgacha-staging", ".macgacha-receipts", ".macgacha-predownload"] { try fs.removeItem(at: SafeRelativePath(name)) }
+                    for name in [".macgacha-staging", ".macgacha-receipts"] { try fs.removeOwnedItem(at: SafeRelativePath(name)) }
                     try fs.removeFile(at: SafeRelativePath(".macgacha-state.json"))
-                    try fs.pruneEmptyDirectories()
+                    try fs.pruneEmptyDirectories(maximumEntries: InstallPlan.maximumFiles * 2)
                     try fs.removePinnedRoot(onlyIfEmpty: true)
                 }
             }
@@ -378,8 +379,8 @@ public actor GameLibrary {
         var requiresPatchMetadata = false
         if kind == .update {
             let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, fileOps: fileOps, expectedRootIdentity: record.installIdentity))
-            if let saved = try cache.load() {
-                requiresPatchMetadata = saved.plan.edition == game.id && saved.plan.sourceTag == installed.tag && saved.plan.targetTag == target.build.tag
+            if let saved = try cache.loadOrRetireInvalid() {
+                requiresPatchMetadata = saved.plan.kind == .patch && saved.plan.edition == game.id && saved.plan.sourceTag == installed.tag && saved.plan.targetTag == target.build.tag
             }
         }
         let patch = kind == .update ? try await patchPlan(game, id: id, target: target, installed: installed, snapshot: snapshot,
@@ -399,7 +400,8 @@ public actor GameLibrary {
         if !branch.diffTags.contains(installed.tag), !requiresPatchMetadata { return nil }
         do {
             let config = if let configuration { try configuration.get() } else { try await gameConfig(game) }
-            guard config.enableLdiff else { return nil }
+            guard let enabled = config.reportedEnableLdiff else { throw LauncherError.transport("Update metadata unavailable") }
+            guard enabled else { return nil }
             guard branch.diffTags.contains(installed.tag) else { throw LauncherError.io("patch source unavailable") }
             let build = try await api.patchBuild(branch)
             guard build.tag == target.build.tag, build.buildID == target.build.buildID else {
@@ -491,7 +493,7 @@ public actor GameLibrary {
         return value
     }
 
-    private func planned(_ categories: [BuildCategory], game: GameDefinition) async throws -> [PlannedCategory] {
+    func planned(_ categories: [BuildCategory], game: GameDefinition) async throws -> [PlannedCategory] {
         let cache: ContainedFileSystem?
         do {
             cache = try ContainedFileSystem(root: await store.manifestCache(for: game.id), fileOps: fileOps)

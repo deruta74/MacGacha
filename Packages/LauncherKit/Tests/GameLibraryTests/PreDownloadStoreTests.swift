@@ -34,14 +34,120 @@ import TestSupport
         #expect(try fs.size(at: cache.part(object)) == nil)
     }
 
+    @Test(arguments: [false, true]) func releasedSubsetPrunesOnceWithoutRepublishingOnResume(chunk: Bool) throws {
+        let temp = try TempDir(), ops = CacheFileOps(), fs = try ContainedFileSystem(root: temp.url, fileOps: ops)
+        let cache = try PreDownloadStore(fs: fs)
+        let base = try cachePlan(fs: fs, rawID: "keep", chunk: chunk)
+        let keep = try #require(base.containers.values.first?.object)
+        let drop = try cachePlan(fs: fs, rawID: "drop", chunk: chunk)
+        let removed = try #require(drop.containers.values.first?.object)
+        let objects = base.containers.merging(drop.containers) { first, _ in first }
+        let full = try PreDownloadPlan(edition: base.edition, region: base.region, installation: base.installation,
+            sourceTag: base.sourceTag, targetTag: base.targetTag, buildID: base.buildID, patchID: base.patchID, kind: base.kind,
+            categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: objects.keys.sorted())], voices: [], containers: objects)
+        var state = try cache.replace(full)
+        let bytes = Data("cache".utf8)
+        for object in [keep, removed] {
+            try fs.writeAtomically(chunk ? rawZstd(bytes) : bytes, to: cache.part(object))
+            if chunk { try fs.writeAtomically(Data([1]), to: cache.transferPart(object)) }
+        }
+        state.verified = Set(objects.keys); state.completed = !chunk; try cache.save(state)
+        let file = FileTask(path: try SafeRelativePath("file"), size: 5, digest: keep.decodedDigest,
+            extents: [Extent(source: .chunk(id: keep.id), fileOffset: 0, length: 5, digest: keep.decodedDigest)],
+            recipe: chunk ? nil : .copy(container: keep.id, offset: 0, length: 5))
+        let released = InstallPlan(id: try SafeIdentifier("released"), objects: [keep.id: keep], files: [file])
+        let target = InstalledBuild(tag: full.targetTag, buildID: "release", categories: [], voices: [])
+        let record = GameRecord(installPath: temp.url, ownership: .created, executable: file.path,
+            installed: InstalledBuild(tag: full.sourceTag, buildID: "source", categories: [], voices: []), installIdentity: full.installation)
+        let directory = try #require(try fs.pinDirectoryIfPresent(at: PreDownloadStore.objects))
+        let inode = try directory.rootIdentity().inode
+        ops.observedDirectory.withLock { $0 = inode }
+        for attempt in 0..<2 {
+            ops.counts.withLock { $0 = (0, 0) }
+            #expect(try PreDownloadObjectCache.prepare(edition: full.edition, record: record, target: target,
+                plan: released, fs: fs, hooks: .none) != nil)
+            let counts = ops.counts.withLock { $0 }
+            #expect(counts.syncs == 1)
+            #expect(counts.publications == (!chunk && attempt == 0 ? 1 : 0))
+            let saved = try #require(try cache.load())
+            #expect(!saved.completed && saved.verified == [keep.id])
+            #expect(try fs.size(at: cache.part(removed)) == nil)
+            #expect(try fs.size(at: cache.transferPart(removed)) == nil)
+            if chunk { #expect(try fs.size(at: cache.transferPart(keep)) == 1) }
+        }
+    }
+
+    @Test func voiceSourceEncodingPreservesOlderDescriptorsAndCanonicalizesGroups() throws {
+        let legacyJSON = Data(#"{"id":"game","matchingField":"game","containers":[],"localSourceVoices":["en-us","ja-jp"]}"#.utf8)
+        var legacy = try JSONDecoder().decode(PreDownloadCategory.self, from: legacyJSON)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let canonical = try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: legacyJSON), options: [.sortedKeys])
+        #expect(try encoder.encode(legacy) == canonical)
+        let survives = legacy.retainSourceOwners(in: ["en-us"])
+        #expect(!survives)
+        #expect(legacy.localSourceVoices == ["en-us"])
+        let groups = [["ja-jp", "en-us"], ["en-us"], ["en-us", "ja-jp"]]
+        #expect(PreDownloadCategory.canonicalGroups(groups) == [["en-us"], ["en-us", "ja-jp"]])
+    }
+
+    @Test(arguments: [false, true]) func onlyPatchReceiptsAreListedInSavedState(chunk: Bool) throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), store = try PreDownloadStore(fs: fs)
+        let plan = try cachePlan(fs: fs, chunk: chunk), object = try #require(plan.containers.values.first?.object)
+        var state = try store.replace(plan)
+        let payload = chunk ? rawZstd(Data("cache".utf8)) : Data("cache".utf8)
+        try fs.writeAtomically(payload, to: store.part(object))
+        state.verified.insert(object.id)
+        for completed in [false, true] {
+            state.completed = completed
+            try store.save(state)
+            let bytes = try fs.readFile(at: PreDownloadStore.statePath, maxBytes: PreDownloadStore.maximumBytes)
+            var json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+            #expect(json["verified"] as? [String] == (chunk ? nil : [object.id]))
+            #expect(try store.load() == state)
+            if chunk {
+                json["verified"] = [object.id] // Legacy states serialized chunk receipts.
+                try fs.writeAtomically(JSONSerialization.data(withJSONObject: json), to: PreDownloadStore.statePath)
+                #expect(try store.load() == state)
+            }
+        }
+        try fs.removeFile(at: store.part(object))
+        if chunk {
+            let loaded = try #require(try store.load())
+            #expect(loaded.verified.isEmpty && !loaded.completed)
+        }
+    }
+
     @Test func descriptorIdentityIsCanonicalAndChangesWithSelectors() throws {
         let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
         let a = try cachePlan(fs: fs), b = try cachePlan(fs: fs, build: "promoted")
+        // These are the exact keys hashed by releases that predate chunk plans.
+        let legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as? [String: Any])
+        #expect(Set(legacy.keys) == ["edition", "region", "installation", "sourceTag", "targetTag", "buildID",
+            "patchID", "categories", "voices", "containers"])
         let roundTrip = try JSONDecoder().decode(PreDownloadPlan.self, from: JSONEncoder().encode(a))
         try roundTrip.validate()
         #expect(try a.id == roundTrip.id)
         #expect(try a.digest != b.digest)
         #expect(a.containers.keys == b.containers.keys)
+    }
+
+    @Test func storeReplacementPublishesVerifiedChunkUnderNewChecksum() throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), store = try PreDownloadStore(fs: fs)
+        let old = try cachePlan(fs: fs, chunk: true, includeTransferMD5: false)
+        let oldObject = try #require(old.containers["raw"]?.object)
+        var state = try store.replace(old)
+        let payload = rawZstd(Data("cache".utf8))
+        try fs.writeAtomically(payload, to: store.part(oldObject))
+        state.verified.insert("raw"); state.completed = true; try store.save(state)
+
+        let next = try cachePlan(fs: fs, target: "3.0", chunk: true)
+        let nextObject = try #require(next.containers["raw"]?.object)
+        let replacement = try store.replace(next)
+        #expect(replacement.completed && replacement.verified == ["raw"])
+        #expect(try store.load() == replacement)
+        #expect(try fs.readFile(at: store.part(nextObject), maxBytes: payload.count) == payload)
+        #expect(try fs.size(at: store.part(oldObject)) == nil)
     }
 
     @Test func statePublicationReplacementAndDeletionAreContained() throws {
@@ -123,7 +229,7 @@ import TestSupport
     }
 
     @Test(arguments: [false, true]) func interruptedCleanupRetainsRecoverablePublication(deleting: Bool) throws {
-        let root = try TempDir(), fault = CacheUnlinkFault(), fs = try ContainedFileSystem(root: root.url, fileOps: fault)
+        let root = try TempDir(), fault = CacheFileOps(), fs = try ContainedFileSystem(root: root.url, fileOps: fault)
         let store = try PreDownloadStore(fs: fs), old = try cachePlan(fs: fs)
         _ = try store.replace(old)
         let object = try #require(old.containers.values.first).object
@@ -143,21 +249,32 @@ import TestSupport
 }
 
 func cacheDigest(_ data: Data) -> Digest { var h = StreamingHasher(.md5); h.update(data); return h.finalize() }
-func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw") throws -> PreDownloadPlan {
-    let digest = cacheDigest(Data("cache".utf8)), id = SophonPlanner.patchContainerIdentity(id: rawID, digest: digest)
-    let object = ChunkObject(id: id, urls: [URL(string: "https://cdn.hoyoverse.com/raw")!], transferSize: 5,
-        transferDigest: digest, decodedSize: 5, decodedDigest: digest)
+func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw", chunk: Bool = false, includeTransferMD5: Bool = true) throws -> PreDownloadPlan {
+    let data = Data("cache".utf8), digest = cacheDigest(data)
+    let encoded = chunk ? rawZstd(data) : data
+    let id = chunk ? rawID : SophonPlanner.patchContainerIdentity(id: rawID, digest: digest)
+    let object = ChunkObject(id: id, urls: [URL(string: "https://cdn.hoyoverse.com/raw")!], transferSize: Int64(encoded.count),
+        transferDigest: includeTransferMD5 ? cacheDigest(encoded) : nil, decodedSize: Int64(data.count), decodedDigest: digest, codec: chunk ? .zstd : .identity)
     return try PreDownloadPlan(edition: "genshin", region: .global, installation: fs.rootIdentity(), sourceTag: "1.0", targetTag: target,
-        buildID: build, patchID: "patch", categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: [id])], voices: [],
+        buildID: build, patchID: chunk ? nil : "patch", kind: chunk ? .chunks : .patch, categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: [id])], voices: [],
         containers: [id: PreDownloadContainer(rawID: rawID, object: object)])
 }
 
-private final class CacheUnlinkFault: FileOps, Sendable {
+private final class CacheFileOps: FileOps, Sendable {
+    let observedDirectory = Mutex<UInt64?>(nil)
+    let counts = Mutex((syncs: 0, publications: 0))
     let armed = Mutex(false)
     let base = SystemFileOps()
     func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try base.write(descriptor, bytes: bytes) }
-    func synchronize(_ descriptor: Int32, durable: Bool) throws { try base.synchronize(descriptor, durable: durable) }
+    func synchronize(_ descriptor: Int32, durable: Bool) throws {
+        var info = stat()
+        if fstat(descriptor, &info) == 0, observedDirectory.withLock({ $0 == info.st_ino }) {
+            counts.withLock { $0.syncs += 1 }
+        }
+        try base.synchronize(descriptor, durable: durable)
+    }
     func rename(from source: String, in sourceDirectory: Int32, to destination: String, in destinationDirectory: Int32, exclusive: Bool) throws {
+        if destination == "state.json" { counts.withLock { $0.publications += 1 } }
         try base.rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
     }
     func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {

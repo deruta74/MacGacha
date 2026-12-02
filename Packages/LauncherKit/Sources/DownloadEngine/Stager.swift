@@ -22,7 +22,7 @@ public struct Stager: Sendable {
     private let log: EventLog?
     private let gate = StagingGate()
     private var durableFiles = false
-    private var verifiedContainers = VerifiedContainers()
+    private var verifiedParts = VerifiedParts()
 
     public init(plan: InstallPlan, fs: ContainedFileSystem, fetcher: ChunkFetcher, journal: OperationJournal,
         disk: any DiskSpaceProbe = SystemDiskSpaceProbe(), maxConcurrentObjects: Int = SpaceBudget.defaultMaxConcurrentObjects, crashHooks: CrashHooks = .none, pipeline: PipelineConfiguration = .default, patchApplier: (any WholeFilePatchApplier)? = nil, log: EventLog? = nil, deliveryWorkController: DeliveryWorkController = DeliveryWorkController()) throws {
@@ -35,26 +35,26 @@ public struct Stager: Sendable {
     }
 
     package func forRecovery() -> Self { var copy = self; copy.durableFiles = true; return copy }
-    package func sharingVerifiedContainers(_ verified: VerifiedContainers) -> Self { var copy = self; copy.verifiedContainers = verified; return copy }
+    package func sharingVerifiedParts(_ verified: VerifiedParts) -> Self { var copy = self; copy.verifiedParts = verified; return copy }
 
     /// One bounded window may run ahead. Byte progress is coalesced, while every
     /// fileVerified event is retained. Discarding the iterator cancels workers.
     public func stage(files: [FileTask]) -> AsyncThrowingStream<OperationEvent, any Error> {
         let session = StagingSession(plan: plan, files: files, fs: fs, fetcher: fetcher, journal: journal,
-            disk: disk, limit: maxConcurrentObjects, lease: StagingLease(gate: gate), crashHooks: crashHooks, pipeline: pipeline, durableFiles: durableFiles, patchApplier: patchApplier, log: log, verifiedContainers: VerifiedContainers(), deliveryWorkController: deliveryWorkController)
+            disk: disk, limit: maxConcurrentObjects, lease: StagingLease(gate: gate), crashHooks: crashHooks, pipeline: pipeline, durableFiles: durableFiles, patchApplier: patchApplier, log: log, verifiedParts: VerifiedParts(), deliveryWorkController: deliveryWorkController)
         return pipelineStream(abandon: { Task { await session.abandon(nil) } }) { try await session.next(register: $0) }
     }
-    package func forOperation() throws -> OperationStager {
+    package func forOperation(objectCache: (any InstallObjectCache)? = nil) throws -> OperationStager {
         let retention = PipelineRootRetention(key: fs.caseFoldedPathKey(for: try SafeRelativePath(".macgacha-staging/.lock")))
         return OperationStager(retention: retention, session: StagingSession(plan: plan, files: [], fs: fs, fetcher: fetcher, journal: journal,
-            disk: disk, limit: maxConcurrentObjects, lease: StagingLease(gate: gate), crashHooks: crashHooks, pipeline: pipeline, retention: retention, durableFiles: durableFiles, patchApplier: patchApplier, log: log, verifiedContainers: verifiedContainers, operationWideProgress: true, deliveryWorkController: deliveryWorkController))
+            disk: disk, limit: maxConcurrentObjects, lease: StagingLease(gate: gate), crashHooks: crashHooks, pipeline: pipeline, retention: retention, durableFiles: durableFiles, patchApplier: patchApplier, log: log, verifiedParts: verifiedParts, operationWideProgress: true, objectCache: objectCache, deliveryWorkController: deliveryWorkController))
     }
 
 }
 
 /// Shared by normal and commit-recovery stagers for one pinned operation run.
 /// Journal receipts survive crashes; this digest-bound adoption cache does not.
-package final class VerifiedContainers: Sendable {
+package final class VerifiedParts: Sendable {
     private let parts = Mutex([SafeRelativePath: Digest]())
     func contains(_ path: SafeRelativePath, digest: Digest) -> Bool { parts.withLock { $0[path] == digest } }
     func insert(_ path: SafeRelativePath, digest: Digest) { parts.withLock { $0[path] = digest } }
@@ -132,7 +132,7 @@ private actor StagingSession {
     private let crashHooks: CrashHooks
     private let patchApplier: (any WholeFilePatchApplier)?
     private let log: EventLog?
-    private let verifiedContainers: VerifiedContainers
+    private let verifiedParts: VerifiedParts
     private let layout: StagingLayout
     private let referrers: [String: Set<SafeRelativePath>]
     private let known: [SafeRelativePath: FileTask]
@@ -148,7 +148,10 @@ private actor StagingSession {
     private var downloadedObjects = Set<String>()
     private var objectMirrors: [String: Int] = [:]
     private var objectFailures: [String: Int] = [:]
-    private var failedContainers = Set<String>()
+    private var failedContainers: [String: String] = [:]
+    private let fallbackCache: (any InstallObjectCache)?
+    private let cacheAdmission = PipelineLimiter(1)
+    private var checkedCacheObjects = Set<String>()
     private var chunkFallbackFiles = Set<SafeRelativePath>()
     private let containerIDs: Set<String>
     private var staged: Int64 = 0
@@ -157,7 +160,7 @@ private actor StagingSession {
     private var lastProgress: OperationEvent?
 
     init(plan: InstallPlan, files: [FileTask], fs: ContainedFileSystem, fetcher: ChunkFetcher,
-        journal: OperationJournal, disk: any DiskSpaceProbe, limit: Int, lease: StagingLease, crashHooks: CrashHooks, pipeline: PipelineConfiguration, retention: PipelineRootRetention = PipelineRootRetention(key: ""), durableFiles: Bool = false, patchApplier: (any WholeFilePatchApplier)? = nil, log: EventLog? = nil, verifiedContainers: VerifiedContainers, operationWideProgress: Bool = false, deliveryWorkController: DeliveryWorkController) {
+        journal: OperationJournal, disk: any DiskSpaceProbe, limit: Int, lease: StagingLease, crashHooks: CrashHooks, pipeline: PipelineConfiguration, retention: PipelineRootRetention = PipelineRootRetention(key: ""), durableFiles: Bool = false, patchApplier: (any WholeFilePatchApplier)? = nil, log: EventLog? = nil, verifiedParts: VerifiedParts, operationWideProgress: Bool = false, objectCache: (any InstallObjectCache)? = nil, deliveryWorkController: DeliveryWorkController) {
         ioQueue = DispatchSerialQueue(label: "org.macgacha.staging", qos: BlockingIO.quality.actorQoS)
         self.deliveryWorkController = deliveryWorkController
         let ioGate = PipelineIOGate(); self.ioGate = ioGate
@@ -166,13 +169,14 @@ private actor StagingSession {
         OperationWork.record(.referrerIndexBuild)
         self.retention = retention; self.durableFiles = durableFiles
         self.operationWideProgress = operationWideProgress
-        self.verifiedContainers = verifiedContainers
+        self.verifiedParts = verifiedParts
         self.pipeline = pipeline; transferLimiter = PipelineLimiter(limit); assemblyLimiter = PipelineLimiter(pipeline.assemblies)
         progressTracker = PipelineProgress(plan)
         var refs: [String: Set<SafeRelativePath>] = [:]
         for file in plan.files { for id in SpaceBudget.references(file) { refs[id, default: []].insert(file.path) } }
         referrers = refs
         containerIDs = Set(plan.files.compactMap { $0.recipe?.containerID })
+        fallbackCache = !containerIDs.isEmpty && objectCache?.providesFallbackChunks == true ? objectCache : nil
         known = Dictionary(uniqueKeysWithValues: plan.files.map { ($0.path, $0) })
     }
 
@@ -259,12 +263,12 @@ private actor StagingSession {
             for id in state.verifiedObjects {
                 guard let object = plan.objects[id], referrers[id]?.isSubset(of: donePaths) != true else { continue }
                 let part = try layout.object(object)
-                if containerIDs.contains(id), try fs.size(at: part) == object.transferSize,
-                    verifiedContainers.contains(part, digest: object.decodedDigest) { continue }
-                verifiedContainers.remove(part)
+                if try fs.size(at: part) == object.transferSize,
+                    verifiedParts.contains(part, digest: object.decodedDigest) { continue }
+                verifiedParts.remove(part)
                 if try fs.size(at: part) != nil {
                     if try await ChunkFetcher.verifiedPart(object, fs: fs, part: part) {
-                        if containerIDs.contains(id) { verifiedContainers.insert(part, digest: object.decodedDigest) }
+                        verifiedParts.insert(part, digest: object.decodedDigest)
                     } else {
                         try fs.removeFile(at: part)
                         objectFailures[id] = 1
@@ -289,7 +293,7 @@ private actor StagingSession {
             let path = try layout.file(file.path)
             if try fs.size(at: path) != nil { try fs.removeFile(at: path) }
         }
-        let objects = try SpaceBudget.networkObjectIDs(files: remaining, plan: plan, state: state, fs: fs)
+        let objects = try SpaceBudget.networkObjectIDs(files: remaining, plan: plan, state: state, fs: fs).subtracting(failedContainers.keys)
         var external = containerIDs
         for file in remaining {
             for id in SpaceBudget.references(file) {
@@ -397,7 +401,7 @@ private actor StagingSession {
         let task: Task<Int, any Error>
         if let existing = transfers[id] { task = existing }
         else {
-            verifiedContainers.remove(try layout.object(object))
+            verifiedParts.remove(try layout.object(object))
             let fs = fs, fetcher = fetcher, journal = journal, layout = layout, crashHooks = crashHooks
             let limiter = transferLimiter, tracker = progressTracker, mirror = objectMirrors[id] ?? 0
             let deliveryWorkController = deliveryWorkController
@@ -434,6 +438,8 @@ private actor StagingSession {
             if error is CorruptObjectError { throw AssemblyBadObject(id: id, cause: error, transferExhausted: true) }
             if let value = error as? LauncherError {
                 switch value {
+                case .http(let status, _) where fallbackCache != nil && containerIDs.contains(id) && [404, 410].contains(status):
+                    throw AssemblyBadObject(id: id, cause: value, transferExhausted: true)
                 case .digestMismatch, .sizeMismatch: throw AssemblyBadObject(id: id, cause: value, transferExhausted: true)
                 default: break
                 }
@@ -444,7 +450,7 @@ private actor StagingSession {
 
     private func completedFetch(_ object: ChunkObject, mirror: Int) throws {
         let id = object.id
-        if containerIDs.contains(id) { verifiedContainers.insert(try layout.object(object), digest: object.decodedDigest) }
+        if containerIDs.contains(id) { verifiedParts.insert(try layout.object(object), digest: object.decodedDigest) }
         objectMirrors[id] = mirror
         try state.apply(.objectVerified(id: id)); try allocation?.setCost(id, to: 0)
         if networkObjects.insert(id).inserted { totalNetwork = progressAdding(totalNetwork, object.transferSize) }
@@ -460,7 +466,7 @@ private actor StagingSession {
             let file = files[cursor]
             if donePaths.contains(file.path) { cursor += 1; continue }
             let direct: Set<String>
-            if let recipe = file.recipe, !chunkFallbackFiles.contains(file.path), !failedContainers.contains(recipe.containerID) { direct = [recipe.containerID] }
+            if let recipe = file.recipe, !chunkFallbackFiles.contains(file.path), failedContainers[recipe.containerID] == nil { direct = [recipe.containerID] }
             else { direct = Set(file.extents.compactMap { if case .chunk(let id) = $0.source { id } else { nil as String? } }) }
             let referenced = SpaceBudget.references(file).filter { networkObjects.contains($0) || direct.contains($0) }
             let added = referenced.filter { !ids.contains($0) }
@@ -498,7 +504,7 @@ private actor StagingSession {
                     transfers.removeAll(); inFlightObjects.removeAll()
                     try cleanupObjects(ids: Set(selected.flatMap { SpaceBudget.references($0) }))
                     try fs.removeFile(at: layout.object(object)); ioGate.removePart(bad.id)
-                    verifiedContainers.remove(try layout.object(object))
+                    verifiedParts.remove(try layout.object(object))
                     for file in selected where !donePaths.contains(file.path) {
                         try fs.removeFile(at: layout.file(file.path))
                         ioGate.removeOutput(file.path); runningOutputs.remove(file.path)
@@ -506,9 +512,12 @@ private actor StagingSession {
                     }
                     objectFailures[bad.id, default: 0] += 1
                     if containerIDs.contains(bad.id), bad.transferExhausted || objectFailures[bad.id, default: 0] >= object.urls.count + 1 {
-                        failedContainers.insert(bad.id)
+                        let reason: String
+                        if case .http = bad.cause as? LauncherError { reason = "containerUnavailable" }
+                        else { reason = "digestMismatch" }
+                        failedContainers[bad.id] = reason
                         for file in selected where file.recipe?.containerID == bad.id && !donePaths.contains(file.path) {
-                            try fallbackFile(file, reason: "digestMismatch")
+                            try fallbackFile(file, reason: reason)
                         }
                     } else {
                         guard objectFailures[bad.id, default: 0] < object.urls.count + 1 else { throw bad.cause }
@@ -557,6 +566,7 @@ private actor StagingSession {
                 })
                 // A retry may have deleted a corrupt part; admit it again before
                 // allocating. Unfinished output already occupies disk space.
+                try await adoptCachedChunks(direct, channel: channel)
                 for id in direct { try admitMissingPart(id) }
                 try checkCapacity(written: min(file.size, try fs.size(at: layout.file(file.path)) ?? 0))
                 try await fetchObjects(direct, channel: channel)
@@ -617,7 +627,7 @@ private actor StagingSession {
 
     private func stageRecipe(_ file: FileTask, channel: PipelineChannel) async throws -> Bool {
         guard let recipe = file.recipe else { return false }
-        if failedContainers.contains(recipe.containerID) { try fallbackFile(file, reason: "digestMismatch"); return false }
+        if let reason = failedContainers[recipe.containerID] { try fallbackFile(file, reason: reason); return false }
         guard !chunkFallbackFiles.contains(file.path) else { return false }
         try await acquireAssembly()
         let matches: Bool
@@ -650,6 +660,7 @@ private actor StagingSession {
         try Task.checkCancellation()
         guard let object = plan.objects[id] else { throw LauncherError.io("Missing plan object") }
         let part = try layout.object(object)
+        try await adoptCachedChunks([id], channel: channel)
         let resident = try state.verifiedObjects.contains(id) && fs.size(at: part) == object.transferSize
         if !resident {
             try admitMissingPart(id)
@@ -657,6 +668,34 @@ private actor StagingSession {
             catch { try fs.removeFile(at: part); throw error }
         }
         try await fetchObject(id, channel: channel)
+    }
+
+    /// A recipe can switch routes after preflight. Move matching cache allocations
+    /// before reserving fallback space. Shared extents must join the same admission.
+    private func adoptCachedChunks(_ ids: Set<String>, channel: PipelineChannel) async throws {
+        guard let fallbackCache, !ids.isSubset(of: checkedCacheObjects) else { return }
+        try await cacheAdmission.acquire()
+        do {
+            var lastAdopted: SafeRelativePath?
+            for id in ids where !checkedCacheObjects.contains(id) {
+                try Task.checkCancellation()
+                guard let object = plan.objects[id] else { throw LauncherError.io("Missing plan object") }
+                let part = try layout.object(object)
+                if try !state.verifiedObjects.contains(id) || fs.size(at: part) != object.transferSize {
+                    if try await fallbackCache.adopt(object, to: part, fs: fs) {
+                        lastAdopted = part
+                        try await journal.append(.objectVerified(id: id))
+                        crashHooks.reach(.afterObjectVerified)
+                        verifiedParts.insert(part, digest: object.decodedDigest)
+                        try completedFetch(object, mirror: 0)
+                        if let event = progressTracker.update(id, object.transferSize) { channel.send(event) }
+                    }
+                }
+                checkedCacheObjects.insert(id)
+            }
+            if let lastAdopted { try fs.synchronizeParentDirectory(of: lastAdopted) }
+        } catch { await cacheAdmission.release(); throw error }
+        await cacheAdmission.release()
     }
 
     private func admitMissingPart(_ id: String) throws {
@@ -687,7 +726,7 @@ private actor StagingSession {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             if let refs = referrers[id], refs.isSubset(of: containerIDs.contains(id) ? state.committedFiles : donePaths), let object = plan.objects[id] {
                 try fs.removeFile(at: layout.object(object))
-                verifiedContainers.remove(try layout.object(object))
+                verifiedParts.remove(try layout.object(object))
                 transfers.removeValue(forKey: id); ioGate.removePart(id)
             }
         }

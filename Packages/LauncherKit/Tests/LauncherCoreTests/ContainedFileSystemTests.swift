@@ -471,3 +471,76 @@ private final class RemountIdentityProvider: FileSystemIdentityProvider, Sendabl
     #expect(throws: LauncherError.io("install folder was replaced")) { try checked.createRootDurably() }
     #expect(!FileManager.default.fileExists(atPath: root.path))
 }
+
+@Test func discardingGroupWritableDirectoryUsesExistingPermissions() throws {
+    let root = try TempDir(), fs = try ContainedFileSystem(root: root.url)
+    let path = try SafeRelativePath("shared")
+    try fs.writeAtomically(Data([1]), to: SafeRelativePath("shared/entry"))
+    let fd = open(path.resolved(against: root.url).path, O_RDONLY | O_DIRECTORY)
+    try #require(fd >= 0)
+    defer { close(fd) }
+    // Grant directory access through the Darwin everyone group. An open
+    // descriptor lets us inspect the mode even after the tree is unlinked.
+    let acl = try #require(acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow:read,write,execute,append,delete_child,writeattr,writeextattr\n"))
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    try #require(fchmod(fd, 0o570) == 0)
+    try #require(acl_set_fd(fd, acl) == 0)
+    try #require(faccessat(fd, ".", W_OK | X_OK, AT_EACCESS) == 0)
+    try fs.removeOwnedItem(at: path)
+    var info = stat()
+    try #require(fstat(fd, &info) == 0)
+    #expect(info.st_mode & 0o777 == 0o570)
+    #expect(try fs.itemType(at: path) == nil)
+}
+
+@Test(arguments: [false, true]) func discardedEntriesAreUnlinkedAfterClosingTheDirectoryStream(pruning: Bool) throws {
+    let root = try TempDir(), ops = ObservedDiscard(), fs = try ContainedFileSystem(root: root.url, fileOps: ops)
+    let directory = try SafeRelativePath("discard"), kept = try SafeRelativePath("discard/keep")
+    try fs.writeAtomically(Data([1]), to: kept)
+    let fd = open(directory.resolved(against: root.url).path, O_RDONLY | O_DIRECTORY)
+    try #require(fd >= 0)
+    for index in 0..<2050 {
+        let child = openat(fd, "unused-\(index)", O_CREAT | O_WRONLY | O_EXCL, 0o600)
+        guard child >= 0 else { close(fd); throw POSIXError(.EIO) }
+        close(child)
+    }
+    close(fd)
+    if pruning {
+        try fs.pruneFlatDirectory(at: directory, keeping: ["keep"])
+        #expect(try fs.contentsOfDirectory(at: directory) == [kept])
+    } else {
+        try fs.removeOwnedItem(at: directory)
+        #expect(try fs.itemType(at: directory) == nil)
+    }
+    // The caller owns one parent descriptor. fdopendir must have released its
+    // separate enumeration descriptor before the first unlink.
+    #expect(ops.directoryDescriptors.withLock { $0 } == 1)
+}
+
+private final class ObservedDiscard: FileOps {
+    let directoryDescriptors = Mutex<Int?>(nil)
+    func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
+        if name.hasPrefix("unused-") {
+            directoryDescriptors.withLock { count in
+                guard count == nil else { return }
+                var expected = stat()
+                guard fstat(directory, &expected) == 0 else { return }
+                count = (0..<getdtablesize()).reduce(into: 0) { total, fd in
+                    var info = stat()
+                    if fstat(fd, &info) == 0, info.st_dev == expected.st_dev, info.st_ino == expected.st_ino { total += 1 }
+                }
+            }
+        }
+        try SystemFileOps().unlink(name, in: directory, isDirectory: isDirectory)
+    }
+    func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int {
+        try SystemFileOps().write(descriptor, bytes: bytes)
+    }
+    func synchronize(_ descriptor: Int32, durable: Bool) throws {
+        try SystemFileOps().synchronize(descriptor, durable: durable)
+    }
+    func rename(from source: String, in sourceDirectory: Int32, to destination: String,
+        in destinationDirectory: Int32, exclusive: Bool) throws {
+        try SystemFileOps().rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
+    }
+}

@@ -20,7 +20,9 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// Preserve the root pin and expected identity when layering I/O policy.
     package func replacingFileOps(_ value: any FileOps) -> Self { var copy = self; copy.fileOps = SpaceAwareFileOps(base: value); return copy }
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
-    private static let entryLimit = 100_000
+    // Scope smaller listing budgets to one test and the operations it calls.
+    @TaskLocal package static var listingLimitForTesting: Int = 100_000
+    private static var entryLimit: Int { min(100_000, max(1, listingLimitForTesting)) }
 
     public init(root: URL, fileOps: any FileOps = SystemFileOps(), expectedRootIdentity: FileSystemIdentity? = nil,
         identityProvider: any FileSystemIdentityProvider = SystemFileSystemIdentityProvider()) throws {
@@ -46,6 +48,12 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     package func availableBytes(using probe: any DiskSpaceProbe) throws -> Int64 {
         try probe.availableBytes(at: root)
+    }
+
+    package func allocationUnit(using probe: any DiskSpaceProbe) throws -> Int64 {
+        let unit = try probe.allocationUnit(at: root)
+        guard unit > 0 else { throw LauncherError.io("Invalid volume allocation unit") }
+        return unit
     }
 
     /// Descriptor-relative metadata only; a symlink is never followed or aged
@@ -75,10 +83,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Removes directories only. Foreign files, symlinks and special entries are
     /// left untouched, and symlinks are never traversed.
-    package func pruneEmptyDirectories() throws {
+    package func pruneEmptyDirectories(maximumEntries: Int = 100_000) throws {
         guard let fd = try directory([], create: false) else { return }
         defer { close(fd) }
-        var budget = Self.entryLimit
+        var budget = maximumEntries
         _ = try pruneEmpty(fd, depth: 0, budget: &budget)
     }
 
@@ -113,7 +121,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
         guard child >= 0 else { throw accessError(path.description) }
         defer { close(child) }
         var budget = Self.entryLimit
-        guard try names(in: child, budget: &budget).isEmpty else { return }
+        guard try names(in: child, budget: &budget, maximumEntries: 1).isEmpty else { return }
         try fileOps.unlink(name, in: parent, isDirectory: true)
         try synchronize(parent)
     }
@@ -166,7 +174,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Removes the pinned tree and unlinks its leaf only while it still names
     /// that directory. An exchanged pathname never redirects recursive deletion.
-    package func removePinnedRoot(onlyIfEmpty: Bool) throws {
+    package func removePinnedRoot(onlyIfEmpty: Bool, checkAvailability: () throws -> Void = { try Task.checkCancellation() }) throws {
         guard let pinnedRoot else { throw LauncherError.io("Root is not pinned") }
         let parent = open(root.deletingLastPathComponent().path, Self.directoryFlags & ~O_NOFOLLOW)
         guard parent >= 0 else { throw accessError("install location") }
@@ -183,13 +191,14 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try requireIdentity()
         guard let target = try directory([], create: false) else { throw LauncherError.io("Directory is missing") }
         defer { close(target) }
-        var budget = Self.entryLimit
-        let children = try names(in: target, budget: &budget)
-        if onlyIfEmpty && !children.isEmpty { return }
-        for child in children {
-            try removeEntry(child, parent: target, display: child, insideTree: true, depth: 0, budget: &budget)
+        if onlyIfEmpty {
+            var budget = 1
+            guard try names(in: target, budget: &budget, maximumEntries: 1).isEmpty else { return }
+            try synchronize(target)
+        } else {
+            try emptyDiscardedDirectory(target, depth: 0, checkAvailability: checkAvailability)
         }
-        try synchronize(target)
+        try checkAvailability()
         try requireIdentity()
         try fileOps.unlink(root.lastPathComponent, in: parent, isDirectory: true)
         try synchronize(parent)
@@ -236,6 +245,11 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// Atomically renames a regular file, optionally replacing another regular file.
     /// Both parents are traversed without following symlinks and fsynced after rename.
     public func rename(from source: SafeRelativePath, to destination: SafeRelativePath) throws {
+        try rename(from: source, to: destination, synchronizingParents: true)
+    }
+
+    /// Cache adoption moves already-synced payloads and syncs their common staging directory as a batch.
+    package func rename(from source: SafeRelativePath, to destination: SafeRelativePath, synchronizingParents: Bool) throws {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(source.components.dropLast()), create: false) else {
             throw LauncherError.io("Rename source is missing")
@@ -256,8 +270,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try checkRegularDestination(targetName, parent: target, display: display(destination.components))
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         try fileOps.rename(from: sourceName, in: parent, to: targetName, in: target, exclusive: false)
-        try synchronize(parent)
-        try synchronize(target)
+        if synchronizingParents {
+            try synchronize(parent)
+            try synchronize(target)
+        }
     }
 
     /// The descriptor is borrowed for this call only. Durable synchronization requests
@@ -363,13 +379,30 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Returns nil when missing; non-regular leaves and symlink ancestors are refused.
     public func size(at path: SafeRelativePath) throws -> Int64? {
+        try size(at: path, requiringSingleLink: false)
+    }
+
+    package func size(at path: SafeRelativePath, requiringSingleLink: Bool) throws -> Int64? {
+        try regularFileStat(at: path, requiringSingleLink: requiringSingleLink)?.st_size
+    }
+
+    package func allocatedFileBytes(at path: SafeRelativePath) throws -> Int64 {
+        guard let info = try regularFileStat(at: path, requiringSingleLink: true) else { return 0 }
+        let (bytes, overflow) = Int64(info.st_blocks).multipliedReportingOverflow(by: 512)
+        guard !overflow, bytes >= 0 else { throw LauncherError.io("Invalid file allocation") }
+        return bytes
+    }
+
+    private func regularFileStat(at path: SafeRelativePath, requiringSingleLink: Bool) throws -> stat? {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return nil }
         defer { close(parent) }
         guard let info = try entry(path.components.last!, parent: parent) else { return nil }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw LauncherError.unsafePath(display(path.components)) }
+        guard info.st_mode & S_IFMT == S_IFREG, !requiringSingleLink || info.st_nlink == 1 else {
+            throw LauncherError.unsafePath(display(path.components))
+        }
         guard info.st_size >= 0 else { throw LauncherError.io("Invalid file size") }
-        return info.st_size
+        return info
     }
 
     /// Removes only a regular-file leaf. Missing files are ignored; directories and symlinks are refused.
@@ -632,13 +665,14 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// hard links with names outside this tree are refused by default. Owned runtime
     /// mirrors may explicitly allow them; untrusted archive/import callers must not.
     /// Bounded like other tree operations.
-    package func inspectTree(at path: SafeRelativePath? = nil, allowingExternalHardLinks: Bool = false) throws -> [TreeEntry] {
+    package func inspectTree(at path: SafeRelativePath? = nil, allowingExternalHardLinks: Bool = false,
+        maximumEntries: Int? = nil, flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil) throws -> [TreeEntry] {
         guard let fd = try directory(path?.components ?? [], create: false) else { throw LauncherError.io("Directory is missing") }
         defer { close(fd) }
-        var budget = Self.entryLimit
+        var budget = maximumEntries ?? Self.entryLimit
         var result: [TreeEntry] = []
         var hardlinks: [String: (count: Int, expected: Int)] = [:]
-        try walkTree(fd, prefix: [], depth: 0, budget: &budget) { parent, name, components, info in
+        try walkTree(fd, prefix: [], depth: 0, budget: &budget, flatDirectoryAllowance: flatDirectoryAllowance) { parent, name, components, info in
             let relative = try SafeRelativePath(components.joined(separator: "/"))
             let type = info.st_mode & S_IFMT
             var target: String?
@@ -840,9 +874,19 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func walkTree(_ fd: Int32, prefix: [String], depth: Int, budget: inout Int,
+        flatDirectoryAllowance: (path: SafeRelativePath, limit: Int)? = nil,
         visit: (Int32, String, [String], stat) throws -> Void) throws {
         guard depth < 128 else { throw LauncherError.io("Directory depth exceeds limit") }
-        for name in try names(in: fd, budget: &budget) {
+        // Only immediate names at the designated path use this separate budget.
+        // All descendants still traverse with the ordinary shared tree limit.
+        let children: [String]
+        if let allowance = flatDirectoryAllowance, prefix == allowance.path.components {
+            var flatBudget = allowance.limit
+            children = try names(in: fd, budget: &flatBudget)
+        } else {
+            children = try names(in: fd, budget: &budget)
+        }
+        for name in children {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             guard let info = try entry(name, parent: fd) else { throw LauncherError.io("Tree entry disappeared") }
             let components = prefix + [name]
@@ -851,7 +895,8 @@ public struct ContainedFileSystem: Sendable, Hashable {
                 let child = openat(fd, name, Self.directoryFlags)
                 guard child >= 0 else { throw accessError(name) }
                 defer { close(child) }
-                try walkTree(child, prefix: components, depth: depth + 1, budget: &budget, visit: visit)
+                try walkTree(child, prefix: components, depth: depth + 1, budget: &budget,
+                    flatDirectoryAllowance: flatDirectoryAllowance, visit: visit)
             }
         }
     }
@@ -927,6 +972,15 @@ public struct ContainedFileSystem: Sendable, Hashable {
             remaining -= count
         }
         return result
+    }
+
+    /// Streams an exclusively owned flat object directory. Only retained names
+    /// occupy memory; an interrupted prune can restart from its published plan.
+    package func pruneFlatDirectory(at path: SafeRelativePath, keeping names: Set<String>) throws {
+        guard let fd = try directory(path.components, create: false) else { return }
+        defer { close(fd) }
+        try removeDiscardedChildren(in: fd, keeping: names, depth: 0, checkAvailability: { try Task.checkCancellation() })
+        try synchronize(fd)
     }
 
     /// Returns immediate children as paths relative to this filesystem's root.
@@ -1057,14 +1111,25 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func rawNames(in fd: Int32, budget: inout Int, maximumEntries: Int? = nil) throws -> [[UInt8]] {
-        let duplicate = dup(fd)
-        guard duplicate >= 0 else { throw LauncherError.io("Cannot duplicate directory descriptor") }
+        var result: [[UInt8]] = []
+        try visitRawNames(in: fd) { name in
+            guard budget > 0 else { throw LauncherError.io("Directory entry limit exceeded") }
+            budget -= 1
+            result.append(name)
+            return maximumEntries.map { result.count < $0 } ?? true
+        }
+        return result
+    }
+
+    private func visitRawNames(in fd: Int32, _ visit: ([UInt8]) throws -> Bool) throws {
+        // A dup shares its directory offset. Each scan needs an independent cursor.
+        let duplicate = openat(fd, ".", Self.directoryFlags)
+        guard duplicate >= 0 else { throw LauncherError.io("Cannot open directory descriptor") }
         guard let stream = fdopendir(duplicate) else {
             close(duplicate)
             throw LauncherError.io("Cannot open directory stream")
         }
         defer { closedir(stream) }
-        var result: [[UInt8]] = []
         while true {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             errno = 0
@@ -1074,12 +1139,8 @@ public struct ContainedFileSystem: Sendable, Hashable {
             }
             let name = withUnsafeBytes(of: item.pointee.d_name) { Array($0.prefix { $0 != 0 }) }
             if name == [0x2e] || name == [0x2e, 0x2e] { continue }
-            guard budget > 0 else { throw LauncherError.io("Directory entry limit exceeded") }
-            budget -= 1
-            result.append(name)
-            if let maximumEntries, result.count >= maximumEntries { break }
+            if try !visit(name) { break }
         }
-        return result
     }
 
     private func synchronize(_ fd: Int32) throws {
@@ -1618,33 +1679,75 @@ extension ContainedFileSystem {
 }
 
 extension ContainedFileSystem {
-    /// Only the identity-verified, discarded side of a move may have its directory
-    /// permissions relaxed. The authoritative source/destination is never changed.
-    package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
-        func empty(_ descriptor: Int32, depth: Int, budget: inout Int) throws {
-            try checkAvailability()
-            guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
-            var info = stat()
-            guard fstat(descriptor, &info) == 0, fchmod(descriptor, info.st_mode & 0o7777 | 0o700) == 0 else {
-                throw LauncherError.fileSystemFailure("Cannot prepare discarded move directory")
+    /// Removes an owned leaf of any type. Directories are opened without
+    /// following links, and removal streams their children under the pinned parent.
+    package func removeOwnedItem(at path: SafeRelativePath) throws {
+        guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return }
+        defer { close(parent) }
+        let name = path.components.last!
+        if let info = try entry(name, parent: parent) {
+            let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+            if isDirectory {
+                let child = openat(parent, name, Self.directoryFlags)
+                guard child >= 0 else { throw accessError("owned directory") }
+                defer { close(child) }
+                try emptyDiscardedDirectory(child, depth: 0, checkAvailability: { try Task.checkCancellation() })
             }
-            for name in try names(in: descriptor, budget: &budget) {
-                try checkAvailability()
-                guard let childInfo = try entry(name, parent: descriptor) else { continue }
-                if childInfo.st_mode & S_IFMT == S_IFDIR {
-                    let child = openat(descriptor, name, Self.directoryFlags)
-                    guard child >= 0 else { throw accessError("move cleanup") }
-                    defer { close(child) }
-                    try empty(child, depth: depth + 1, budget: &budget)
-                    try fileOps.unlink(name, in: descriptor, isDirectory: true)
-                } else { try fileOps.unlink(name, in: descriptor, isDirectory: false) }
-            }
-            try synchronize(descriptor)
+            try fileOps.unlink(name, in: parent, isDirectory: isDirectory)
         }
-        guard pinnedRoot != nil else { throw LauncherError.io("Move root is not pinned") }
-        var budget = Self.entryLimit
-        try withRootDirectoryDescriptor { try empty($0, depth: 0, budget: &budget) }
+        try synchronize(parent)
+    }
+
+    /// Permissions may be relaxed only after the caller establishes ownership
+    /// and decides to discard the directory. Symbolic links are unlinked as leaves.
+    private func emptyDiscardedDirectory(_ descriptor: Int32, depth: Int, checkAvailability: () throws -> Void) throws {
         try checkAvailability()
-        try removePinnedRoot(onlyIfEmpty: true)
+        guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw LauncherError.fileSystemFailure("Cannot inspect discarded directory") }
+        // Group or ACL permissions can allow removal without granting chmod.
+        // Only relax an owned directory when its existing access is insufficient.
+        if info.st_uid == geteuid(), info.st_mode & 0o700 != 0o700,
+            faccessat(descriptor, ".", R_OK | W_OK | X_OK, AT_EACCESS) != 0,
+            fchmod(descriptor, info.st_mode & 0o7777 | 0o700) != 0 {
+            throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
+        }
+        try removeDiscardedChildren(in: descriptor, keeping: [], depth: depth, checkAvailability: checkAvailability)
+        try synchronize(descriptor)
+    }
+
+    /// Directory cookies can become invalid after an unlink on external volumes.
+    /// Close each scan before mutating, then restart at offset zero.
+    private func removeDiscardedChildren(in descriptor: Int32, keeping names: Set<String>, depth: Int,
+        checkAvailability: () throws -> Void) throws {
+        // Each restart may revisit every retained name. Removing at least that
+        // many per full batch bounds the total entries visited linearly. Whole
+        // tree deletion has no retained names and keeps its fixed memory bound.
+        let batchSize = max(2_048, names.count)
+        while true {
+            var batch: [String] = []
+            try visitRawNames(in: descriptor) { bytes in
+                guard let name = String(bytes: bytes, encoding: .utf8) else { throw LauncherError.unsafePath("Invalid UTF-8 directory entry") }
+                if !names.contains(name) { batch.append(name) }
+                return batch.count < batchSize
+            }
+            guard !batch.isEmpty else { return }
+            for name in batch {
+                try checkAvailability()
+                guard let info = try entry(name, parent: descriptor) else { continue }
+                let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+                if isDirectory {
+                    let child = openat(descriptor, name, Self.directoryFlags)
+                    guard child >= 0 else { throw accessError("discarded directory") }
+                    defer { close(child) }
+                    try emptyDiscardedDirectory(child, depth: depth + 1, checkAvailability: checkAvailability)
+                }
+                try fileOps.unlink(name, in: descriptor, isDirectory: isDirectory)
+            }
+        }
+    }
+
+    package func removeMoveRoot(checkAvailability: () throws -> Void) throws {
+        try removePinnedRoot(onlyIfEmpty: false, checkAvailability: checkAvailability)
     }
 }

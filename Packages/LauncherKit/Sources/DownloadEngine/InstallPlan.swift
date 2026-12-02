@@ -132,6 +132,18 @@ public struct InstallPlan: Codable, Sendable {
     public let files: [FileTask]
     public let deletions: [SafeRelativePath]
 
+    /// Objects on the normal delivery route, excluding local and recipe fallbacks.
+    package static func primaryObjectIDs(in files: some Sequence<FileTask>) -> Set<String> {
+        var ids = Set<String>()
+        for file in files {
+            if let recipe = file.recipe { ids.insert(recipe.containerID); continue }
+            for extent in file.extents {
+                if case .chunk(let id) = extent.source { ids.insert(id) }
+            }
+        }
+        return ids
+    }
+
     /// Decoding validates structure independently of codec availability. Call validate()
     /// before executing either a decoded or a programmatically constructed plan.
     public init(id: SafeIdentifier, objects: [String: ChunkObject], files: [FileTask], deletions: [SafeRelativePath] = []) {

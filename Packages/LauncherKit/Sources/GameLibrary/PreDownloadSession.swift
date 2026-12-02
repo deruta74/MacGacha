@@ -95,12 +95,23 @@ actor PreDownloadSession {
             // unjournaled part is also adopted without a redundant HTTP request.
             for object in objects {
                 try Task.checkCancellation()
-                let part = try cache.part(object), size = try cache.fs.size(at: part)
-                if size == object.transferSize, try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: part) {
+                let part = try cache.part(object), partial = try cache.transferPart(object)
+                let size = try cache.fs.size(at: part)
+                if size == object.transferSize,
+                    try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: part) {
                     state.verified.insert(object.id)
-                } else {
-                    state.verified.remove(object.id)
-                    if let size, size >= object.transferSize { try cache.fs.removeFile(at: part) }
+                    continue
+                }
+                state.verified.remove(object.id)
+                if partial != part, size != nil {
+                    try cache.fs.removeFile(at: part)
+                }
+                if let size = try cache.fs.size(at: partial), size >= object.transferSize {
+                    if partial != part, size == object.transferSize, try await ChunkFetcher.verifiedPart(object, fs: cache.fs, part: partial) {
+                        try cache.fs.fullSync(at: partial)
+                        try cache.fs.rename(from: partial, to: part)
+                        state.verified.insert(object.id)
+                    } else { try cache.fs.removeFile(at: partial) }
                 }
             }
             state.completed = false; try cache.save(state)
@@ -108,16 +119,22 @@ actor PreDownloadSession {
             progress.initialize(downloaded: downloaded, total: try plan.bytes, credited: state.verified, predicted: Set(plan.containers.keys))
             channel.send(.phase(.checkingSpace)); channel.send(progress.snapshot())
             let pending = objects.filter { !state.verified.contains($0.id) }
+            // Workers own disjoint parts. Recheck live capacity each window while
+            // subtracting completed growth from the initial allocation budget.
+            let unit = try pending.isEmpty ? 1 : cache.fs.allocationUnit(using: prepared.disk)
+            let growth = try pending.map { object in
+                let remainder = object.transferSize % unit
+                let rounded = try SpaceBudget.adding(object.transferSize, remainder == 0 ? 0 : unit - remainder)
+                let allocated = try cache.fs.allocatedFileBytes(at: cache.transferPart(object))
+                return rounded - min(rounded, allocated)
+            }
+            var remaining = try growth.reduce(Int64(0), SpaceBudget.adding)
             var cursor = 0
             while cursor < pending.count {
                 try Task.checkCancellation()
                 // No worker is writing between windows: this live capacity
                 // snapshot cannot race truncation or count bytes twice. Reserve
                 // all remaining cache growth, since completed parts stay resident.
-                let remaining = try pending[cursor...].reduce(Int64(0)) { total, object in
-                    let size = min(object.transferSize, try cache.fs.size(at: cache.part(object)) ?? 0)
-                    return try SpaceBudget.adding(total, object.transferSize - size)
-                }
                 let required = try SpaceBudget.adding(SpaceBudget.margin, remaining), available = try cache.fs.availableBytes(using: prepared.disk)
                 guard available >= required else { throw LauncherError.insufficientSpace(required: required, available: available) }
                 if cursor == 0 { channel.send(.phase(.staging)) }
@@ -141,11 +158,13 @@ actor PreDownloadSession {
                             try await prepared.deliveryWorkController.acquire(.transfer)
                             defer { prepared.deliveryWorkController.release(.transfer) }
                             return try await BlockingIO.run {
-                                let part = try cache.part(object)
-                                try await prepared.fetcher.fetch(object, fs: cache.fs, part: part) { bytes in
+                                let part = try cache.transferPart(object)
+                                _ = try await prepared.fetcher.fetch(object, fs: cache.fs, part: part, startingMirror: 0,
+                                    verifyDecodedIfNeeded: object.codec == .zstd) { bytes in
                                     if let snapshot = progress.update(object.id, bytes) { channel.send(snapshot) }
                                 }
                                 try cache.fs.fullSync(at: part)
+                                if object.codec == .zstd { try cache.fs.rename(from: part, to: cache.part(object)) }
                                 return object
                             }
                         }
@@ -156,15 +175,17 @@ actor PreDownloadSession {
                     do {
                         while let object = try await group.next() {
                             try Task.checkCancellation()
-                            // Only this coordinator publishes receipts. Each
-                            // worker verified and synced payload before returning.
-                            state.verified.insert(object.id); try cache.save(state)
+                            // Chunk workers already published their synced rename. Patch
+                            // receipts share one state file and must be serialized here.
+                            state.verified.insert(object.id)
+                            if plan.kind == .patch { try cache.save(state) }
                             prepared.hooks.reach(.afterPreDownloadObjectStored)
                             _ = progress.update(object.id, object.transferSize); channel.send(progress.snapshot())
                             if let object = iterator.next() { submit(object) }
                         }
                     } catch { group.cancelAll(); throw error } // The scope joins every sibling before releasing exclusion.
                 }
+                for index in start..<cursor { remaining -= growth[index] }
             }
             try Task.checkCancellation()
             state.completed = true; try cache.save(state)

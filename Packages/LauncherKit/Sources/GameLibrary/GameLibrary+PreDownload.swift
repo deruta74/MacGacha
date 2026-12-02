@@ -24,24 +24,35 @@ extension GameLibrary {
         guard let record = try await store.load(game.id), let installed = record.installed, !record.uninstalling else { return .unavailable }
         try locationProbe.requireAvailable(at: record.installPath)
         let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, expectedRootIdentity: record.installIdentity))
-        let saved = try cache.load()
+        let observed: PreDownloadStore.Snapshot
+        do { observed = try cache.snapshot() }
+        catch LauncherError.journalCorrupt {
+            let deleteOnly = PreDownloadInfo(state: .unavailable, canDelete: true)
+            guard refresh, record.pending == nil else { return deleteOnly }
+            do {
+                let scope = try await preDownloadScope(game)
+                defer { withExtendedLifetime(scope) {} }
+                guard scope.record == record else { return deleteOnly }
+                observed = try scope.cache.snapshotOrRetireInvalid()
+            } catch LauncherError.busy { return deleteOnly }
+        }
+        let saved = observed.state
         if !refresh { return try cache.info(saved, installed: installed, edition: game.id) }
         if record.pending != nil { return PreDownloadInfo(state: .unavailable, canDelete: saved != nil) }
         let branches: (main: GameBranch, preDownload: GameBranch?)
         do { branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID) }
         catch {
-            if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
+            if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled { throw LauncherError.cancelled }
             return try cache.info(saved, installed: installed, edition: game.id)
         }
         var offered: PreDownloadPlan?
         var discoveryFailed = false
-        if let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag {
+        if saved?.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) != true,
+            let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag {
             do {
-                if try await api.config(biz: game.biz, gameID: game.requiredPublisherID).enableLdiff {
-                    offered = try await discoverPreDownload(game, record: record, branch: future)
-                }
+                offered = try await discoverPreDownload(game, record: record, branch: future)
             } catch {
-                if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
+                if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled { throw LauncherError.cancelled }
                 discoveryFailed = true
             }
         }
@@ -49,21 +60,38 @@ extension GameLibrary {
             let scope = try await preDownloadScope(game)
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
-            var current = try scope.cache.load()
+            let latest = try scope.cache.snapshotOrRetireInvalid()
+            let current = latest.state
+            // Discovery runs outside exclusion. A transfer, deletion or newer
+            // refresh may already have published the state the caller should see.
+            guard latest == observed else {
+                return try scope.cache.info(current, installed: installed, edition: game.id)
+            }
+            if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+                // The installed build can consume these parts now. Keep them even
+                // if the publisher is already offering a later campaign.
+                if promoted.withdrawn != !promoted.completed {
+                    promoted.withdrawn = !promoted.completed
+                    try scope.cache.save(promoted)
+                } else {
+                    try scope.cache.advanceRevision()
+                }
+                return try scope.cache.info(promoted, installed: installed, edition: game.id)
+            }
+            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
+            if let offered {
+                if let current {
+                    if let state = try await BlockingIO.run({ try scope.cache.reconcileOffer(offered, replacing: current) }) {
+                        return try scope.cache.info(state, installed: installed, edition: game.id)
+                    }
+                }
+                return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
+            }
             if let old = current, old.plan.edition != game.id || old.plan.sourceTag != installed.tag
                 || (branches.main.tag != old.plan.sourceTag && branches.main.tag != old.plan.targetTag)
                 || branches.preDownload.map({ $0.tag != old.plan.targetTag }) == true {
-                try scope.cache.remove(); current = nil
-            }
-            // Branch selectors already establish staleness even if the new
-            // campaign's config/build/manifest could not be loaded.
-            if discoveryFailed { return try scope.cache.info(current, installed: installed, edition: game.id) }
-            if let offered {
-                if current != nil {
-                    let state = try scope.cache.replace(offered)
-                    return try scope.cache.info(state, installed: installed, edition: game.id)
-                }
-                return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
+                try scope.cache.remove()
+                return .unavailable
             }
             if var current {
                 current.withdrawn = branches.main.tag != current.plan.targetTag || !current.completed
@@ -75,11 +103,8 @@ extension GameLibrary {
             // A live session or another operation can defer mutation. Preserve
             // the existing overlay when the discovered campaign still agrees;
             // do not hide a paused/ready cache merely because it cannot prune.
-            if let saved,
-                saved.plan.edition == game.id, saved.plan.sourceTag == installed.tag,
-                branches.main.tag == saved.plan.sourceTag || branches.main.tag == saved.plan.targetTag,
-                branches.preDownload.map({ $0.tag == saved.plan.targetTag }) ?? true,
-                discoveryFailed || branches.main.tag == saved.plan.targetTag || offered != nil {
+            if let saved, discoveryFailed || saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main)
+                || offered.map(saved.plan.sameCampaign(as:)) == true {
                 return try cache.info(saved, installed: installed, edition: game.id)
             }
             return PreDownloadInfo(state: .unavailable, canDelete: saved != nil)
@@ -99,20 +124,25 @@ extension GameLibrary {
         defer { withExtendedLifetime(scope) {} }
         var state: PreDownloadState
         if resume {
-            guard let saved = try scope.cache.load(), saved.plan.edition == game.id,
+            guard let saved = try scope.cache.loadOrRetireInvalid(), saved.plan.edition == game.id,
                 saved.plan.sourceTag == scope.record.installed?.tag, !saved.withdrawn else { throw LauncherError.io("pre-download plan unavailable") }
             let savedID = try saved.plan.id
             guard expected == nil || expected == savedID else { throw LauncherError.io("pre-download plan changed") }
+            try scope.cache.pruneUnreferencedParts(saved)
             state = saved
         } else {
             guard let installed = scope.record.installed else { throw LauncherError.io("game is not installed") }
             let branches = try await api.branches(biz: game.biz, gameID: game.requiredPublisherID)
-            guard let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag,
-                try await api.config(biz: game.biz, gameID: game.requiredPublisherID).enableLdiff else {
+            let saved = try scope.cache.loadOrRetireInvalid()
+            if let saved, saved.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
+                throw LauncherError.io("pre-download cache belongs to the available update")
+            }
+            guard let future = branches.preDownload, future.diffTags.contains(installed.tag), future.tag != installed.tag else {
                 throw LauncherError.io("pre-download unavailable")
             }
             let plan = try await discoverPreDownload(game, record: scope.record, branch: future)
-            state = try scope.cache.replace(plan)
+            state = try await BlockingIO.run { try scope.cache.prepareReplacement(plan, from: saved) }
+            try scope.cache.publishReplacement(state)
             hooks.reach(.afterPreDownloadPlanStored)
         }
         state.completed = false
@@ -137,9 +167,16 @@ extension GameLibrary {
 
     private func discoverPreDownload(_ game: GameDefinition, record: GameRecord, branch: GameBranch) async throws -> PreDownloadPlan {
         guard let installed = record.installed else { throw LauncherError.io("game is not installed") }
-        let full = try await api.build(branch), patch = try await api.patchBuild(branch)
-        guard full.tag == branch.tag, patch.tag == full.tag, patch.buildID == full.buildID else { throw LauncherError.io("pre-download target changed") }
+        let config = try await api.config(biz: game.biz, gameID: game.requiredPublisherID)
+        guard let enabled = config.reportedEnableLdiff else { throw LauncherError.transport("Pre-download configuration unavailable") }
+        let full = try await api.build(branch)
+        guard full.tag == branch.tag else { throw LauncherError.io("pre-download target changed") }
         let selected = try SophonPlanner.selectCategories(branch, build: full, voices: installed.voices)
+        if !enabled {
+            return try await chunkPreDownloadPlan(game, installation: record.installIdentity, installed: installed, full: full, selected: selected)
+        }
+        let patch = try await api.patchBuild(branch)
+        guard patch.tag == full.tag, patch.buildID == full.buildID else { throw LauncherError.io("pre-download target changed") }
         var available: [String: PatchBuildCategory] = [:]
         for category in patch.categories {
             guard available.updateValue(category, forKey: category.id) == nil else { throw LauncherError.io("duplicate patch category") }
@@ -169,6 +206,52 @@ extension GameLibrary {
         return try PreDownloadPlan(edition: game.id, region: game.region, installation: record.installIdentity, sourceTag: installed.tag,
             targetTag: full.tag, buildID: full.buildID, patchID: patch.patchID, categories: categories, voices: installed.voices, containers: containers)
     }
+
+    private func chunkPreDownloadPlan(_ game: GameDefinition, installation: FileSystemIdentity, installed: InstalledBuild,
+        full: SophonBuild, selected: [BuildCategory]) async throws -> PreDownloadPlan {
+        guard selected.allSatisfy({ $0.region == game.region }), installed.categories.allSatisfy({ $0.region == game.region }) else {
+            throw LauncherError.io("pre-download region mismatch")
+        }
+        let target = try await planned(selected, game: game)
+        let installedCategories = try await planned(installed.categories, game: game)
+        let delta = try SophonPlanner.plan(id: SafeIdentifier("predownload"), target: target,
+            installed: InstalledSnapshot(categories: installedCategories))
+        // Local extents retain remote fallbacks for repair. Only primary chunk
+        // extents contribute to the campaign size and transfer descriptors.
+        let needed = InstallPlan.primaryObjectIDs(in: delta.files)
+        let objects = delta.objects.filter { needed.contains($0.key) }.mapValues { PreDownloadContainer(rawID: $0.id, object: $0) }
+        // A file shared with a base category survives voice removal. Only
+        // paths owned exclusively by voice categories can invalidate local reuse.
+        var sourceVoices: [SafeRelativePath: Set<String>] = [:]
+        for entry in installedCategories where installed.voices.contains(entry.category.matchingField) {
+            for file in entry.manifest.files { sourceVoices[file.path, default: []].insert(entry.category.matchingField) }
+        }
+        for entry in installedCategories where !installed.voices.contains(entry.category.matchingField) {
+            for file in entry.manifest.files { sourceVoices.removeValue(forKey: file.path) }
+        }
+        let changed = Dictionary(uniqueKeysWithValues: delta.files.map { ($0.path, $0) })
+        let categories = try target.map { entry in
+            var ids = Set<String>(), ownerGroups = Set<Set<String>>()
+            for file in entry.manifest.files {
+                try Task.checkCancellation()
+                if let task = changed[file.path] {
+                    for extent in task.extents {
+                        switch extent.source {
+                        case .chunk(let id): ids.insert(id)
+                        case .local(let source, _):
+                            if let owners = sourceVoices[source] { ownerGroups.insert(owners) }
+                        }
+                    }
+                } else if let owners = sourceVoices[file.path] {
+                    ownerGroups.insert(owners) // The delta retains the existing whole file.
+                }
+            }
+            return PreDownloadCategory(id: entry.category.id, matchingField: entry.category.matchingField, containers: ids.sorted(),
+                localSourceOwnerGroups: ownerGroups.map { $0.sorted() })
+        }
+        return try PreDownloadPlan(edition: game.id, region: game.region, installation: installation, sourceTag: installed.tag,
+            targetTag: full.tag, buildID: full.buildID, patchID: nil, kind: .chunks, categories: categories, voices: installed.voices, containers: objects)
+    }
 }
 
 private struct PreDownloadScope: Sendable {
@@ -190,5 +273,11 @@ extension PreDownloadStore {
         let ready = state.completed && downloaded == total && Set(plan.voices) == installed.voices
         return PreDownloadInfo(state: !valid || state.withdrawn ? .unavailable : ready ? .ready : .paused,
             version: plan.targetTag, bytes: try plan.bytes, downloaded: downloaded, planID: try plan.id, planDigest: state.planDigest, canDelete: true)
+    }
+}
+
+private extension PreDownloadPlan {
+    func matchesMain(edition: String, installed: InstalledBuild, main: GameBranch) -> Bool {
+        self.edition == edition && sourceTag == installed.tag && targetTag == main.tag
     }
 }

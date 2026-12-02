@@ -56,9 +56,13 @@ public struct GameMover: Sendable {
                 throw LauncherError.io("Move destination exists")
             }
             try requireNoRecovery(game.id, record: record, source: source)
-            let entries = try source.inspectTree(allowingExternalHardLinks: true)
+            let cacheStore = try PreDownloadStore(fs: source)
+            let cache = try cacheStore.loadOrRetireInvalid()
+            // Interrupted replacement can leave old campaigns alongside the
+            // active one. Move only the objects named by the published plan.
+            if let cache { try cacheStore.pruneUnreferencedParts(cache) }
+            let entries = try inspectMoveTree(source)
             try validateLinks(entries)
-            let cache = try PreDownloadStore(fs: source).load()
             let sourceParent = try ContainedFileSystem(root: record.installPath.deletingLastPathComponent(), fileOps: fileOps).pinRoot()
             var journal = MoveJournal(original: record, destination: destination, parentIdentity: try parent.rootIdentity(),
                 sourceParentIdentity: try sourceParent.rootIdentity(), sameVolume: sameVolume(record.installIdentity, try parent.rootIdentity()))
@@ -317,6 +321,12 @@ private extension GameMover {
         try destination.synchronizeParentDirectory(of: SafeRelativePath(journal.destination.lastPathComponent))
     }
 
+    func inspectMoveTree(_ source: ContainedFileSystem) throws -> [ContainedFileSystem.TreeEntry] {
+        // Count installed game entries separately from verified and partial chunks.
+        try source.inspectTree(allowingExternalHardLinks: true, maximumEntries: InstallPlan.maximumFiles,
+            flatDirectoryAllowance: (PreDownloadStore.objects, 2 * PreDownloadPlan.maximumChunks))
+    }
+
     func validateLinks(_ entries: [ContainedFileSystem.TreeEntry]) throws {
         let links = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in entry.linkTarget.map { (entry.path.description, $0) } })
         for entry in entries where entry.linkTarget != nil {
@@ -360,7 +370,7 @@ private extension GameMover {
     func verify(_ entries: [ContainedFileSystem.TreeEntry], source: ContainedFileSystem, target: ContainedFileSystem,
         original: URL, destination: URL, progress: @Sendable (OperationEvent) -> Void) throws {
         // A fresh snapshot also catches files added or removed during the copy.
-        let after = try source.inspectTree(allowingExternalHardLinks: true)
+        let after = try inspectMoveTree(source)
         guard entries.map(\.path) == after.map(\.path), entries.map(\.linkTarget) == after.map(\.linkTarget) else {
             throw LauncherError.io("Move source changed")
         }
@@ -387,7 +397,7 @@ private extension GameMover {
     func rebind(_ state: PreDownloadState, to fs: ContainedFileSystem) throws {
         let plan = state.plan
         let rebound = try PreDownloadPlan(edition: plan.edition, region: plan.region, installation: fs.rootIdentity(),
-            sourceTag: plan.sourceTag, targetTag: plan.targetTag, buildID: plan.buildID, patchID: plan.patchID,
+            sourceTag: plan.sourceTag, targetTag: plan.targetTag, buildID: plan.buildID, patchID: plan.patchID, kind: plan.kind,
             categories: plan.categories, voices: Set(plan.voices), containers: plan.containers)
         var result = try PreDownloadState(plan: rebound)
         result.verified = state.verified; result.completed = state.completed; result.withdrawn = state.withdrawn

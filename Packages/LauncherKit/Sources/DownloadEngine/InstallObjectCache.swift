@@ -3,7 +3,13 @@
 import LauncherCore
 
 /// Called under install ownership, after the immutable plan has been persisted.
-/// True means size/digest verified and moved without a second payload allocation.
+/// True means size/digest verified and resident without a second payload allocation.
+/// The caller syncs the common destination directory after each batch of successful adoptions.
 public protocol InstallObjectCache: Sendable {
+    var providesFallbackChunks: Bool { get }
     func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool
+}
+
+public extension InstallObjectCache {
+    var providesFallbackChunks: Bool { false }
 }
