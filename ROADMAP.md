@@ -12,7 +12,7 @@ Everything MacGacha does today, what was tested by hand and what comes next. For
 
 ## Done
 
-- **Legacy build for macOS 15.4 through 26 (experimental).** `MacGacha-<version>-legacy.dmg` runs the same launcher on older systems, with a simpler look in place of Liquid Glass on macOS 15. It updates only to legacy builds. Surround sound needs macOS 26. Genshin Impact works on macOS 15.8.
+- **Legacy build for macOS 15.4 through 26 (experimental).** `MacGacha-<version>-legacy.dmg` runs the same launcher on older systems, with a simpler look in place of Liquid Glass on macOS 15. It updates only to legacy builds. Surround sound needs macOS 26. Genshin Impact works on macOS 15.8 with D3DMetal, including the frame rate unlock.
 - **Honkai Impact 3rd Global.** Install, update, verify, repair, adopt and play the Windows edition through MacGacha. Version 9.1.0 starts on all five servers with Wine 11.22 on the recommended D3DMetal backend and on DXMT. Gameplay was tested on the Europe & Americas server. Use the server menu above Play to switch between the five HoYoPlay servers. Each server has its own installation.
 - **Petit Planet Global and Mainland China (星布谷地).** Install, update, verify, repair and manage voice packs through the shared Sophon game flows. Play is available as an untested launch. Live acceptance follows HoYoverse’s December 4, 2026 release.
 - The Global catalog includes pre-registration for Honkai: Nexus Anima.
