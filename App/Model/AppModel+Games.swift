@@ -395,6 +395,10 @@ private struct GameSnapshot: Sendable {
         if gameOperation?.id == id { gameTask?.cancel() }
     }
     func approveBatches(_ id: String) {
+        if updateQueue.entries.contains(where: { $0.id == id && $0.afterCurrent }) {
+            approveQueuedAfterCurrentSpace(id)
+            return
+        }
         guard case .needsApproval = games[id]?.activity else { return }
         if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
         beginGame(id, .resume(true)) // Resume the exact saved plan; never rebuild it.

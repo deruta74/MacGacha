@@ -514,15 +514,32 @@ import Testing
         model.pauseGame("genshin"); await model.gameTask?.value
     }
 
-    @Test func automaticDiscoveryRearmsTimerForActiveUpdate() async throws {
-        let fake = QueueGameServices(), signals = QueueSignals(), model = fixture(fake, signals: signals)
-        model.updateQueue.automatic = true; model.updateQueue.automaticGames = ["genshin"]
-        await model.start(); model.evaluateUpdateQueue()
+    @Test func automaticDiscoveryRearmsAndFiresTimerAfterActiveUpdate() async throws {
+        let fake = QueueGameServices(), signals = QueueSignals(), sleeper = QueueTestSleeper()
+        let model = fixture(fake, signals: signals, sleep: { try await sleeper.sleep($0) })
+        await fake.setUpdateCheck(.installed(tag: "1.0"), for: "zzz")
+        model.updateQueue.automatic = true
+        model.updateQueue.automaticGames = ["genshin", "zzz"]
+        await model.start()
         try await eventually { model.gameOperation?.isQueuedUpdate == true }
-        #expect(model.nextUpdateQueueDelay() <= 30)
-        model.pauseGame("genshin"); await model.gameTask?.value
-        #expect(model.updateQueue.discoveryDeadline(for: "genshin") == signals.clock.date.withLock { $0.addingTimeInterval(6 * 3600) })
-        #expect(model.nextUpdateQueueDelay() >= 3600)
+        try await eventually { await sleeper.scheduled(.seconds(30), after: 0) }
+        let activeTimer = try #require(model.updateQueueTimer)
+        let armedCount = await sleeper.count()
+        let transfer = try #require(model.gameTask)
+        model.pauseGame("genshin")
+        await transfer.value
+
+        let interval = 6 * 3600
+        try await eventually { await sleeper.scheduled(.seconds(interval), after: armedCount) }
+        #expect(activeTimer.isCancelled)
+        #expect(model.updateQueueTimer != nil)
+        #expect(await fake.checks == ["genshin", "zzz", "genshin"])
+
+        signals.clock.date.withLock { $0 = $0.addingTimeInterval(Double(interval)) }
+        try #require(await sleeper.wake(.seconds(interval), after: armedCount))
+        try await eventually { await fake.checks == ["genshin", "zzz", "genshin", "zzz"] }
+        await model.updateQueueTask?.value
+        await model.stopUpdateQueueForQuit()?.value
     }
 
     @Test func heldPlayContinuationDoesNotBlockNextQueuedGame() async throws {
@@ -556,11 +573,14 @@ import Testing
     }
 
     func fixture(_ fake: QueueGameServices, defaults: UserDefaults? = nil, store: (any UpdateQueuePersisting)? = nil,
-        signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil) -> AppModel {
+        signals: QueueSignals = QueueSignals(), power: (any UpdateQueuePowerAsserting)? = nil,
+        notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) -> AppModel {
         let clock = signals.clock
         return AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/Queue")),
             services: PreviewRuntimeServices(), defaults: defaults, gameServices: fake,
-            launchPreferences: QueueLaunchPreferences(), eventsNow: { clock.date.withLock { $0 } }, updateQueueStore: store,
+            launchPreferences: QueueLaunchPreferences(), notifications: notifications, notificationIsFrontmost: { false },
+            eventsNow: { clock.date.withLock { $0 } }, eventsSleep: sleep, updateQueueStore: store,
             updateQueuePowerAssertion: power, updateQueueSignals: { (signals.network && !signals.constrained, signals.onAC, signals.idle, signals.network) })
     }
 
@@ -583,6 +603,30 @@ import Testing
             guard ContinuousClock.now < deadline else { Issue.record("Queue condition timed out"); return }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+}
+
+private actor QueueTestSleeper {
+    private var requests: [(delay: Duration, wake: AsyncStream<Void>.Continuation)] = []
+
+    func sleep(_ delay: Duration) async throws {
+        let signal = AsyncStream<Void>.makeStream()
+        requests.append((delay, signal.continuation))
+        var iterator = signal.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        try Task.checkCancellation()
+    }
+
+    func count() -> Int { requests.count }
+
+    func scheduled(_ delay: Duration, after index: Int) -> Bool {
+        requests.dropFirst(index).contains { $0.delay == delay }
+    }
+
+    func wake(_ delay: Duration, after index: Int) -> Bool {
+        guard let request = requests.dropFirst(index).last(where: { $0.delay == delay }) else { return false }
+        if case .enqueued = request.wake.yield(()) { return true }
+        return false
     }
 }
 
@@ -629,6 +673,7 @@ actor QueueGameServices: GameServices {
     }
     private(set) var installRequests: [InstallCall] = []
     private(set) var resumeApproval: Bool?
+    private(set) var resumeExpectation: GameDeliveryExpectation?
     private let resumed = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var uninstalled: Set<String> = []
     private var records: [String: GameRecord] = [:]
@@ -739,6 +784,7 @@ actor QueueGameServices: GameServices {
         calls.append("resume:\(id)")
         deliveredProfiles[id] = profile
         resumeApproval = approved
+        resumeExpectation = expectation
         let result = stream(id)
         resumed.continuation.yield(())
         return result

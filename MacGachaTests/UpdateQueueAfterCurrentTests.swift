@@ -193,7 +193,7 @@ import Testing
         #expect(model.canQueueAfterCurrent("genshin"))
         #expect(!model.canQueueAfterCurrent("unknown"))
         #expect(!model.canQueueAfterCurrent("zzz"))
-        model.queueUpdateAfterCurrent("genshin")
+        try await model.queueUpdateAfterCurrent("genshin")
         #expect(!model.canQueueAfterCurrent("genshin"))
         model.gameOperation = nil
         #expect(model.canQueueAfterCurrent("hi3-jp"))
@@ -550,6 +550,142 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true]) func updateResultBelongsToItsOwnDurableWrite(firstSucceeds: Bool) async throws {
+        let store = FaultingQueueStore(firstSucceeds: firstSucceeds), fake = QueueGameServices()
+        let model = helpers.fixture(fake, store: store)
+        await model.start()
+        model.updateGame("zzz")
+        try await helpers.eventually { await fake.calls == ["update:zzz"] }
+        try await setUpdateAvailable("genshin", model: model, fake: fake)
+        let enqueue = Task { try await model.queueUpdateAfterCurrent("genshin") }
+        defer { store.releaseFirstWrite() }
+        try await helpers.eventually { store.firstWriteStarted }
+        #expect(model.afterCurrentPosition(for: "genshin") == nil)
+        #expect(model.updateQueueEntriesInRunOrder.isEmpty)
+        model.saveUpdateQueue { $0.requiresAC = true }
+        store.releaseFirstWrite()
+
+        switch await enqueue.result {
+        case .success: #expect(firstSucceeds)
+        case .failure(let error):
+            #expect(!firstSucceeds)
+            #expect(launcherError(error) == .io("First test write failed"))
+        }
+        await model.flushUpdateQueueWrites()
+        let expected = firstSucceeds ? ["genshin"] : []
+        #expect(try store.load(migrating: nil).entries.map(\.id) == expected)
+        #expect(model.updateQueue.entries.map(\.id) == expected)
+        #expect(model.afterCurrentPosition(for: "genshin") == (firstSucceeds ? 1 : nil))
+        #expect(await fake.calls == ["update:zzz"])
+        if firstSucceeds { model.removeQueuedUpdate("genshin") }
+        await complete("zzz", model: model, fake: fake)
+    }
+
+    @Test(arguments: [false, true])
+    func continueInPartsKeepsOfflineAfterCurrentPlanBoundAndQueued(useQueueAction: Bool) async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let model = helpers.fixture(fake, signals: signals)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueAfter("starrail", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+        signals.network = false
+        let transfer = try #require(model.gameTask)
+        await fake.requireApproval("genshin", required: 20, available: 10)
+        await transfer.value
+        model.refreshUpdateQueueEnvironment()
+        let held = try #require(model.updateQueue.entries.first)
+        #expect(held.approval == .init(required: 20, available: 10))
+
+        if useQueueAction { #expect(model.approveQueuedAfterCurrentSpace("genshin")) }
+        else { model.approveBatches("genshin") }
+        #expect(!model.approveQueuedAfterCurrentSpace("genshin"))
+        #expect(model.afterCurrentPosition(for: "genshin") == 1)
+        #expect(model.afterCurrentPosition(for: "starrail") == 2)
+        #expect(model.updateQueue.entries.first?.ownershipID == held.ownershipID)
+        #expect(model.updateQueue.entries.first?.pending == held.pending)
+        #expect(model.updateQueue.entries.first?.spaceApproved == true)
+        #expect(model.games["genshin"]?.activity == nil)
+        #expect(model.gameTask == nil)
+        #expect(await fake.calls == ["update:genshin"])
+        try #require(model.updateQueue.entries.first?.id == "genshin")
+
+        signals.network = true
+        model.refreshUpdateQueueEnvironment()
+        try await helpers.eventually { await fake.calls == ["update:genshin", "resume:genshin"] }
+        #expect(await fake.resumeExpectation?.queueOwner == held.ownershipID)
+        #expect(await fake.resumeExpectation?.record?.pending == held.pending)
+        #expect(await fake.resumeApproval == true)
+        model.removeQueuedUpdate("starrail")
+        await complete("genshin", model: model, fake: fake)
+    }
+
+    @Test func confirmedInstallAfterCurrentEnqueuesEvenAfterTheSlotFrees() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = UpdateQueueStore(root: root), fake = QueueGameServices(), signals = QueueSignals()
+        await fake.makeUninstalled("hi3-jp")
+        let model = helpers.fixture(fake, store: store, signals: signals)
+        await model.start()
+        model.updateGame("zzz")
+        try await helpers.eventually { await fake.calls == ["update:zzz"] }
+        #expect(model.canQueueAfterCurrent("hi3-jp"))
+
+        await complete("zzz", model: model, fake: fake)
+        #expect(!model.canQueueAfterCurrent("hi3-jp"))
+        signals.network = false
+        model.refreshUpdateQueueEnvironment()
+        try await model.queueInstallAfterCurrent("hi3-jp", voices: ["ja-jp"], at: location, approved: true)
+
+        let entry = try #require(try store.load(migrating: nil).entries.first)
+        #expect(entry.afterCurrent)
+        #expect(entry.plannedInstall?.approved == true)
+        #expect(entry.plannedInstall?.voices == ["ja-jp"])
+        #expect(entry.plannedInstall?.location == location)
+        #expect(await fake.calls == ["update:zzz"])
+    }
+
+    @Test func removingPreparingEntryCancelsItsMetadataAndStartsTheNextEntry() async throws {
+        let fake = QueueGameServices(), model = helpers.fixture(fake)
+        let check = await fake.blockNextUpdateCheck("genshin")
+        defer { check.finish() }
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        try await enqueueAfter("zzz", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { await fake.checks == ["genshin"] }
+        let preparing = try #require(model.updateQueueTask)
+
+        model.removeQueuedUpdate("genshin")
+        try #require(preparing.isCancelled)
+        try await helpers.eventually { await fake.calls == ["update:zzz"] }
+        #expect(await fake.checks == ["genshin", "zzz"])
+        #expect(model.queueFailure(for: "genshin") == nil)
+        await complete("zzz", model: model, fake: fake)
+    }
+
+    @Test(arguments: [false, true]) func queueFailureNotifiesExactlyOnce(started: Bool) async throws {
+        let fake = QueueGameServices(), notifier = TestGameNotificationCenter()
+        notifier.authorization = .allowed
+        let model = helpers.fixture(fake, notifications: notifier)
+        if !started { await fake.setUpdateCheck(.locationUnavailable(location), for: "genshin") }
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await model.start()
+
+        if started {
+            try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+            let transfer = try #require(model.gameTask)
+            await fake.fail("genshin", error: .installVolumeUnavailable)
+            await transfer.value
+        } else {
+            try await helpers.eventually { model.heldAfterCurrent(for: "genshin") }
+            #expect(await fake.calls.isEmpty)
+        }
+        await model.notificationTask?.value
+        #expect(model.queueFailure(for: "genshin") == .operation(.installVolumeUnavailable))
+        #expect(notifier.delivered.map(\.kind) == [.operationFailed])
+        #expect(notifier.delivered.map(\.gameID) == ["genshin"])
+    }
+
     private func enqueueScheduled(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
         try await setUpdateAvailable(id, model: model, fake: fake)
         model.enqueueUpdate(id)
@@ -557,7 +693,7 @@ import Testing
 
     private func enqueueAfter(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
         try await setUpdateAvailable(id, model: model, fake: fake)
-        model.queueUpdateAfterCurrent(id)
+        try await model.queueUpdateAfterCurrent(id)
     }
 
     private func setUpdateAvailable(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
