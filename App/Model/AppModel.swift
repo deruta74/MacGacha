@@ -152,6 +152,7 @@ final class AppModel {
     @ObservationIgnored let notificationReveal: @MainActor () -> Void
     @ObservationIgnored let notificationSettings: @MainActor () -> Void
     @ObservationIgnored var notificationTask: Task<Void, Never>?
+    @ObservationIgnored var notificationTaskID: UUID?
     @ObservationIgnored var notificationActivationTask: Task<Void, Never>?
     private(set) var launcherRevealed = false
     private(set) var artCacheStates: [Region: ArtCacheState] = [:]
@@ -236,6 +237,7 @@ final class AppModel {
     @ObservationIgnored var updateQueueWriteRevision: UUID?
     @ObservationIgnored var updateQueueLastSaved: UpdateQueue?
     @ObservationIgnored var updateQueueEnqueueWriteFailures: [UUID: LauncherError] = [:]
+    @ObservationIgnored var updateQueuePendingRemovals: Set<String> = []
     @ObservationIgnored var updateQueueShuttingDown = false
     var updateQueueNetworkAllowed = false
     var updateQueueNetworkAvailable = false

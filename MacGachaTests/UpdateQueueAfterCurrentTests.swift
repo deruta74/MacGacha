@@ -686,6 +686,146 @@ import Testing
         #expect(notifier.delivered.map(\.gameID) == ["genshin"])
     }
 
+    @Test(arguments: [false, true]) func failedRemovalRetainsTheEntryAndDoesNotCancelItsTransfer(active: Bool) async throws {
+        let fake = QueueGameServices(), signals = QueueSignals()
+        let id = "genshin"
+        let owner = UUID()
+        var queue = UpdateQueue()
+        queue.enabled = false
+        queue.entries = [.init(id: id, source: try await fake.record(id), ownershipID: owner, afterCurrent: true)]
+        let store = RemovalFaultQueueStore(initial: queue, edition: id)
+        let model = helpers.fixture(fake, store: store, signals: signals)
+        signals.network = active
+        await model.start()
+        if active { try await helpers.eventually { model.updateQueue.entries.first?.pending != nil } }
+        await model.flushUpdateQueueWrites()
+        let transfer = model.gameTask
+        let before = try #require(model.updateQueue.entries.first)
+        defer { store.releaseRemovalWrite() }
+
+        model.removeQueuedUpdate(id)
+        try await helpers.eventually { store.removalWriteStarted }
+        #expect(model.updateQueueEntriesInRunOrder.first == before)
+        #expect(transfer?.isCancelled != true)
+        store.releaseRemovalWrite()
+        await model.flushUpdateQueueWrites()
+
+        #expect(model.updateQueueEntriesInRunOrder.first == before)
+        #expect(model.updateQueuePersistenceFailure == .io("Test queue removal failed"))
+        #expect(model.lastError != nil)
+        #expect(transfer?.isCancelled != true)
+        let restored = helpers.fixture(fake, store: store, signals: signals)
+        await restored.loadUpdateQueue()
+        #expect(restored.updateQueue.entries == [before])
+
+        model.removeQueuedUpdate(id)
+        await model.flushUpdateQueueWrites()
+        #expect(model.updateQueueEntriesInRunOrder.isEmpty)
+        #expect(try store.load(migrating: nil).entries.isEmpty)
+        if let transfer {
+            try #require(transfer.isCancelled)
+            await transfer.value
+        }
+        let restarted = helpers.fixture(fake, store: store)
+        await restarted.start()
+        #expect(!restarted.keepsUpdateQueueRunning)
+        #expect(restarted.gameOperation == nil)
+        #expect(await fake.calls == (active ? ["update:genshin"] : []))
+    }
+
+    @Test func shutdownWaitsForTheLastHeldQueueNotification() async throws {
+        let fake = QueueGameServices(), notifier = TestGameNotificationCenter()
+        let authorization = AsyncStream<Void>.makeStream()
+        defer { authorization.continuation.finish() }
+        notifier.requestPermission = {
+            var iterator = authorization.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let model = helpers.fixture(fake, notifications: notifier)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+        let transfer = try #require(model.gameTask)
+        await fake.requireApproval("genshin", required: 20, available: 10)
+        await transfer.value
+        try await helpers.eventually { notifier.requests == 1 }
+        #expect(model.heldAfterCurrent(for: "genshin"))
+        #expect(!model.keepsUpdateQueueRunning)
+        #expect(model.gameTask == nil)
+        #expect(notifier.delivered.isEmpty)
+
+        let shutdown = try #require(model.drainForApplicationQuit())
+        let deliveryAtShutdown = Task {
+            await shutdown.value
+            return notifier.delivered.map(\.kind)
+        }
+        authorization.continuation.finish()
+        #expect(await deliveryAtShutdown.value == [.pausedForSpace])
+        #expect(model.notificationTask == nil)
+        #expect(model.drainForApplicationQuit() == nil)
+    }
+
+    @Test func manualUpdateWaitsForTheQueuedRemovalToCommit() async throws {
+        let fake = QueueGameServices()
+        let id = "genshin"
+        var queue = UpdateQueue()
+        queue.entries = [.init(id: id, paused: true, source: try await fake.record(id), ownershipID: UUID(), afterCurrent: true)]
+        let store = RemovalFaultQueueStore(initial: queue, edition: id)
+        let model = helpers.fixture(fake, store: store)
+        await model.start()
+        defer { store.releaseRemovalWrite() }
+
+        model.updateGame(id)
+        try await helpers.eventually { store.removalWriteStarted }
+        #expect(model.gameOperation == nil)
+        #expect(await fake.calls.isEmpty)
+        store.releaseRemovalWrite()
+        await model.flushUpdateQueueWrites()
+        #expect(model.heldAfterCurrent(for: id))
+        #expect(model.gameOperation == nil)
+        #expect(await fake.calls.isEmpty)
+
+        model.updateGame(id)
+        await model.flushUpdateQueueWrites()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        #expect(try store.load(migrating: nil).entries.isEmpty)
+        #expect(model.gameOperation?.isQueuedUpdate == false)
+        await complete(id, model: model, fake: fake)
+    }
+
+    @Test func shutdownAlsoJoinsANotificationCreatedDuringTransferDrain() async throws {
+        let fake = QueueGameServices(), notifier = TestGameNotificationCenter()
+        let delivery = AsyncStream<Void>.makeStream()
+        defer { delivery.continuation.finish() }
+        var deliveryStarted = false
+        notifier.authorization = .allowed
+        notifier.beforeDelivery = { _ in
+            deliveryStarted = true
+            var iterator = delivery.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let model = helpers.fixture(fake, notifications: notifier)
+        try await enqueueAfter("genshin", model: model, fake: fake)
+        await model.start()
+        try await helpers.eventually { model.updateQueue.entries.first?.pending != nil }
+        let finalize = await fake.blockNextRecord("genshin")
+        defer { finalize.finish() }
+        await fake.fail("genshin", error: .installVolumeUnavailable)
+        try await helpers.eventually { await fake.enteredRecordGates.contains("genshin") }
+        #expect(model.notificationTask == nil)
+
+        let shutdown = try #require(model.drainForApplicationQuit())
+        let noticesAtShutdown = Task {
+            await shutdown.value
+            return notifier.delivered.map(\.kind)
+        }
+        finalize.finish()
+        try await helpers.eventually { deliveryStarted }
+        #expect(notifier.delivered.isEmpty)
+        delivery.continuation.finish()
+        #expect(await noticesAtShutdown.value == [.operationFailed])
+    }
+
     private func enqueueScheduled(_ id: String, model: AppModel, fake: QueueGameServices) async throws {
         try await setUpdateAvailable(id, model: model, fake: fake)
         model.enqueueUpdate(id)
@@ -740,6 +880,41 @@ private final class FaultingQueueStore: UpdateQueuePersisting {
             }
         } else if firstSucceeds && queue.requiresAC {
             throw LauncherError.io("Later test write failed")
+        }
+        state.withLock { $0.saved = queue }
+    }
+}
+
+/// Fails one removal write without blocking the main actor or other store clients.
+private final class RemovalFaultQueueStore: UpdateQueuePersisting {
+    private struct State {
+        var saved: UpdateQueue
+        var removalWriteStarted = false
+    }
+
+    private let state: Mutex<State>
+    private let edition: String
+    private let release = DispatchSemaphore(value: 0)
+
+    init(initial: UpdateQueue, edition: String) {
+        state = Mutex(State(saved: initial))
+        self.edition = edition
+    }
+
+    var removalWriteStarted: Bool { state.withLock { $0.removalWriteStarted } }
+    func releaseRemovalWrite() { release.signal() }
+    func load(migrating legacy: Data?) throws -> UpdateQueue { state.withLock { $0.saved } }
+
+    func save(_ queue: UpdateQueue) throws {
+        let shouldFail = state.withLock {
+            guard !$0.removalWriteStarted, $0.saved.entries.contains(where: { $0.id == edition }),
+                !queue.entries.contains(where: { $0.id == edition }) else { return false }
+            $0.removalWriteStarted = true
+            return true
+        }
+        if shouldFail {
+            _ = release.wait(timeout: .now() + 10)
+            throw LauncherError.io("Test queue removal failed")
         }
         state.withLock { $0.saved = queue }
     }

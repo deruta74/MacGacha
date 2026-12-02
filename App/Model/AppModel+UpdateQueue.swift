@@ -251,13 +251,55 @@ import GameLibrary
     }
 
     func removeQueuedUpdate(_ id: String) {
-        guard canEditUpdateQueue else { return }
+        requestQueueRemoval(id)
+    }
+
+    func afterRemovingQueuedUpdate(_ id: String, perform: @escaping @MainActor (AppModel) -> Void) {
+        guard !updateQueuePendingRemovals.contains(id) else { return }
+        if updateQueue.entries.contains(where: { $0.id == id }) {
+            requestQueueRemoval(id, onCommit: perform)
+        } else {
+            perform(self)
+        }
+    }
+
+    private struct QueueRemoval {
+        let id: String
+        let unattended: Bool
+        let onCommit: (@MainActor (AppModel) -> Void)?
+    }
+
+    private func requestQueueRemoval(_ id: String, unattended: Bool = false, onCommit: (@MainActor (AppModel) -> Void)? = nil) {
+        guard canEditUpdateQueue, updateQueue.entries.contains(where: { $0.id == id }),
+            !updateQueuePendingRemovals.contains(id) else { return }
+        let removal = QueueRemoval(id: id, unattended: unattended, onCommit: onCommit)
+        if updateQueueStore == nil {
+            finishQueueRemoval(removal, failure: nil)
+        } else {
+            // Keep the row and any live transfer intact until removal is durable.
+            // Speculative preparation may stop now, but must not acquire a transfer.
+            updateQueuePendingRemovals.insert(id)
+            persistUpdateQueue(removing: removal)
+            refreshUpdateQueueEnvironment()
+        }
+    }
+
+    private func finishQueueRemoval(_ removal: QueueRemoval, failure: LauncherError?) {
+        let id = removal.id
+        updateQueuePendingRemovals.remove(id)
+        defer { refreshUpdateQueueEnvironment() }
+        if let failure {
+            if removal.unattended { holdQueuedUpdate(id, failure: .operation(failure)) }
+            else { show(failure) }
+            return
+        }
         updateQueueFailures[id] = nil
-        saveUpdateQueue { $0.entries.removeAll { $0.id == id } }
+        updateQueue.entries.removeAll { $0.id == id }
         if gameOperation?.id == id, gameOperation?.isQueuedUpdate == true { gameTask?.cancel() }
         if pausedDownloadForPlay?.token.id == id, pausedDownloadForPlay?.token.isQueuedUpdate == true {
             cancelPlayDownloadResume(for: id)
         }
+        if !updateQueueShuttingDown, languageRestart == nil { removal.onCommit?(self) }
     }
 
     @discardableResult
@@ -325,7 +367,7 @@ import GameLibrary
     }
 
     func retryQueuedUpdate(_ id: String, approved: Bool = false) {
-        guard canEditUpdateQueue,
+        guard canEditUpdateQueue, !updateQueuePendingRemovals.contains(id),
             let entry = updateQueue.entries.first(where: { $0.id == id && $0.paused }), gameOperation?.id != id else { return }
         updateQueueFailures[id] = nil
         if approved, entry.approval != nil, var state = games[id], case .needsApproval = state.activity {
@@ -343,7 +385,7 @@ import GameLibrary
 
     @discardableResult
     func approveQueuedAfterCurrentSpace(_ id: String) -> Bool {
-        guard canEditUpdateQueue, gameOperation?.id != id,
+        guard canEditUpdateQueue, gameOperation?.id != id, !updateQueuePendingRemovals.contains(id),
             updateQueue.entries.contains(where: { $0.id == id && $0.afterCurrent && $0.paused && $0.approval != nil }) else { return false }
         retryQueuedUpdate(id, approved: true)
         return true
@@ -372,16 +414,19 @@ import GameLibrary
     }
 
     @discardableResult
-    func persistUpdateQueue(committingEntry owner: UUID? = nil) -> Task<Void, Never>? {
+    private func persistUpdateQueue(committingEntry owner: UUID? = nil, removing removal: QueueRemoval? = nil) -> Task<Void, Never>? {
         guard let store = updateQueueStore else { return nil }
         let previous = updateQueueWriteTask, revision = UUID()
         updateQueueWriteRevision = revision
         let write = Task { [weak self] in
             await previous?.value
-            guard let self, owner != nil || self.updateQueueWriteRevision == revision else { return }
+            guard let self, owner != nil || removal != nil || self.updateQueueWriteRevision == revision else { return }
             // Capture after the preceding write settled. A rejected entry must not
             // be carried into a successor snapshot that was queued while it saved.
-            let snapshot = self.updateQueue
+            var replacement = self.updateQueue
+            if let removal { replacement.entries.removeAll { $0.id == removal.id } }
+            let snapshot = replacement
+            var removalFailure: LauncherError?
             do {
                 try await BlockingIO.run { try store.save(snapshot) }
                 self.updateQueueLastSaved = snapshot
@@ -392,9 +437,13 @@ import GameLibrary
                     self.updateQueueEnqueueWriteFailures[owner] = launcherError(error)
                     self.updateQueue.entries.removeAll { $0.ownershipID == owner }
                 }
+                if let removal, self.updateQueueLastSaved?.entries.contains(where: { $0.id == removal.id }) != false {
+                    removalFailure = launcherError(error)
+                }
                 if self.updateQueueWriteRevision == revision { self.reportUpdateQueuePersistenceFailure(error) }
             }
             if self.updateQueueWriteRevision == revision { self.updateQueueWriteTask = nil }
+            if let removal { self.finishQueueRemoval(removal, failure: removalFailure) }
         }
         updateQueueWriteTask = write
         return write
@@ -502,7 +551,8 @@ import GameLibrary
 
     func queuedPlayContinuationPermitted(_ token: GameOperationToken) -> Bool {
         guard token.isQueuedUpdate else { return true }
-        guard let entry = updateQueue.entries.first(where: { $0.id == token.id }), !entry.paused else { return false }
+        guard !updateQueuePendingRemovals.contains(token.id),
+            let entry = updateQueue.entries.first(where: { $0.id == token.id }), !entry.paused else { return false }
         return !olderAfterCurrentPrecedesContinuation(entry) &&
             (!entry.automatic || updateQueue.automaticGames.contains(entry.id)) && queueEnvironmentPermits(entry)
     }
@@ -530,7 +580,7 @@ import GameLibrary
             let permitted = queueCanContinue(updateQueuePreparingEntry)
             let preemptedByAfterCurrent = updateQueuePreparingEntry?.afterCurrent != true && nextAfterCurrent != nil
             let obsolete = updateQueuePreparingEntry.map { selected in
-                !updateQueue.entries.contains {
+                updateQueuePendingRemovals.contains(selected.id) || !updateQueue.entries.contains {
                     $0.id == selected.id && !$0.paused && (selected.ownershipID == nil || $0.ownershipID == selected.ownershipID)
                 }
             } ?? false
@@ -561,7 +611,7 @@ import GameLibrary
             return
         }
         if let entry = nextQueuedUpdate {
-            guard updateQueueUncommittedEntries[entry.id] == nil, queueEnvironmentPermits(entry),
+            guard updateQueueUncommittedEntries[entry.id] == nil, !updateQueuePendingRemovals.contains(entry.id), queueEnvironmentPermits(entry),
                 canOperateGameDuringPlay(entry.id, isDownload: true), gameUpdateCheckTasks[entry.id] == nil else { return }
             updateQueuePreparingEntry = entry
             updateQueueTask = Task { [weak self] in
@@ -612,7 +662,7 @@ import GameLibrary
             // recognized even if the app never observed the pending plan.
             if let record, let installed = record.installed, !record.uninstalling, entry.matchesLocation(record),
                 entry.ownsPublication(in: record) || (record.deliveryQueueOwner == nil && entry.pending?.target == installed) {
-                removeQueuedUpdate(entry.id)
+                requestQueueRemoval(entry.id, unattended: true)
                 return
             }
             if let request = entry.plannedInstall {
@@ -644,6 +694,7 @@ import GameLibrary
     private func queueEntryCanStart(_ entry: UpdateQueue.Entry) -> Bool {
         nextQueuedUpdate == entry && gameOperation == nil && !isRuntimeOperationRunning &&
             !playContinuationBlocksQueueStart &&
+            !updateQueuePendingRemovals.contains(entry.id) &&
             updateQueueUncommittedEntries[entry.id] == nil && queueEnvironmentPermits(entry) &&
             canBeginGameOrRuntimeOperation(reportBusy: false) && canOperateGameDuringPlay(entry.id, isDownload: true)
     }
@@ -652,7 +703,7 @@ import GameLibrary
     func queuedUpdateCanStart(_ entry: UpdateQueue.Entry, status: GameStatus) -> Bool {
         switch status {
         case .updateAvailable: return true
-        case .installed where !entry.afterCurrent: removeQueuedUpdate(entry.id)
+        case .installed where !entry.afterCurrent: requestQueueRemoval(entry.id, unattended: true)
         case .locationUnavailable: holdQueuedUpdate(entry.id, failure: .operation(.installVolumeUnavailable))
         default: holdQueuedUpdate(entry.id, failure: .installationChanged)
         }

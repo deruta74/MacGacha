@@ -342,13 +342,11 @@ private struct GameSnapshot: Sendable {
         if beginGame(id, .adopt(folder, voices)) != nil { cancelScheduledInstall(id) }
     }
     func updateGame(_ id: String) {
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .update)
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .update) }
     }
     func resumeGame(_ id: String, expectedPending: PendingOperation? = nil) {
         guard afterCurrentPosition(for: id) == nil else { return }
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .resume(false), expectedPending: expectedPending)
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .resume(false), expectedPending: expectedPending) }
     }
     func resumeUnplannedDownload(_ initial: PlayUnplannedDownload, for id: String) {
         if case .preDownload = initial.request { restartUnplannedPreDownload(id, initial: initial); return }
@@ -400,8 +398,7 @@ private struct GameSnapshot: Sendable {
             return
         }
         guard case .needsApproval = games[id]?.activity else { return }
-        if updateQueue.entries.contains(where: { $0.id == id }) { removeQueuedUpdate(id) }
-        beginGame(id, .resume(true)) // Resume the exact saved plan; never rebuild it.
+        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .resume(true)) } // Resume the exact saved plan.
     }
     func canMoveGame(_ id: String) -> Bool {
         guard GameDefinition.find(id) != nil, canOperateGameDuringPlay(id, isDownload: false), !isStarting, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
