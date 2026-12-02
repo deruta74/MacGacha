@@ -1955,6 +1955,30 @@ extension GameLibraryTests {
         #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
     }
 
+    @Test func slowRefreshOfEmptyCacheReturnsOfferAfterExplicitDeletion() async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false)
+        let gate = LibraryRequestGate(pathSuffix: "manifests/v2-base")
+        let slow = f.restarted(http: LibraryGatedHTTP(cdn: f.cdn, gate: gate))
+        let refresh = Task { try await slow.preDownloadInfo(game) }
+        defer { gate.release(); refresh.cancel() }
+        try await gate.waitUntilEntered()
+
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let ready = try await f.library.preDownloadInfo(game, refresh: false)
+        try #require(ready.state == .ready && ready.bytes > 0)
+        try await f.library.deletePreDownload(game)
+        try #require(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+
+        let start = f.cdn.requestLog.count
+        gate.release()
+        #expect(try await refresh.value == PreDownloadInfo(state: .available, version: "2.0", bytes: ready.bytes))
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+        #expect(try await f.library.preDownloadInfo(game, refresh: false) == .unavailable)
+    }
+
     @Test(arguments: [false, true])
     func slowRefreshPreservesCampaignCompletedDuringDiscovery(failingManifest: Bool) async throws {
         let f = try LibraryFixture()
