@@ -17,6 +17,9 @@ struct InstallSheet: View {
     @State private var picking = false
     @State private var pickMode = PickMode.location
     @State private var confirmingParts = false
+    /// What the button that opened the parts confirmation meant, so finishing downloads elsewhere can't change it.
+    @State private var partsIntent: PartsIntent = .now
+    private enum PartsIntent { case now, afterCurrent, later }
     @State private var later = false
     @State private var startDate = InstallSheet.defaultStartDate()
     @State private var scheduling = false
@@ -147,7 +150,11 @@ struct InstallSheet: View {
         }
         .confirmationDialog("Install in parts?", isPresented: $confirmingParts) {
             Button("Install in Parts") {
-                if later { schedule(approved: true) } else if afterCurrent { queue(approved: true) } else { start(approved: true) }
+                switch partsIntent {
+                case .later: schedule(approved: true)
+                case .afterCurrent: queue(approved: true)
+                case .now: start(approved: true)
+                }
             }
         } message: {
             Text("\(game.name) can't be played until the install finishes.")
@@ -235,15 +242,19 @@ struct InstallSheet: View {
 
     @ViewBuilder private var installButton: some View {
         if later {
-            Button("Schedule") { if immediateVerdict == .batchedOnly { confirmingParts = true } else { schedule(approved: false) } }
+            Button("Schedule") {
+                if immediateVerdict == .batchedOnly { partsIntent = .later; confirmingParts = true } else { schedule(approved: false) }
+            }
                 .keyboardShortcut(.defaultAction)
                 .disabled(scheduling || startDate <= Date() || (immediateVerdict != .whole && immediateVerdict != .batchedOnly))
         } else if afterCurrent {
-            Button("Install After Current") { if immediateVerdict == .batchedOnly { confirmingParts = true } else { queue(approved: false) } }
+            Button("Install After Current") {
+                if immediateVerdict == .batchedOnly { partsIntent = .afterCurrent; confirmingParts = true } else { queue(approved: false) }
+            }
                 .keyboardShortcut(.defaultAction)
                 .disabled(scheduling || (immediateVerdict != .whole && immediateVerdict != .batchedOnly))
         } else if immediateVerdict == .batchedOnly {
-            Button("Install in Parts…") { confirmingParts = true }
+            Button("Install in Parts…") { partsIntent = .now; confirmingParts = true }
                 .keyboardShortcut(.defaultAction)
                 .disabled(blocked)
         } else {

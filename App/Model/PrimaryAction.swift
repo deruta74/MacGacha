@@ -52,7 +52,7 @@ enum PrimaryAction: Sendable, Equatable {
     /// Actions a waiting queue entry replaces: the game is idle, its download hasn't started or is paused, or its drive is away.
     var isIdleQueueable: Bool {
         switch self {
-        case .install, .update, .resume, .locationUnavailable: true
+        case .install, .update, .resume, .continueInParts, .locationUnavailable: true
         default: false
         }
     }

@@ -433,6 +433,9 @@ struct PrimaryActionButton: View {
     @Binding var panel: Panel?
     @Binding var gameSheet: GameSheet?
     @Binding var confirmingParts: Bool
+    /// Space approval for a queued After Current job keeps it in the queue, unlike the manual Continue in Parts.
+    @State private var confirmingQueuedParts = false
+    @State private var submittingUpdate = false
     @Binding var confirmingUninstall: Bool
     @Binding var progressHovered: Bool
 
@@ -478,7 +481,14 @@ struct PrimaryActionButton: View {
             prominent("Finish Uninstall") { confirmingUninstall = true }
         case .update(let tag):
             if model.canQueueAfterCurrent(game.id) {
-                prominent("Update After Current", alwaysEnabled: true) { model.queueUpdateAfterCurrent(game.id) }
+                prominent("Update After Current", alwaysEnabled: true) {
+                    submittingUpdate = true
+                    Task {
+                        defer { submittingUpdate = false }
+                        do { try await model.queueUpdateAfterCurrent(game.id) } catch { model.show(error) }
+                    }
+                }
+                .disabled(submittingUpdate)
             } else {
                 prominent("Update to \(tag)") { model.updateGame(game.id) }
             }
@@ -534,7 +544,11 @@ struct PrimaryActionButton: View {
     /// An After Current entry that couldn't start; the status line above says why.
     private var held: some View {
         Menu {
-            Button("Retry", systemImage: "arrow.clockwise") { model.retryQueuedUpdate(game.id) }
+            if case .approvalRequired = model.queueFailure(for: game.id) {
+                Button("Continue in Parts…", systemImage: "square.stack") { confirmingQueuedParts = true }
+            } else {
+                Button("Retry", systemImage: "arrow.clockwise") { model.retryQueuedUpdate(game.id) }
+            }
             Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
         } label: {
             HStack(spacing: 8) {
@@ -547,6 +561,12 @@ struct PrimaryActionButton: View {
         .launcherGlassButton()
         .buttonBorderShape(.capsule)
         .font(.title3)
+        .confirmationDialog("Continue in parts?", isPresented: $confirmingQueuedParts) {
+            // Stays queued: it runs when its turn comes, also if another game is busy or the Mac is offline now.
+            Button("Continue in Parts") { model.approveQueuedAfterCurrentSpace(game.id) }
+        } message: {
+            Text("Not enough free space to install in one go.")
+        }
     }
 
     /// Waiting for the running download: its place in line, and a way out of the queue.
