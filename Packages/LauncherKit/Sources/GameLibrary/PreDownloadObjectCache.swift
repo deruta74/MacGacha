@@ -14,36 +14,36 @@ struct PreDownloadObjectCache: InstallObjectCache {
         let cache = try PreDownloadStore(fs: fs)
         guard var saved = try cache.loadOrRetireInvalid() else { return nil }
         guard saved.plan.edition == edition, saved.plan.sourceTag == record.installed?.tag else { try cache.remove(); return nil }
-        // The durable installed record still owns caches for later targets.
-        // Completion reconciles their source after the record advances.
-        guard saved.plan.targetTag == target.tag else { return nil }
         let adapter = PreDownloadObjectCache(cache: cache, plan: saved.plan, hooks: hooks)
-        if saved.plan.kind == .chunks, plan.files.contains(where: { $0.recipe != nil }) {
-            // Patch recipes can displace previously downloaded chunks. Keep those
-            // parts until the installed record advances. For a mixed release the
-            // engine still requests primary chunks for files without a recipe.
-            return plan.files.contains(where: { $0.recipe == nil }) ? adapter : nil
+        let selection = adapter.releaseSelection(for: target, released: plan)
+        if let ids = selection.retained, ids.count < saved.plan.containers.count,
+            saved.completed || (saved.plan.kind == .patch && !saved.verified.isSubset(of: ids)) {
+            saved.verified.formIntersection(ids)
+            saved.completed = false
+            try cache.save(saved)
         }
-        let needed = saved.plan.kind == .chunks ? InstallPlan.primaryObjectIDs(in: plan.files) : Set(plan.files.compactMap { $0.recipe?.containerID })
-        // A chunk plan is not evidence of replacement patch metadata: ldiff may
-        // be disabled or discovery may have failed. Keep cache ownership until
-        // durable completion rather than deleting it before space preflight.
-        guard !needed.isEmpty else { return nil }
-        let matching = Set(saved.plan.containers.compactMap { id, container -> String? in
-            guard needed.contains(id), let target = plan.objects[id], target.matchesPreDownloadPayload(container.object) else { return nil }
-            return id
+        // Finish interrupted publication before any free-space probe, including
+        // when the pending operation leaves the entire future campaign intact.
+        try cache.pruneUnreferencedParts(saved, keeping: selection.retained)
+        return selection.canAdopt ? adapter : nil
+    }
+
+    /// A nil subset retains all saved descriptors until the installed record advances.
+    private func releaseSelection(for target: InstalledBuild, released: InstallPlan) -> (retained: Set<String>?, canAdopt: Bool) {
+        guard plan.targetTag == target.tag else { return (nil, false) }
+        if plan.kind == .chunks, released.files.contains(where: { $0.recipe != nil }) {
+            // Keep chunks displaced by patch recipes. Mixed releases can still
+            // adopt the primary chunks of files without recipes.
+            return (nil, released.files.contains(where: { $0.recipe == nil }))
+        }
+        let needed = plan.kind == .chunks ? InstallPlan.primaryObjectIDs(in: released.files) : Set(released.files.compactMap { $0.recipe?.containerID })
+        // An all-chunk fallback cannot establish that saved patch metadata is obsolete.
+        guard !needed.isEmpty else { return (nil, false) }
+        let matching = Set(needed.filter { id in
+            guard let cached = plan.containers[id]?.object, let object = released.objects[id] else { return false }
+            return object.matchesPreDownloadPayload(cached)
         })
-        let removed = Set(saved.plan.containers.keys).subtracting(matching)
-        if !removed.isEmpty {
-            saved.verified.subtract(removed); saved.completed = false; try cache.save(saved)
-            for id in removed {
-                let object = saved.plan.containers[id]!.object
-                try cache.fs.removeFile(at: cache.part(object))
-                if saved.plan.kind == .chunks { try cache.fs.removeFile(at: cache.transferPart(object)) }
-            }
-        }
-        guard !matching.isEmpty else { return nil }
-        return adapter
+        return (matching, !matching.isEmpty)
     }
 
     func adopt(_ object: ChunkObject, to destination: SafeRelativePath, fs: ContainedFileSystem) async throws -> Bool {

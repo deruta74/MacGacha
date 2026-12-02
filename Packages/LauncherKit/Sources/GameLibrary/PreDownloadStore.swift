@@ -140,9 +140,9 @@ struct PreDownloadStore: Sendable {
         try save(state)
         try pruneUnreferencedParts(state)
     }
-    func pruneUnreferencedParts(_ state: PreDownloadState) throws {
+    func pruneUnreferencedParts(_ state: PreDownloadState, keeping ids: Set<String>? = nil) throws {
         var keep = Set<String>()
-        for entry in state.plan.containers.values {
+        for (id, entry) in state.plan.containers where ids?.contains(id) != false {
             try keep.insert(part(entry.object).components.last!)
             if state.plan.kind == .chunks { try keep.insert(transferPart(entry.object).components.last!) }
         }

@@ -34,6 +34,46 @@ import TestSupport
         #expect(try fs.size(at: cache.part(object)) == nil)
     }
 
+    @Test(arguments: [false, true]) func releasedSubsetPrunesOnceWithoutRepublishingOnResume(chunk: Bool) throws {
+        let temp = try TempDir(), ops = CacheFileOps(), fs = try ContainedFileSystem(root: temp.url, fileOps: ops)
+        let cache = try PreDownloadStore(fs: fs)
+        let base = try cachePlan(fs: fs, rawID: "keep", chunk: chunk)
+        let keep = try #require(base.containers.values.first?.object)
+        let drop = try cachePlan(fs: fs, rawID: "drop", chunk: chunk)
+        let removed = try #require(drop.containers.values.first?.object)
+        let objects = base.containers.merging(drop.containers) { first, _ in first }
+        let full = try PreDownloadPlan(edition: base.edition, region: base.region, installation: base.installation,
+            sourceTag: base.sourceTag, targetTag: base.targetTag, buildID: base.buildID, patchID: base.patchID, kind: base.kind,
+            categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: objects.keys.sorted())], voices: [], containers: objects)
+        var state = try cache.replace(full)
+        let bytes = Data("cache".utf8)
+        for object in [keep, removed] {
+            try fs.writeAtomically(chunk ? rawZstd(bytes) : bytes, to: cache.part(object))
+            if chunk { try fs.writeAtomically(Data([1]), to: cache.transferPart(object)) }
+        }
+        state.verified = Set(objects.keys); state.completed = !chunk; try cache.save(state)
+        let file = FileTask(path: try SafeRelativePath("file"), size: 5, digest: keep.decodedDigest,
+            extents: [Extent(source: .chunk(id: keep.id), fileOffset: 0, length: 5, digest: keep.decodedDigest)],
+            recipe: chunk ? nil : .copy(container: keep.id, offset: 0, length: 5))
+        let released = InstallPlan(id: try SafeIdentifier("released"), objects: [keep.id: keep], files: [file])
+        let target = InstalledBuild(tag: full.targetTag, buildID: "release", categories: [], voices: [])
+        let record = GameRecord(installPath: temp.url, ownership: .created, executable: file.path,
+            installed: InstalledBuild(tag: full.sourceTag, buildID: "source", categories: [], voices: []), installIdentity: full.installation)
+        for attempt in 0..<2 {
+            ops.counts.withLock { $0 = (0, 0) }
+            #expect(try PreDownloadObjectCache.prepare(edition: full.edition, record: record, target: target,
+                plan: released, fs: fs, hooks: .none) != nil)
+            let counts = ops.counts.withLock { $0 }
+            if chunk || attempt > 0 { #expect(counts.syncs == 1 && counts.publications == 0) }
+            else { #expect(counts.publications == 1) }
+            let saved = try #require(try cache.load())
+            #expect(!saved.completed && saved.verified == [keep.id])
+            #expect(try fs.size(at: cache.part(removed)) == nil)
+            #expect(try fs.size(at: cache.transferPart(removed)) == nil)
+            if chunk { #expect(try fs.size(at: cache.transferPart(keep)) == 1) }
+        }
+    }
+
     @Test func voiceSourceEncodingPreservesOlderDescriptorsAndCanonicalizesGroups() throws {
         let legacyJSON = Data(#"{"id":"game","matchingField":"game","containers":[],"localSourceVoices":["en-us","ja-jp"]}"#.utf8)
         var legacy = try JSONDecoder().decode(PreDownloadCategory.self, from: legacyJSON)
@@ -186,7 +226,7 @@ import TestSupport
     }
 
     @Test(arguments: [false, true]) func interruptedCleanupRetainsRecoverablePublication(deleting: Bool) throws {
-        let root = try TempDir(), fault = CacheUnlinkFault(), fs = try ContainedFileSystem(root: root.url, fileOps: fault)
+        let root = try TempDir(), fault = CacheFileOps(), fs = try ContainedFileSystem(root: root.url, fileOps: fault)
         let store = try PreDownloadStore(fs: fs), old = try cachePlan(fs: fs)
         _ = try store.replace(old)
         let object = try #require(old.containers.values.first).object
@@ -217,12 +257,17 @@ func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String
         containers: [id: PreDownloadContainer(rawID: rawID, object: object)])
 }
 
-private final class CacheUnlinkFault: FileOps, Sendable {
+private final class CacheFileOps: FileOps, Sendable {
+    let counts = Mutex((syncs: 0, publications: 0))
     let armed = Mutex(false)
     let base = SystemFileOps()
     func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try base.write(descriptor, bytes: bytes) }
-    func synchronize(_ descriptor: Int32, durable: Bool) throws { try base.synchronize(descriptor, durable: durable) }
+    func synchronize(_ descriptor: Int32, durable: Bool) throws {
+        counts.withLock { $0.syncs += 1 }
+        try base.synchronize(descriptor, durable: durable)
+    }
     func rename(from source: String, in sourceDirectory: Int32, to destination: String, in destinationDirectory: Int32, exclusive: Bool) throws {
+        if destination == "state.json" { counts.withLock { $0.publications += 1 } }
         try base.rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
     }
     func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {

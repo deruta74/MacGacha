@@ -1092,6 +1092,17 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
 
 private let game = GameDefinition.all[0]
 private final class LibraryBundleToken: NSObject {}
+/// An interrupted prune occupies the last available space until its orphan is unlinked.
+private final class CacheCleanupDisk: DiskSpaceProbe {
+    let obsolete = Mutex<URL?>(nil)
+    func availableBytes(at url: URL) throws -> Int64 {
+        obsolete.withLock { path in
+            if let path, FileManager.default.fileExists(atPath: path.path) { return 0 }
+            return .max
+        }
+    }
+}
+
 private final class LibraryDisk: DiskSpaceProbe, Sendable {
     let bytes = Mutex(Int64.max)
     let unit: Int64
@@ -2063,6 +2074,30 @@ extension GameLibraryTests {
         _ = try await libraryCollect(await f.library.resume(game, approved: true))
         #expect(try await f.store.load(game.id)?.installed?.tag == "2.0")
         #expect(try cache.load() == nil)
+    }
+
+    @Test(arguments: ["pre-download", "release", "mixed", "patch-fallback", "intermediate"])
+    func interruptedPruneFinishesBeforeSpacePreflight(route: String) async throws {
+        let disk = CacheCleanupDisk(), f = try LibraryFixture(disk: disk)
+        try f.advertise(1); try await f.installGame()
+        let intermediate = route == "intermediate", version = intermediate ? 3 : 2
+        try f.advertisePreDownload(enableLdiff: route == "patch-fallback", target: "\(version).0",
+            futureVersion: version)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
+        let orphan = try SafeRelativePath(".macgacha-predownload/objects/superseded.part")
+        try f.fs.writeAtomically(Data([1]), to: orphan)
+        disk.obsolete.withLock { $0 = orphan.resolved(against: f.install) }
+        if route == "pre-download" {
+            let missing = try #require(saved.plan.containers.values.first?.object)
+            try f.fs.removeFile(at: cache.part(missing))
+            #expect(try await libraryCollect(await f.library.resumePreDownload(game)).last == .phase(.completed))
+        } else {
+            try f.advertise(2, enableLdiff: route == "mixed", diffTags: ["1.0"])
+            if route == "mixed" { try f.advertisePatches(chunkOnlyVoice: true) }
+            #expect(try await libraryCollect(await f.library.update(game, approved: true)).last == .phase(.completed))
+        }
+        #expect(try f.fs.size(at: orphan) == nil)
     }
 
     @Test func failedOfferPublicationKeepsSupersededCache() async throws {

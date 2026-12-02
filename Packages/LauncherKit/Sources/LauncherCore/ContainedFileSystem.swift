@@ -1711,7 +1711,10 @@ extension ContainedFileSystem {
     /// Close each scan before mutating, then restart at offset zero.
     private func removeDiscardedChildren(in descriptor: Int32, keeping names: Set<String>, depth: Int,
         checkAvailability: () throws -> Void) throws {
-        let batchSize = 2_048
+        // Each restart may revisit every retained name. Removing at least that
+        // many per full batch bounds the total entries visited linearly. Whole
+        // tree deletion has no retained names and keeps its fixed memory bound.
+        let batchSize = max(2_048, names.count)
         while true {
             var batch: [String] = []
             try visitRawNames(in: descriptor) { bytes in

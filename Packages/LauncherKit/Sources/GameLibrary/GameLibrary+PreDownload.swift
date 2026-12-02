@@ -127,6 +127,7 @@ extension GameLibrary {
                 saved.plan.sourceTag == scope.record.installed?.tag, !saved.withdrawn else { throw LauncherError.io("pre-download plan unavailable") }
             let savedID = try saved.plan.id
             guard expected == nil || expected == savedID else { throw LauncherError.io("pre-download plan changed") }
+            try scope.cache.pruneUnreferencedParts(saved)
             state = saved
         } else {
             guard let installed = scope.record.installed else { throw LauncherError.io("game is not installed") }
