@@ -243,6 +243,11 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// Atomically renames a regular file, optionally replacing another regular file.
     /// Both parents are traversed without following symlinks and fsynced after rename.
     public func rename(from source: SafeRelativePath, to destination: SafeRelativePath) throws {
+        try rename(from: source, to: destination, synchronizingParents: true)
+    }
+
+    /// Cache adoption moves already-synced payloads and syncs their common staging directory as a batch.
+    package func rename(from source: SafeRelativePath, to destination: SafeRelativePath, synchronizingParents: Bool) throws {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(source.components.dropLast()), create: false) else {
             throw LauncherError.io("Rename source is missing")
@@ -263,8 +268,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try checkRegularDestination(targetName, parent: target, display: display(destination.components))
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         try fileOps.rename(from: sourceName, in: parent, to: targetName, in: target, exclusive: false)
-        try synchronize(parent)
-        try synchronize(target)
+        if synchronizingParents {
+            try synchronize(parent)
+            try synchronize(target)
+        }
     }
 
     /// The descriptor is borrowed for this call only. Durable synchronization requests

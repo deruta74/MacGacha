@@ -516,35 +516,53 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
     }
 }
 
-/// Opt-in because every object goes through the release-day runner and its
-/// journal. Only device flushing is suppressed during engine adoption.
+@Test func cachedChunkAdoptionReportsProgressAndBatchesDirectorySync() async throws {
+    try await checkChunkCampaignRelease(count: 9, batchSize: 4)
+}
+
+/// Opt-in because every object goes through the release-day runner and its journal.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SCALE_PREDOWNLOAD"] == "1"))
 func maximumChunkCampaignCanPublishReadyAndReloadAllReceipts() async throws {
+    try await checkChunkCampaignRelease(count: PreDownloadPlan.maximumChunks, batchSize: 256)
+}
+
+private func checkChunkCampaignRelease(count: Int, batchSize: Int) async throws {
     let temp = try TempDir(), f = try MoveFixture(root: temp.url, game: #require(GameDefinition.find("zzz")))
     try await f.save(ownership: .created)
-    let release = try publishMaximumChunkCampaign(f)
+    let release = try publishChunkCampaign(f, count: count)
     try await f.mover(crossVolume: false).move(f.game, to: f.destination)
     let fs = try ContainedFileSystem(root: f.final)
     let record = try #require(try await f.store.load(f.game.id)), installed = try #require(record.installed)
     try await f.store.prepareManagedPaths([record.executable], target: installed, record: record, for: f.game.id)
 
     let cdn = MockCDN(), fetcher = ChunkFetcher(http: cdn, retry: RetryPolicy(), sleeper: ContinuousSleeper())
-    let runner = OperationRunner(store: f.store, fetcher: fetcher, disk: EmptyMoveDisk(), log: nil, fileOps: CampaignFileOps())
+    let ops = CampaignFileOps()
+    let runner = OperationRunner(store: f.store, fetcher: fetcher, disk: EmptyMoveDisk(), log: nil, fileOps: ops,
+        pipeline: PipelineConfiguration(prefetchObjects: batchSize))
     let library = GameLibrary(paths: f.paths, api: DeliveryAPI(http: cdn), runner: runner,
         store: f.store, disk: EmptyMoveDisk(), log: nil)
     let hashes = Mutex([String: Int]())
     let future = InstalledBuild(tag: "2.0", buildID: "released", categories: [], voices: [])
+    var progress: [Int64] = []
     do {
         try await OperationWork.$objectHashObserver.withValue({ id in hashes.withLock { $0[id, default: 0] += 1 } }) {
-            for try await _ in await runner.start(f.game.id, record: record, plan: release, kind: .update,
-                target: future, approved: true, managedPaths: [record.executable]) {}
+            for try await event in await runner.start(f.game.id, record: record, plan: release, kind: .update,
+                target: future, approved: true, managedPaths: [record.executable]) {
+                if case .progress(let credited, _, _, _) = event { progress.append(credited) }
+            }
         }
         Issue.record("The release should pause for insufficient space")
     } catch LauncherError.insufficientSpace(let required, let available) {
         #expect(required > 0 && available == 0)
     }
     try await library.waitUntilIdle(f.game.id)
-    #expect(hashes.withLock { $0.count } == PreDownloadPlan.maximumChunks)
+    let batches = (count + batchSize - 1) / batchSize
+    let total = release.objects.values.reduce(Int64(0)) { $0 + $1.transferSize }
+    #expect(progress.contains { $0 > 0 && $0 < total })
+    #expect(progress.last == total)
+    #expect(ops.payloadSyncs.withLock { $0 } == 0)
+    #expect(ops.directorySyncs.withLock { $0 } <= batches)
+    #expect(hashes.withLock { $0.count } == count)
     let verifiedExactlyOnce = hashes.withLock { counts in release.objects.keys.allSatisfy { counts[$0] == 1 } }
     #expect(verifiedExactlyOnce)
     #expect(cdn.requestLog.isEmpty)
@@ -566,12 +584,12 @@ func maximumChunkCampaignCanPublishReadyAndReloadAllReceipts() async throws {
     #expect(!FileManager.default.fileExists(atPath: f.final.path))
 }
 
-private func publishMaximumChunkCampaign(_ fixture: MoveFixture) throws -> InstallPlan {
+private func publishChunkCampaign(_ fixture: MoveFixture, count: Int) throws -> InstallPlan {
     let fs = try ContainedFileSystem(root: fixture.source), cache = try PreDownloadStore(fs: fs)
     let bytes = Data("cache".utf8), payload = rawZstd(bytes), md5 = cacheDigest(bytes)
     var descriptors: [String: PreDownloadContainer] = [:], extents: [Extent] = []
     var wholeFile = StreamingHasher(.md5)
-    for index in 0..<PreDownloadPlan.maximumChunks {
+    for index in 0..<count {
         let id = md5.hex + "-" + String(format: "%016x", index)
         let url = try #require(URL(string: "https://cdn.hoyoverse.com/chunks/" + id))
         let object = ChunkObject(id: id, urls: [url], transferSize: Int64(payload.count),
@@ -590,7 +608,7 @@ private func publishMaximumChunkCampaign(_ fixture: MoveFixture) throws -> Insta
     var state = try PreDownloadState(plan: plan("1.5"))
     try cache.save(state)
     let initialSize = try #require(try fs.size(at: PreDownloadStore.statePath))
-    #expect(initialSize > 64 << 20)
+    if count == PreDownloadPlan.maximumChunks { #expect(initialSize > 64 << 20) }
     let fd = open(PreDownloadStore.objects.resolved(against: fixture.source).path, O_RDONLY | O_DIRECTORY)
     try #require(fd >= 0)
     defer { close(fd) }
@@ -610,18 +628,31 @@ private func publishMaximumChunkCampaign(_ fixture: MoveFixture) throws -> Insta
     let obsolete = try SafeRelativePath(".macgacha-predownload/objects/discarded.part")
     try fs.writeAtomically(payload, to: obsolete)
     let replaced = try cache.replace(plan("2.0"))
-    #expect(replaced.completed && replaced.verified.count == PreDownloadPlan.maximumChunks)
+    #expect(replaced.completed && replaced.verified.count == count)
     #expect(try fs.size(at: obsolete) == nil)
     let file = FileTask(path: try SafeRelativePath("game.bin"), size: Int64(extents.count * bytes.count),
         digest: wholeFile.finalize(), extents: extents)
     return InstallPlan(id: try SafeIdentifier("released"), objects: descriptors.mapValues(\.object), files: [file])
 }
 
-private struct CampaignFileOps: FileOps {
+private final class CampaignFileOps: FileOps {
+    let moving = Mutex(false)
+    let payloadSyncs = Mutex(0)
+    let directorySyncs = Mutex(0)
     let base = SystemFileOps()
     func write(_ fd: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try base.write(fd, bytes: bytes) }
-    func synchronize(_ fd: Int32, durable: Bool) throws {}
+    func synchronize(_ fd: Int32, durable: Bool) throws {
+        if moving.withLock({ $0 }) {
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(fd, F_GETPATH, &path) == 0 else { throw POSIXError(.EIO) }
+            let name = path.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+            if name.hasSuffix("/objects") { directorySyncs.withLock { $0 += 1 } }
+            if name.hasSuffix(".part") { payloadSyncs.withLock { $0 += 1 } }
+        }
+        try base.synchronize(fd, durable: durable)
+    }
     func rename(from source: String, in src: Int32, to destination: String, in dst: Int32, exclusive: Bool) throws {
+        if source.hasSuffix(".verified") && destination.hasSuffix(".part") { moving.withLock { $0 = true } }
         try base.rename(from: source, in: src, to: destination, in: dst, exclusive: exclusive)
     }
     func unlink(_ name: String, in dir: Int32, isDirectory: Bool) throws { try base.unlink(name, in: dir, isDirectory: isDirectory) }

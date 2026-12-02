@@ -70,7 +70,7 @@ private actor CommitSession {
     nonisolated private let ioQueue: DispatchSerialQueue
     nonisolated var unownedExecutor: UnownedSerialExecutor { ioQueue.asUnownedSerialExecutor() }
 
-    private enum Step { case start, space, staging, commit, delete, cleanup, done }
+    private enum Step { case start, prepareSpace, adopting, space, staging, commit, delete, cleanup, done }
     private struct Stored: Sendable {
         let plan: InstallPlan
         let journal: OperationJournal
@@ -102,6 +102,11 @@ private actor CommitSession {
     private var plannedBatches: [[FileTask]] = []
     private var nextBatch = 0
     private var nextCommitIndex = 0
+    private var adoptionIDs: ArraySlice<String> = []
+    private var adoptionBytes: Int64 = 0
+    private var adoptionTotal: Int64 = 0
+    private var stagedBytes: Int64 = 0
+    private var targetBytes: Int64 = 0
     private var batchingPrepared = false
     private var recoveringCommit = false
     private var operationStager: OperationStager?
@@ -138,6 +143,8 @@ private actor CommitSession {
                 lock = try InstallLock(fs: fs, path: SafeRelativePath(".macgacha-staging/.lock"))
                 try await selectStoredOrRequested()
                 return try activate()
+            case .prepareSpace: return try await prepareForPreflight()
+            case .adopting: return try await adoptBatch()
             case .space: return try await chooseBatch()
             case .staging:
                 guard var iterator = staging else { throw LauncherError.journalCorrupt("Missing staging stream") }
@@ -152,7 +159,7 @@ private actor CommitSession {
             case .commit:
                 try await commitBatch()
                 try await operationStager?.committed(batch)
-                step = .space
+                step = batchingPrepared ? .space : .prepareSpace
                 return .phase(.checkingSpace)
             case .delete:
                 try await deleteFiles()
@@ -309,7 +316,7 @@ private actor CommitSession {
             step = .commit
             return .phase(.committing)
         }
-        step = .space
+        step = .prepareSpace
         return .phase(.checkingSpace)
     }
 
@@ -324,41 +331,67 @@ private actor CommitSession {
         return InstallPlan(id: plan.id, objects: plan.objects.filter { ids.contains($0.key) }, files: files)
     }
 
+    private func prepareForPreflight() async throws -> OperationEvent {
+        let plan = try context().plan
+        try await invalidateStaleStagedFiles(plan)
+        // Unverified output is disposable and assembly truncates it. Reclaim
+        // it once, under the root lock, before ALL preflight calculations.
+        let paths = CommitPaths(id: plan.id)
+        for file in plan.files where !state.stagedFiles.contains(file.path) && !state.committedFiles.contains(file.path) {
+            try fs.removeFile(at: paths.staged(file.path))
+        }
+        // A crash/cancellation may follow fileStaged but precede part
+        // cleanup. Reclaim consumed parts before the engine preflight,
+        // rather than waiting until Stager has already accepted space.
+        var outstanding = Set(plan.files.filter {
+            !state.stagedFiles.contains($0.path) && !state.committedFiles.contains($0.path)
+        }.flatMap { SpaceBudget.references($0) })
+        outstanding.formUnion(plan.files.filter { !state.committedFiles.contains($0.path) }.compactMap { $0.recipe?.containerID })
+        for (id, object) in plan.objects where !outstanding.contains(id) {
+            let part = try paths.object(object)
+            if try fs.size(at: part) != nil { try fs.removeFile(at: part) }
+        }
+        guard objectCache != nil else { return try await chooseBatch() }
+        let remaining = plan.files.filter { !state.committedFiles.contains($0.path) && !state.stagedFiles.contains($0.path) }
+        adoptionIDs = InstallPlan.primaryObjectIDs(in: remaining).sorted()[...]
+        guard !adoptionIDs.isEmpty else { return try await chooseBatch() }
+        adoptionTotal = try adoptionIDs.reduce(0) { try SpaceBudget.adding($0, plan.objects[$1]!.transferSize) }
+        adoptionBytes = 0
+        targetBytes = try plan.files.reduce(0) { try SpaceBudget.adding($0, $1.size) }
+        stagedBytes = targetBytes - (try remaining.reduce(0) { try SpaceBudget.adding($0, $1.size) })
+        step = .adopting
+        return try await adoptBatch()
+    }
+
+    private func adoptBatch() async throws -> OperationEvent {
+        guard let objectCache else { throw LauncherError.io("Missing adoption cache") }
+        let plan = try context().plan, paths = StagingLayout(id: plan.id)
+        var lastAdopted: SafeRelativePath?
+        var inspectedBytes: Int64 = 0
+        for _ in 0..<pipeline.prefetchObjects {
+            try Task.checkCancellation()
+            guard let id = adoptionIDs.popFirst(), let object = plan.objects[id] else { break }
+            let destination = try paths.object(object)
+            if state.verifiedObjects.contains(id), try fs.size(at: destination) == object.transferSize {
+                adoptionBytes += object.transferSize
+            } else if try await objectCache.adopt(object, to: destination, fs: fs) {
+                lastAdopted = destination
+                try await record(.objectVerified(id: id))
+                crashHooks.reach(.afterObjectVerified)
+                verifiedParts.insert(destination, digest: object.decodedDigest)
+                adoptionBytes += object.transferSize
+            }
+            inspectedBytes += object.transferSize
+            if inspectedBytes >= min(32 << 20, pipeline.prefetchBytes) { break }
+        }
+        if let lastAdopted { try fs.synchronizeParentDirectory(of: lastAdopted) }
+        if adoptionIDs.isEmpty { step = .space }
+        return .progress(downloaded: adoptionBytes, totalNetwork: adoptionTotal, staged: stagedBytes, totalStaged: targetBytes)
+    }
+
     private func chooseBatch() async throws -> OperationEvent {
         let plan = try context().plan
         if !batchingPrepared {
-            try await invalidateStaleStagedFiles(plan)
-            // Unverified output is disposable and assembly truncates it. Reclaim
-            // it once, under the root lock, before ALL preflight calculations.
-            let paths = CommitPaths(id: plan.id)
-            for file in plan.files where !state.stagedFiles.contains(file.path) && !state.committedFiles.contains(file.path) {
-                try fs.removeFile(at: paths.staged(file.path))
-            }
-            // A crash/cancellation may follow fileStaged but precede part
-            // cleanup. Reclaim consumed parts before the engine preflight,
-            // rather than waiting until Stager has already accepted space.
-            var outstanding = Set(plan.files.filter {
-                !state.stagedFiles.contains($0.path) && !state.committedFiles.contains($0.path)
-            }.flatMap { SpaceBudget.references($0) })
-            outstanding.formUnion(plan.files.filter { !state.committedFiles.contains($0.path) }.compactMap { $0.recipe?.containerID })
-            for (id, object) in plan.objects where !outstanding.contains(id) {
-                let part = try paths.object(object)
-                if try fs.size(at: part) != nil { try fs.removeFile(at: part) }
-            }
-            if let objectCache {
-                let remaining = plan.files.lazy.filter { !self.state.committedFiles.contains($0.path) && !self.state.stagedFiles.contains($0.path) }
-                let ids = InstallPlan.primaryObjectIDs(in: remaining)
-                for id in ids.sorted() {
-                    try Task.checkCancellation()
-                    let object = plan.objects[id]!, destination = try paths.object(object)
-                    if state.verifiedObjects.contains(id), try fs.size(at: destination) == object.transferSize { continue }
-                    if try await objectCache.adopt(object, to: destination, fs: fs) {
-                        try await record(.objectVerified(id: id))
-                        crashHooks.reach(.afterObjectVerified)
-                        verifiedParts.insert(destination, digest: object.decodedDigest)
-                    }
-                }
-            }
             let pending = try pendingPlan()
             if pending.files.isEmpty {
                 if state.commitStartedBatches.isEmpty, plan.deletions.contains(where: { !state.deletedFiles.contains($0) }) {

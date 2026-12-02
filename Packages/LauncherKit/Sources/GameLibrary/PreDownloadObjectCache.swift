@@ -68,8 +68,7 @@ struct PreDownloadObjectCache: InstallObjectCache {
             }
             // Both locations are inside the same pinned installation. Rename
             // preserves the payload allocation; live free-space probes count it.
-            try fs.rename(from: source, to: destination)
-            try fs.fullSync(at: destination)
+            try fs.rename(from: source, to: destination, synchronizingParents: false)
             hooks.reach(.afterPreDownloadContainerMoved)
             return true
         }
