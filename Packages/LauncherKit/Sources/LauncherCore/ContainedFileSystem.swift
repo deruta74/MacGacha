@@ -20,7 +20,9 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// Preserve the root pin and expected identity when layering I/O policy.
     package func replacingFileOps(_ value: any FileOps) -> Self { var copy = self; copy.fileOps = SpaceAwareFileOps(base: value); return copy }
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
-    private static let entryLimit = 100_000
+    // Scope smaller listing budgets to one test and the operations it calls.
+    @TaskLocal package static var listingLimitForTesting: Int = 100_000
+    private static var entryLimit: Int { min(100_000, max(1, listingLimitForTesting)) }
 
     public init(root: URL, fileOps: any FileOps = SystemFileOps(), expectedRootIdentity: FileSystemIdentity? = nil,
         identityProvider: any FileSystemIdentityProvider = SystemFileSystemIdentityProvider()) throws {

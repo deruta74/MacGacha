@@ -441,11 +441,21 @@ import TestSupport
     }
 }
 
-/// Cross the old 100,000-name directory limit on disk. One real compressed
-/// object takes the release-day adoption path. Empty siblings model the rest
-/// of a large campaign without hashing and syncing the same payload 200,000 times.
-@Test(.serialized, .timeLimit(.minutes(6)), arguments: [FolderOwnership.created, .adopted])
+@Test(.serialized, .timeLimit(.minutes(1)), arguments: [FolderOwnership.created, .adopted])
+func chunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnership) async throws {
+    // Cross a real 2,048-name removal batch, including the scan after the boundary.
+    try await ContainedFileSystem.$listingLimitForTesting.withValue(1_024) {
+        try await checkChunkCacheLifecycle(ownership: ownership, siblings: 2_049)
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LARGE_CACHE"] == "1"),
+    .serialized, .timeLimit(.minutes(6)), arguments: [FolderOwnership.created, .adopted])
 func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnership) async throws {
+    try await checkChunkCacheLifecycle(ownership: ownership, siblings: 200_000)
+}
+
+private func checkChunkCacheLifecycle(ownership: FolderOwnership, siblings: Int) async throws {
     let temp = try TempDir(), f = try MoveFixture(root: temp.url)
     try await f.save(ownership: ownership)
     let source = try ContainedFileSystem(root: f.source), cache = try PreDownloadStore(fs: source)
@@ -454,10 +464,14 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
     let payload = rawZstd(Data("cache".utf8))
     try cache.replace(plan)
     try source.writeAtomically(payload, to: cache.part(object))
-    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.source))
+    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.source), count: siblings)
+    #expect(throws: LauncherError.io("Directory entry limit exceeded")) {
+        try source.contentsOfDirectory(at: PreDownloadStore.objects)
+    }
     let ordinary = try SafeRelativePath("game-data")
     try source.createDirectory(at: ordinary)
-    try seedCampaignSiblings(in: ordinary.resolved(against: f.source))
+    try seedCampaignSiblings(in: ordinary.resolved(against: f.source), count: siblings)
+    #expect(throws: LauncherError.io("Directory entry limit exceeded")) { try source.contentsOfDirectory(at: ordinary) }
     let keep = try SafeRelativePath("unmanaged"), sentinel = Data("personal".utf8)
     try source.writeAtomically(sentinel, to: keep)
 
@@ -465,6 +479,7 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
     let target = try ContainedFileSystem(root: f.final), moved = try PreDownloadStore(fs: target)
     let preserved = try target.regularFileIdentity(at: moved.part(object))
     let replacement = try cachePlan(fs: target, target: "2.0", chunk: true)
+    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.final), count: siblings)
     try moved.replace(replacement)
     #expect(try target.contentsOfDirectory(at: PreDownloadStore.objects) == [moved.part(object)])
     #expect(try moved.load()?.verified == [object.id])
@@ -485,7 +500,7 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
             target: installedTarget, approved: true, managedPaths: [file.path]) {
             if event == .phase(.checkingSpace) {
                 let directory = staged.resolved(against: f.final).deletingLastPathComponent()
-                // Reuse the 200,000 files that crossed the ordinary move-tree
+                // Reuse the files that crossed the ordinary move-tree
                 // walker to model other parts already adopted into engine staging.
                 try FileManager.default.moveItem(at: ordinary.resolved(against: f.final), to: directory)
             }
@@ -501,7 +516,7 @@ func largeChunkCacheMoveReplacementAdoptionAndUninstall(ownership: FolderOwnersh
     #expect(try target.size(at: moved.part(object)) == nil)
     #expect(cdn.requestLog.isEmpty)
 
-    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.final))
+    try seedCampaignSiblings(in: PreDownloadStore.objects.resolved(against: f.final), count: siblings)
     try await library.deletePreDownload(f.game)
     #expect(try target.itemType(at: PreDownloadStore.directory) == nil)
     #expect(try target.regularFileIdentity(at: staged) == preserved)
@@ -658,11 +673,11 @@ private final class CampaignFileOps: FileOps {
     func unlink(_ name: String, in dir: Int32, isDirectory: Bool) throws { try base.unlink(name, in: dir, isDirectory: isDirectory) }
 }
 
-private func seedCampaignSiblings(in directory: URL) throws {
+private func seedCampaignSiblings(in directory: URL, count: Int) throws {
     let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
     try #require(fd >= 0)
     defer { close(fd) }
-    for index in 0..<200_000 {
+    for index in 0..<count {
         let child = openat(fd, "\(index).part", O_CREAT | O_EXCL | O_WRONLY, 0o600)
         guard child >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         close(child)
