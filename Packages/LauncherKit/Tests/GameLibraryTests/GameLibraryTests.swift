@@ -1095,10 +1095,11 @@ private final class LibraryBundleToken: NSObject {}
 /// An interrupted prune occupies the last available space until its orphan is unlinked.
 private final class CacheCleanupDisk: DiskSpaceProbe {
     let obsolete = Mutex<URL?>(nil)
+    let bytesAfterCleanup = Mutex(Int64.max)
     func availableBytes(at url: URL) throws -> Int64 {
         obsolete.withLock { path in
             if let path, FileManager.default.fileExists(atPath: path.path) { return 0 }
-            return .max
+            return bytesAfterCleanup.withLock { $0 }
         }
     }
 }
@@ -2152,7 +2153,7 @@ extension GameLibraryTests {
         try f.advertise(1); try await f.installGame()
         let intermediate = route == "intermediate", version = intermediate ? 3 : 2
         try f.advertisePreDownload(enableLdiff: route == "patch-fallback", target: "\(version).0",
-            futureVersion: version)
+            changedVoices: route == "mixed", futureVersion: version)
         _ = try await libraryCollect(await f.library.preDownload(game))
         let cache = try PreDownloadStore(fs: f.fs), saved = try #require(try cache.load())
         let orphan = try SafeRelativePath(".macgacha-predownload/objects/superseded.part")
@@ -2163,9 +2164,26 @@ extension GameLibraryTests {
             try f.fs.removeFile(at: cache.part(missing))
             #expect(try await libraryCollect(await f.library.resumePreDownload(game)).last == .phase(.completed))
         } else {
-            try f.advertise(2, enableLdiff: route == "mixed", diffTags: ["1.0"])
-            if route == "mixed" { try f.advertisePatches(chunkOnlyVoice: true) }
-            #expect(try await libraryCollect(await f.library.update(game, approved: true)).last == .phase(.completed))
+            try f.advertise(2, enableLdiff: route == "mixed", diffTags: ["1.0"], changedVoices: route == "mixed")
+            if route == "mixed" {
+                try f.advertisePatches(changedVoices: true, chunkOnlyVoice: true)
+                disk.bytesAfterCleanup.withLock { $0 = 1 }
+                do {
+                    _ = try await libraryCollect(await f.library.update(game, approved: true))
+                    Issue.record("Expected release preflight to pause for space")
+                } catch LauncherError.insufficientSpace(_, let available) {
+                    #expect(available == 1) // The first probe sees zero while the orphan exists.
+                }
+                let plan = try #require(try await f.store.loadPlan(for: game.id))
+                #expect(Set(plan.files.filter { $0.recipe != nil }.map { $0.path.description }) == ["GenshinImpact.exe", "data/01"])
+                let primary = plan.files.filter { $0.recipe == nil }
+                #expect(primary.map { $0.path.description } == ["audio/en1"])
+                #expect(InstallPlan.primaryObjectIDs(in: primary) == [md5Library(Data("voice-1-v2".utf8)).hex])
+                disk.bytesAfterCleanup.withLock { $0 = .max }
+                #expect(try await libraryCollect(await f.library.resume(game, approved: true)).last == .phase(.completed))
+            } else {
+                #expect(try await libraryCollect(await f.library.update(game, approved: true)).last == .phase(.completed))
+            }
         }
         #expect(try f.fs.size(at: orphan) == nil)
     }
