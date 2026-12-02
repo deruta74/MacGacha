@@ -17,6 +17,7 @@ struct UpdateQueue: Codable, Equatable, Sendable {
         var plannedInstall: PlannedInstall?
         var approval: SpaceApproval?
         var approvedRetry: Bool?
+        var afterCurrent = false
 
         var kind: PendingOperation.Kind { plannedInstall == nil ? .update : .install }
         var spaceApproved: Bool { approvedRetry == true || plannedInstall?.approved == true }
@@ -62,7 +63,8 @@ struct UpdateQueue: Codable, Equatable, Sendable {
     var idleMinutes = 5
     var automatic = false
     var automaticGames: Set<String> = []
-    var lastDiscovery: Date? = nil
+    // Old queues only recorded a batch timestamp, which cannot identify completed checks.
+    private var discoveryDeadlines: [String: Date]?
     private var quietDownloadsPreference: Bool?
     var quietDownloadSpeedLimit: Int64?
     private var keepAwakePreference: Bool?
@@ -77,6 +79,19 @@ struct UpdateQueue: Codable, Equatable, Sendable {
         set { quietDownloadsPreference = newValue }
     }
 
+    func discoveryDeadline(for id: String) -> Date? {
+        discoveryDeadlines?[id]
+    }
+
+    mutating func setDiscoveryDeadline(_ date: Date, for id: String) {
+        if discoveryDeadlines == nil { discoveryDeadlines = [:] }
+        discoveryDeadlines?[id] = date
+    }
+
+    mutating func retainDiscoveryDeadlines(for ids: Set<String>) {
+        discoveryDeadlines = discoveryDeadlines?.filter { ids.contains($0.key) }
+    }
+
     func permits(at date: Date, calendar: Calendar = .current, onAC: Bool?) -> Bool {
         guard enabled, !requiresAC || onAC == true else { return false }
         return isInsideDailyWindow(at: date, calendar: calendar)
@@ -89,6 +104,27 @@ struct UpdateQueue: Codable, Equatable, Sendable {
         guard (0..<1440).contains(startMinute), (0..<1440).contains(endMinute), startMinute != endMinute else { return false }
         if startMinute < endMinute { return minute >= startMinute && minute < endMinute }
         return minute >= startMinute || minute < endMinute
+    }
+}
+
+extension UpdateQueue.Entry {
+    private enum CodingKeys: String, CodingKey {
+        case id, paused, planID, pending, source, automatic, ownershipID, plannedInstall, approval, approvedRetry, afterCurrent
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        paused = try values.decode(Bool.self, forKey: .paused)
+        planID = try values.decodeIfPresent(String.self, forKey: .planID)
+        pending = try values.decodeIfPresent(PendingOperation.self, forKey: .pending)
+        source = try values.decodeIfPresent(GameRecord.self, forKey: .source)
+        automatic = try values.decode(Bool.self, forKey: .automatic)
+        ownershipID = try values.decodeIfPresent(UUID.self, forKey: .ownershipID)
+        plannedInstall = try values.decodeIfPresent(UpdateQueue.PlannedInstall.self, forKey: .plannedInstall)
+        approval = try values.decodeIfPresent(UpdateQueue.SpaceApproval.self, forKey: .approval)
+        approvedRetry = try values.decodeIfPresent(Bool.self, forKey: .approvedRetry)
+        afterCurrent = try values.decodeIfPresent(Bool.self, forKey: .afterCurrent) ?? false
     }
 }
 
@@ -118,11 +154,12 @@ enum UpdateQueueFailure: Equatable {
 }
 
 enum UpdateQueueWaiting: Equatable {
-    case connection, acPower, dailyWindow, idle, scheduledInstall(Date)
+    case connection, networkUnavailable, acPower, dailyWindow, idle, scheduledInstall(Date)
 
     var userMessage: String {
         switch self {
         case .connection: String(localized: "Waiting for a connection without Low Data Mode.")
+        case .networkUnavailable: String(localized: "Waiting for a connection.")
         case .acPower: String(localized: "Waiting for AC power.")
         case .dailyWindow: String(localized: "Waiting for scheduled hours.")
         case .idle: String(localized: "Waiting for idle time.")
@@ -170,7 +207,12 @@ struct AutomaticCheckGameGroup: Identifiable, Equatable {
 }
 
 /// Filesystem calls belong on BlockingIO. A valid file always wins over legacy defaults.
-struct UpdateQueueStore: Sendable {
+protocol UpdateQueuePersisting: Sendable {
+    func load(migrating legacy: Data?) throws -> UpdateQueue
+    func save(_ queue: UpdateQueue) throws
+}
+
+struct UpdateQueueStore: UpdateQueuePersisting {
     static let legacyKey = "updateQueue.v1"
     private static let limit = 1_048_576
     let root: URL

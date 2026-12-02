@@ -26,8 +26,9 @@ struct UpdateQueueSettings: View {
             if model.updateQueue.entries.isEmpty {
                 Text("The update queue is empty.").foregroundStyle(.secondary)
             } else {
-                ForEach(Array(model.updateQueue.entries.enumerated()), id: \.element.id) { index, entry in
-                    row(entry, index: index)
+                // The order the queue runs them: After Current requests come first.
+                ForEach(model.updateQueueEntriesInRunOrder) { entry in
+                    row(entry)
                 }
             }
         } header: {
@@ -48,9 +49,9 @@ struct UpdateQueueSettings: View {
         }
     }
 
-    private func row(_ entry: UpdateQueue.Entry, index: Int) -> some View {
+    private func row(_ entry: UpdateQueue.Entry) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.plannedInstall != nil ? "calendar.badge.clock" : "arrow.down.circle")
+            Image(systemName: entry.afterCurrent ? "clock" : entry.plannedInstall != nil ? "calendar.badge.clock" : "arrow.down.circle")
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
@@ -71,9 +72,9 @@ struct UpdateQueueSettings: View {
             }
             HStack(spacing: 2) {
                 Button { model.moveQueuedUpdate(entry.id, by: -1) } label: { Label("Move up", systemImage: "chevron.up") }
-                    .disabled(index == 0)
+                    .disabled(!model.canMoveQueuedUpdate(entry.id, offset: -1))
                 Button { model.moveQueuedUpdate(entry.id, by: 1) } label: { Label("Move down", systemImage: "chevron.down") }
-                    .disabled(index == model.updateQueue.entries.count - 1)
+                    .disabled(!model.canMoveQueuedUpdate(entry.id, offset: 1))
                 Button { model.removeQueuedUpdate(entry.id) } label: { Label("Remove from queue", systemImage: "xmark") }
             }
             .buttonStyle(.borderless)
@@ -82,13 +83,13 @@ struct UpdateQueueSettings: View {
         .draggable(entry.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, model.updateQueue.entries.contains(where: { $0.id == id }) else { return false }
-            model.moveQueuedUpdate(id, before: entry.id)
-            return true
+            return model.moveQueuedUpdate(id, before: entry.id)
         }
     }
 
     /// Problems first, then why it waits, then when a planned install starts.
     private func status(_ entry: UpdateQueue.Entry) -> (text: String, isProblem: Bool)? {
+        if let failure = model.queueRemovalFailure(for: entry.id) { return (failure.userMessage, true) }
         if let failure = model.queueFailure(for: entry.id) {
             if case .approvalRequired = failure {
                 return (String(localized: "Not enough free space to install in one go."), true)
@@ -96,6 +97,9 @@ struct UpdateQueueSettings: View {
             return (failure.userMessage, true)
         }
         if entry.paused { return (String(localized: "Paused — retry when ready."), false) }
+        if entry.afterCurrent, model.afterCurrentPosition(for: entry.id) != nil, model.queueWaiting(for: entry.id) == nil {
+            return (String(localized: "Starts by itself when the downloads ahead of it finish"), false)
+        }
         if let waiting = model.queueWaiting(for: entry.id) { return (waiting.userMessage, false) }
         if let install = model.scheduledInstall(for: entry.id), !install.isRunning { return (install.title, false) }
         return nil
@@ -134,7 +138,7 @@ struct UpdateQueueSettings: View {
         }
     }
 
-    private var hasPlannedInstall: Bool { model.updateQueue.entries.contains { $0.plannedInstall != nil } }
+    private var hasPlannedInstall: Bool { model.updateQueue.entries.contains { $0.plannedInstall != nil && !$0.afterCurrent } }
 
     // MARK: Quiet
 

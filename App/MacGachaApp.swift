@@ -226,7 +226,7 @@ struct MacGachaApp: App {
 
     private func finishTermination() -> NSApplication.TerminateReply {
         isWaitingForWindowlessQueue = false
-        guard let draining = dockModel?.stopUpdateQueueForQuit() else { return .terminateNow }
+        guard let draining = dockModel?.drainForApplicationQuit() else { return .terminateNow }
         Task { @MainActor [weak self] in
             await draining.value
             self?.replyToTermination(true)

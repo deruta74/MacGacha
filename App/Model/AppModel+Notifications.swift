@@ -45,7 +45,15 @@ import LauncherCore
             marker = .init(gameID: gameID, version: version, kind: kind)
         } else { marker = nil }
         let previous = notificationTask, history = notificationHistory
+        let taskID = UUID()
+        notificationTaskID = taskID
         notificationTask = Task { [weak self] in
+            defer {
+                if let self, self.notificationTaskID == taskID {
+                    self.notificationTask = nil
+                    self.notificationTaskID = nil
+                }
+            }
             await previous?.value
             guard let self, !Task.isCancelled, self.notificationsEnabled, !self.notificationIsFrontmost(),
                 marker.map(self.isCurrentAvailability) ?? true else { return }
@@ -80,6 +88,16 @@ import LauncherCore
                     if let marker { try await history.release(marker) }
                 }
             } catch { /* Best-effort notifications never interrupt game work. */ }
+        }
+    }
+
+    func drainForApplicationQuit() -> Task<Void, Never>? {
+        let queue = stopUpdateQueueForQuit()
+        guard queue != nil || notificationTask != nil else { return nil }
+        return Task {
+            // A final transfer or preparation can enqueue a notification as it drains.
+            await queue?.value
+            while let notification = notificationTask { await notification.value }
         }
     }
 
