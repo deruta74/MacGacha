@@ -696,79 +696,60 @@ struct GameMenu: View {
 
     var body: some View {
         Menu {
-            if case .recoveryNeeded = model.launchState(for: game.id) {
-                Button("Try Restoring Again", systemImage: "arrow.clockwise") { model.retryRecovery(game.id) }
-            }
-            if model.scheduledInstall(for: game.id)?.isRunning == false {
-                Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
-            }
-            if isInstalled {
-                if model.updateQueue.entries.contains(where: { $0.id == game.id }) {
-                    Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
-                } else {
-                    Button("Queue Update", systemImage: "text.badge.plus") { model.enqueueUpdate(game.id) }
-                        .disabled(model.gameRecord(game.id)?.pending != nil || model.gameOperation?.id == game.id)
+            Section {
+                if case .recoveryNeeded = model.launchState(for: game.id) {
+                    Button("Try Restoring Again", systemImage: "arrow.clockwise") { model.retryRecovery(game.id) }
                 }
-                Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
-                if model.hasLaunchDetails(game.id) {
-                    Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
+                if model.scheduledInstall(for: game.id)?.isRunning == false {
+                    Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
-            }
-            if isInstalled, !waitingForApproval, !model.isGameOperationRunning, !isLive {
-                Button("Check for Updates", systemImage: "arrow.triangle.2.circlepath") { model.checkForGameUpdate(game.id) }
-                    .disabled(model.gameUpdateCheck[game.id] == .checking)
-                Button("Verify Files", systemImage: "checkmark.shield") { model.verifyGame(game.id) }
-                    .disabled(!model.canOperateGameDuringPlay(game.id, isDownload: false))
-                if GameDefinition.find(game.id)?.voices.isEmpty == false {
-                    Button("Voice Packs…", systemImage: "waveform") { gameSheet = .voices(game.id) }
-                        .disabled(!model.canOperateGameDuringPlay(game.id, isDownload: false))
-                }
-                sandboxItems
-                if model.offersWishHistory(game.id) {
-                    Button("Export Wish History…", systemImage: "square.and.arrow.up") { gameSheet = .wishExport(game.id) }
-                        .disabled(!model.canExportWishHistory(game.id))
-                }
-            }
-            // An active pre-download of this game doesn't hide Move: the model pauses and drains it first.
-            if isInstalled, !waitingForApproval, !isLive {
-                Button("Move…", systemImage: "folder.badge.gearshape") { choosingMoveFolder = true }
-                    .disabled(!model.canMoveGame(game.id))
-            }
-            // Read-only, so it stays available while the game runs or another game downloads.
-            if isInstalled, model.offersScreenshots(for: game.id) {
-                // Looked up when the menu opens: the game creates the folder with the first screenshot.
-                let folder = model.screenshotsURL(for: game.id)
-                Button(model.screenshotsMenuTitle, systemImage: "photo.on.rectangle") {
-                    if let folder { NSWorkspace.shared.open(folder) }
-                }
-                .disabled(folder == nil)
-                .help(folder == nil ? model.screenshotsHelp : "")
-            }
-            // Hidden while the drive is away: Finder can't reveal an unmounted folder.
-            if let folder = model.gameLocationURL(for: game.id) {
-                Button("Show in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([folder])
-                }
-            }
-            if isInstalled, model.canCreateShortcut(game.id) {
-                Button("Create Shortcut", systemImage: "plus.app") {
-                    Task {
-                        do {
-                            let app = try await model.createShortcut(game.id)
-                            // Selected in Finder, ready to drag to the Dock.
-                            NSWorkspace.shared.activateFileViewerSelecting([app])
-                        } catch { model.show(error) }
+                if isInstalled {
+                    Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
+                    if model.hasLaunchDetails(game.id) {
+                        Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
                     }
                 }
-                .help("Adds \(game.name) to Applications. It starts the game without opening the launcher, and you can keep it in the Dock.")
             }
-            Divider()
-            if model.preDownloadState(for: game.id).canDelete {
-                Button("Delete Pre-download…", systemImage: "xmark.bin") { confirmingPreDownloadDeletion = true }
-                .disabled(model.isGameOperationRunning || isLive || !model.canOperateGameDuringPlay(game.id, isDownload: false))
+            if offersMaintenance {
+                Section {
+                    Button("Check for Updates", systemImage: "arrow.triangle.2.circlepath") { model.checkForGameUpdate(game.id) }
+                        .disabled(model.gameUpdateCheck[game.id] == .checking)
+                    Button("Verify Files", systemImage: "checkmark.shield") { model.verifyGame(game.id) }
+                        .disabled(!model.canOperateGameDuringPlay(game.id, isDownload: false))
+                }
             }
-            Button("Uninstall…", systemImage: "trash", role: .destructive) { confirmingUninstall = true }
-                .disabled(model.isGameOperationRunning || isLive || !model.canOperateGameDuringPlay(game.id, isDownload: false))
+            Section {
+                // Hidden while the drive is away: Finder can't reveal an unmounted folder.
+                if let folder = model.gameLocationURL(for: game.id) {
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    }
+                }
+                // Read-only, so it stays available while the game runs or another game downloads.
+                if isInstalled, model.offersScreenshots(for: game.id) {
+                    // Looked up when the menu opens: the game creates the folder with the first screenshot.
+                    let folder = model.screenshotsURL(for: game.id)
+                    Button(model.screenshotsMenuTitle, systemImage: "photo.on.rectangle") {
+                        if let folder { NSWorkspace.shared.open(folder) }
+                    }
+                    .disabled(folder == nil)
+                    .help(folder == nil ? model.screenshotsHelp : "")
+                }
+            }
+            // Less frequent actions stay one level down, so the menu itself stays short.
+            if isInstalled {
+                Section {
+                    Menu("More", systemImage: "ellipsis.circle") { moreItems }
+                }
+            }
+            Section {
+                if model.preDownloadState(for: game.id).canDelete {
+                    Button("Delete Pre-download…", systemImage: "xmark.bin") { confirmingPreDownloadDeletion = true }
+                    .disabled(model.isGameOperationRunning || isLive || !model.canOperateGameDuringPlay(game.id, isDownload: false))
+                }
+                Button("Uninstall…", systemImage: "trash", role: .destructive) { confirmingUninstall = true }
+                    .disabled(model.isGameOperationRunning || isLive || !model.canOperateGameDuringPlay(game.id, isDownload: false))
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3)
@@ -791,6 +772,48 @@ struct GameMenu: View {
     }
 
     /// Genshin's level editor. HoYoPlay installs it for everyone; here it is opt-in and then kept current.
+    /// Checking and repairing files belong to an idle, installed game.
+    private var offersMaintenance: Bool {
+        isInstalled && !waitingForApproval && !model.isGameOperationRunning && !isLive
+    }
+
+    @ViewBuilder private var moreItems: some View {
+        if offersMaintenance {
+            if GameDefinition.find(game.id)?.voices.isEmpty == false {
+                Button("Voice Packs…", systemImage: "waveform") { gameSheet = .voices(game.id) }
+                    .disabled(!model.canOperateGameDuringPlay(game.id, isDownload: false))
+            }
+            sandboxItems
+            if model.offersWishHistory(game.id) {
+                Button("Export Wish History…", systemImage: "square.and.arrow.up") { gameSheet = .wishExport(game.id) }
+                    .disabled(!model.canExportWishHistory(game.id))
+            }
+        }
+        // An active pre-download of this game doesn't hide Move: the model pauses and drains it first.
+        if !waitingForApproval, !isLive {
+            Button("Move…", systemImage: "folder.badge.gearshape") { choosingMoveFolder = true }
+                .disabled(!model.canMoveGame(game.id))
+        }
+        if model.canCreateShortcut(game.id) {
+            Button("Create Shortcut", systemImage: "plus.app") {
+                Task {
+                    do {
+                        let app = try await model.createShortcut(game.id)
+                        // Selected in Finder, ready to drag to the Dock.
+                        NSWorkspace.shared.activateFileViewerSelecting([app])
+                    } catch { model.show(error) }
+                }
+            }
+            .help("Adds \(game.name) to Applications. It starts the game without opening the launcher, and you can keep it in the Dock.")
+        }
+        if model.updateQueue.entries.contains(where: { $0.id == game.id }) {
+            Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
+        } else {
+            Button("Queue Update", systemImage: "text.badge.plus") { model.enqueueUpdate(game.id) }
+                .disabled(model.gameRecord(game.id)?.pending != nil || model.gameOperation?.id == game.id)
+        }
+    }
+
     @ViewBuilder private var sandboxItems: some View {
         switch model.sandboxState(for: game.id) {
         case .notInstalled(let size):
