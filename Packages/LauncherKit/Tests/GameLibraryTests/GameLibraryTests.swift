@@ -1814,17 +1814,30 @@ extension GameLibraryTests {
     }
 
     @Test(arguments: [false, true]) func preDownloadResumeUsesExactSavedDescriptorsWithoutDiscovery(ldiff: Bool) async throws {
-        let f = try LibraryFixture(); try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
+        let payload = ldiff ? "diffs/base" : "chunks/" + md5Library(Data("edit-2".utf8)).hex
+        let gate = LibraryRequestGate(pathSuffix: payload), f = try LibraryFixture(requestGate: gate)
+        defer { gate.release() }
+        try f.advertise(1); try await f.installGame(); try f.advertisePreDownload(enableLdiff: ldiff)
         for try await event in await f.library.preDownload(game) {
-            if case .progress(let downloaded, _, _, _) = event, downloaded > 0 { break }
+            if event == .phase(.staging) {
+                try await gate.waitUntilEntered()
+                break
+            }
         }
-        try await f.library.waitUntilIdle(game.id)
-        let saved = try await f.library.preDownloadInfo(game, refresh: false), start = f.cdn.requestLog.count
-        #expect(saved.planID != nil)
-        let restart = f.restarted()
-        #expect(try await libraryCollect(await restart.resumePreDownload(game, expectedPlanID: saved.planID)).last == .phase(.completed))
-        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.contains("api/") || $0.path.contains("manifests/") })
-        #expect(try await restart.preDownloadInfo(game, refresh: false).state == .ready)
+        gate.release()
+        try await f.library.waitForPreDownloadDrain(game.id)
+        let saved = try await f.library.preDownloadInfo(game, refresh: false)
+        try #require(saved.state == .paused && saved.downloaded < saved.bytes)
+        let id = try #require(saved.planID)
+        let state = try #require(try PreDownloadStore(fs: f.fs).load())
+        let paths = Set(state.plan.containers.values.flatMap { $0.object.urls.map { String($0.path.dropFirst()) } })
+        try f.advertise(3)
+        let restart = f.restarted(), start = f.cdn.requestLog.count
+        #expect(try await libraryCollect(await restart.resumePreDownload(game, expectedPlanID: id)).last == .phase(.completed))
+        let fetched = Set(f.cdn.requestLog.dropFirst(start).map(\.path))
+        #expect(fetched.contains(payload) && fetched.isSubset(of: paths))
+        let ready = try await restart.preDownloadInfo(game, refresh: false)
+        #expect(ready.state == .ready && ready.planID == id)
     }
 
     @Test(arguments: [false, true]) func withdrawnCacheIsDeleteOnlyAndStaleCampaignIsPruned(ldiff: Bool) async throws {
