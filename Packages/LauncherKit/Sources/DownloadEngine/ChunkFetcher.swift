@@ -195,7 +195,7 @@ public actor ChunkFetcher {
             throw LauncherError.sizeMismatch(path: object.id, expected: object.transferSize, actual: size)
         }
         if let expected = object.transferDigest {
-            let actual = try await Self.digest(objectID: object.id, fs: fs, part: part, size: size, algorithm: expected.algorithm)
+            let actual = try Self.digest(objectID: object.id, fs: fs, part: part, size: size, algorithm: expected.algorithm)
             guard expected == actual else {
                 throw LauncherError.digestMismatch(path: object.id, expected: expected.hex, actual: actual.hex)
             }
@@ -206,13 +206,14 @@ public actor ChunkFetcher {
     }
 
     @concurrent package static func verifiedPart(_ object: ChunkObject, fs: ContainedFileSystem, part: SafeRelativePath) async throws -> Bool {
-        try await BlockingIO.run { try await verifyRecoveredPart(object, fs: fs, part: part) }
+        try await BlockingIO.run { try verifyRecoveredPart(object, fs: fs, part: part) }
     }
 
-    @concurrent private static func verifyRecoveredPart(_ object: ChunkObject, fs: ContainedFileSystem, part: SafeRelativePath) async throws -> Bool {
+    /// Verify a saved payload on the caller's blocking I/O executor.
+    package static func verifyRecoveredPart(_ object: ChunkObject, fs: ContainedFileSystem, part: SafeRelativePath) throws -> Bool {
         guard try fs.size(at: part) == object.transferSize else { return false }
         if let digest = object.transferDigest ?? (object.codec == .identity ? object.decodedDigest : nil) {
-            return try await Self.digest(objectID: object.id, fs: fs, part: part, size: object.transferSize, algorithm: digest.algorithm) == digest
+            return try Self.digest(objectID: object.id, fs: fs, part: part, size: object.transferSize, algorithm: digest.algorithm) == digest
         }
         do {
             try verifyDecoded(object, fs: fs, part: part)
@@ -237,9 +238,8 @@ public actor ChunkFetcher {
         }
     }
 
-    @concurrent
     private static func digest(objectID: String, fs: ContainedFileSystem, part: SafeRelativePath, size: Int64,
-        algorithm: DigestAlgorithm) async throws -> Digest {
+        algorithm: DigestAlgorithm) throws -> Digest {
         OperationWork.objectHashObserver?(objectID)
         let span = OperationWork.begin(.hashing); defer { span?.end() }
         let handle = try fs.openForReading(at: part)

@@ -89,6 +89,24 @@ import TestSupport
         #expect(a.containers.keys == b.containers.keys)
     }
 
+    @Test func storeReplacementPublishesVerifiedChunkUnderNewChecksum() throws {
+        let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), store = try PreDownloadStore(fs: fs)
+        let old = try cachePlan(fs: fs, chunk: true, includeTransferMD5: false)
+        let oldObject = try #require(old.containers["raw"]?.object)
+        var state = try store.replace(old)
+        let payload = rawZstd(Data("cache".utf8))
+        try fs.writeAtomically(payload, to: store.part(oldObject))
+        state.verified.insert("raw"); state.completed = true; try store.save(state)
+
+        let next = try cachePlan(fs: fs, target: "3.0", chunk: true)
+        let nextObject = try #require(next.containers["raw"]?.object)
+        let replacement = try store.replace(next)
+        #expect(replacement.completed && replacement.verified == ["raw"])
+        #expect(try store.load() == replacement)
+        #expect(try fs.readFile(at: store.part(nextObject), maxBytes: payload.count) == payload)
+        #expect(try fs.size(at: store.part(oldObject)) == nil)
+    }
+
     @Test func statePublicationReplacementAndDeletionAreContained() throws {
         let root = try TempDir(), fs = try ContainedFileSystem(root: root.url), plan = try cachePlan(fs: fs)
         let store = try PreDownloadStore(fs: fs)
@@ -188,12 +206,12 @@ import TestSupport
 }
 
 func cacheDigest(_ data: Data) -> Digest { var h = StreamingHasher(.md5); h.update(data); return h.finalize() }
-func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw", chunk: Bool = false) throws -> PreDownloadPlan {
+func cachePlan(fs: ContainedFileSystem, build: String = "future", target: String = "2.0", rawID: String = "raw", chunk: Bool = false, includeTransferMD5: Bool = true) throws -> PreDownloadPlan {
     let data = Data("cache".utf8), digest = cacheDigest(data)
     let encoded = chunk ? rawZstd(data) : data
     let id = chunk ? rawID : SophonPlanner.patchContainerIdentity(id: rawID, digest: digest)
     let object = ChunkObject(id: id, urls: [URL(string: "https://cdn.hoyoverse.com/raw")!], transferSize: Int64(encoded.count),
-        transferDigest: cacheDigest(encoded), decodedSize: Int64(data.count), decodedDigest: digest, codec: chunk ? .zstd : .identity)
+        transferDigest: includeTransferMD5 ? cacheDigest(encoded) : nil, decodedSize: Int64(data.count), decodedDigest: digest, codec: chunk ? .zstd : .identity)
     return try PreDownloadPlan(edition: "genshin", region: .global, installation: fs.rootIdentity(), sourceTag: "1.0", targetTag: target,
         buildID: build, patchID: chunk ? nil : "patch", kind: chunk ? .chunks : .patch, categories: [PreDownloadCategory(id: "game", matchingField: "game", containers: [id])], voices: [],
         containers: [id: PreDownloadContainer(rawID: rawID, object: object)])

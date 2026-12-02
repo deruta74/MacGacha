@@ -81,57 +81,48 @@ struct PreDownloadStore: Sendable {
     }
     @discardableResult func replace(_ plan: PreDownloadPlan, updating: (inout PreDownloadState) -> Void = { _ in }) throws -> PreDownloadState {
         if try fs.size(at: Self.deleting) != nil { try remove() }
-        var state = try replacementState(plan, from: load())
+        var state = try prepareReplacement(plan, from: load())
         updating(&state)
         try publishReplacement(state)
         return state
     }
 
-    private func replacementState(_ plan: PreDownloadPlan, from old: PreDownloadState?) throws -> PreDownloadState {
+    func prepareReplacement(_ plan: PreDownloadPlan, from old: PreDownloadState?) throws -> PreDownloadState {
         var state = try PreDownloadState(plan: plan)
-        if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag, old.plan.kind == plan.kind,
-            old.plan.targetTag == plan.targetTag || plan.kind == .chunks {
-            state.verified = Set(old.verified.filter { id in
-                guard let a = old.plan.containers[id]?.object, let b = plan.containers[id]?.object else { return false }
-                return a.transferDigest == b.transferDigest && a.matchesPreDownloadPayload(b)
-            })
-            state.completed = old.completed && state.verified == Set(plan.containers.keys)
+        guard let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag,
+            old.plan.kind == plan.kind, old.plan.targetTag == plan.targetTag || plan.kind == .chunks else { return state }
+        for id in old.verified {
+            try Task.checkCancellation()
+            guard let source = old.plan.containers[id]?.object, let target = plan.containers[id]?.object,
+                source.matchesPreDownloadPayload(target) else { continue }
+            if source.transferDigest != target.transferDigest {
+                guard try migrateReceipt(from: source, to: target) else { continue }
+            }
+            state.verified.insert(id)
         }
+        state.completed = old.completed && state.verified.count == plan.containers.count
         return state
     }
 
     /// A changed optional wire checksum selects a different receipt filename.
     /// Keep the published source intact until the new plan commits.
-    func prepareReplacement(_ plan: PreDownloadPlan, from old: PreDownloadState?) async throws -> PreDownloadState {
-        try await BlockingIO.run {
-            var state = try replacementState(plan, from: old)
-            guard let old, old.plan.kind == .chunks, plan.kind == .chunks,
-                old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag else { return state }
-            for id in old.verified where !state.verified.contains(id) {
-                try Task.checkCancellation()
-                guard let source = old.plan.containers[id]?.object, let target = plan.containers[id]?.object,
-                    source.matchesPreDownloadPayload(target), source.transferDigest != target.transferDigest else { continue }
-                let destination = try part(target)
-                if try fs.size(at: destination, requiringSingleLink: true) != nil {
-                    // Interrupted publication may have already prepared the new receipt.
-                    if try await ChunkFetcher.verifiedPart(target, fs: fs, part: destination) {
-                        state.verified.insert(id)
-                        continue
-                    }
-                    try fs.removeFile(at: destination)
-                }
-                let partial = try transferPart(target)
-                if try fs.size(at: partial, requiringSingleLink: true) != nil { try fs.removeFile(at: partial) }
-                _ = try fs.copyRegularFile(at: part(source), to: partial, in: fs, maxBytes: target.transferSize, preferClone: true)
-                if try await ChunkFetcher.verifiedPart(target, fs: fs, part: partial) {
-                    try fs.fullSync(at: partial)
-                    try fs.rename(from: partial, to: destination)
-                    state.verified.insert(id)
-                } else { try fs.removeFile(at: partial) }
-            }
-            state.completed = old.completed && state.verified.count == plan.containers.count
-            return state
+    private func migrateReceipt(from source: ChunkObject, to target: ChunkObject) throws -> Bool {
+        let destination = try part(target)
+        if try fs.size(at: destination, requiringSingleLink: true) != nil {
+            // Interrupted publication may have already prepared the new receipt.
+            if try ChunkFetcher.verifyRecoveredPart(target, fs: fs, part: destination) { return true }
+            try fs.removeFile(at: destination)
         }
+        let partial = try transferPart(target)
+        if try fs.size(at: partial, requiringSingleLink: true) != nil { try fs.removeFile(at: partial) }
+        _ = try fs.copyRegularFile(at: part(source), to: partial, in: fs, maxBytes: target.transferSize, preferClone: true)
+        guard try ChunkFetcher.verifyRecoveredPart(target, fs: fs, part: partial) else {
+            try fs.removeFile(at: partial)
+            return false
+        }
+        try fs.fullSync(at: partial)
+        try fs.rename(from: partial, to: destination)
+        return true
     }
 
     func publishReplacement(_ state: PreDownloadState) throws {

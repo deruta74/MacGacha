@@ -79,7 +79,7 @@ extension GameLibrary {
                     let old = current.plan
                     if old.edition == offered.edition, old.sourceTag == offered.sourceTag, old.kind == offered.kind {
                         let sameCampaign = old.sourceTag == branches.main.tag && old.targetTag == offered.targetTag
-                        let state = try await scope.cache.prepareReplacement(offered, from: current)
+                        let state = try await BlockingIO.run { try scope.cache.prepareReplacement(offered, from: current) }
                         if sameCampaign || (offered.kind == .chunks && !state.verified.isEmpty) {
                             try scope.cache.publishReplacement(state)
                             return try scope.cache.info(state, installed: installed, edition: game.id)
@@ -148,7 +148,7 @@ extension GameLibrary {
                 throw LauncherError.io("pre-download unavailable")
             }
             let plan = try await discoverPreDownload(game, record: scope.record, branch: future)
-            state = try await scope.cache.prepareReplacement(plan, from: saved)
+            state = try await BlockingIO.run { try scope.cache.prepareReplacement(plan, from: saved) }
             try scope.cache.publishReplacement(state)
             hooks.reach(.afterPreDownloadPlanStored)
         }
