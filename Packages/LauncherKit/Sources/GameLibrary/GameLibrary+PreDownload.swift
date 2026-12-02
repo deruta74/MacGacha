@@ -24,8 +24,8 @@ extension GameLibrary {
         guard let record = try await store.load(game.id), let installed = record.installed, !record.uninstalling else { return .unavailable }
         try locationProbe.requireAvailable(at: record.installPath)
         let cache = try PreDownloadStore(fs: ContainedFileSystem(root: record.installPath, expectedRootIdentity: record.installIdentity))
-        let saved: PreDownloadState?
-        do { saved = try cache.load() }
+        let observed: PreDownloadStore.Snapshot
+        do { observed = try cache.snapshot() }
         catch LauncherError.journalCorrupt {
             let deleteOnly = PreDownloadInfo(state: .unavailable, canDelete: true)
             guard refresh, record.pending == nil else { return deleteOnly }
@@ -33,9 +33,10 @@ extension GameLibrary {
                 let scope = try await preDownloadScope(game)
                 defer { withExtendedLifetime(scope) {} }
                 guard scope.record == record else { return deleteOnly }
-                saved = try scope.cache.loadOrRetireInvalid()
+                observed = try scope.cache.snapshotOrRetireInvalid()
             } catch LauncherError.busy { return deleteOnly }
         }
+        let saved = observed.state
         if !refresh { return try cache.info(saved, installed: installed, edition: game.id) }
         if record.pending != nil { return PreDownloadInfo(state: .unavailable, canDelete: saved != nil) }
         let branches: (main: GameBranch, preDownload: GameBranch?)
@@ -59,10 +60,11 @@ extension GameLibrary {
             let scope = try await preDownloadScope(game)
             defer { withExtendedLifetime(scope) {} }
             guard scope.record == record else { throw LauncherError.busy("game changed during pre-download discovery") }
-            let current = try scope.cache.loadOrRetireInvalid()
+            let latest = try scope.cache.snapshotOrRetireInvalid()
+            let current = latest.state
             // Discovery runs outside exclusion. A transfer, deletion or newer
             // refresh may already have published the state the caller should see.
-            guard current == saved else {
+            guard latest == observed else {
                 return try scope.cache.info(current, installed: installed, edition: game.id)
             }
             if var promoted = current, promoted.plan.matchesMain(edition: game.id, installed: installed, main: branches.main) {
@@ -71,6 +73,8 @@ extension GameLibrary {
                 if promoted.withdrawn != !promoted.completed {
                     promoted.withdrawn = !promoted.completed
                     try scope.cache.save(promoted)
+                } else {
+                    try scope.cache.advanceRevision()
                 }
                 return try scope.cache.info(promoted, installed: installed, edition: game.id)
             }

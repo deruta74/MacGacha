@@ -1931,6 +1931,31 @@ extension GameLibraryTests {
         #expect(try cache.load() == saved)
     }
 
+    @Test(arguments: [false, true])
+    func slowRefreshPreservesPromotedCacheAfterAnotherRefreshConfirmsIt(shared: Bool) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        try f.advertisePreDownload(enableLdiff: false, reuseVoice: shared, voiceSources: .independent)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let ready = try await f.library.preDownloadInfo(game, refresh: false)
+        try #require(ready.state == .ready && ready.version == "2.0")
+        try f.advertisePreDownload(enableLdiff: false, target: "3.0", futureVersion: 3,
+            reuseVoice: shared, voiceSources: .independent)
+        let gate = LibraryRequestGate(pathSuffix: "manifests/v3-base")
+        let slow = f.restarted(http: LibraryGatedHTTP(cdn: f.cdn, gate: gate))
+        let refresh = Task { try await slow.preDownloadInfo(game) }
+        defer { gate.release(); refresh.cancel() }
+        try await gate.waitUntilEntered()
+        try f.advertise(2, diffTags: ["1.0"], reuseVoice: shared, voiceSources: .independent)
+        #expect(try await f.library.preDownloadInfo(game) == ready)
+        gate.release()
+        #expect(try await refresh.value == ready)
+        #expect(try await f.library.preDownloadInfo(game, refresh: false) == ready)
+        let start = f.cdn.requestLog.count
+        _ = try await libraryCollect(await f.library.update(game, approved: true))
+        #expect(!f.cdn.requestLog.dropFirst(start).contains { $0.path.hasPrefix("chunks/") })
+    }
+
     @Test(arguments: ["unchanged", "added", "removed", "corrupt", "main-advanced"])
     func refreshPublishesReplacementBeforePruningSharedChunks(scenario: String) async throws {
         let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)

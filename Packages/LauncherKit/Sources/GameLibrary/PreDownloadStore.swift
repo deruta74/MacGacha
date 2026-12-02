@@ -9,6 +9,7 @@ struct PreDownloadStore: Sendable {
     static let maximumBytes = InstallPlan.maximumEncodedBytes
     static let directory = try! SafeRelativePath(".macgacha-predownload")
     static let statePath = try! SafeRelativePath(".macgacha-predownload/state.json")
+    private static let revisionPath = try! SafeRelativePath(".macgacha-predownload/revision")
     private static let deleting = try! SafeRelativePath(".macgacha-predownload/deleting")
     static let objects = try! SafeRelativePath(".macgacha-predownload/objects")
     let fs: ContainedFileSystem
@@ -32,6 +33,38 @@ struct PreDownloadStore: Sendable {
         do { return try readState() }
         catch LauncherError.unsafePath { throw LauncherError.journalCorrupt("invalid pre-download path") }
         catch LauncherError.fileTooLarge { throw LauncherError.journalCorrupt("oversized pre-download state") }
+    }
+
+    struct Snapshot: Equatable {
+        let revision: UUID?
+        let state: PreDownloadState?
+    }
+
+    func snapshot() throws -> Snapshot {
+        // Read the revision first. A publication racing the state read will
+        // invalidate this observation when discovery reacquires the lease.
+        let revision: UUID?
+        do {
+            if try fs.size(at: Self.revisionPath, requiringSingleLink: true) != nil {
+                let bytes = try fs.readFile(at: Self.revisionPath, maxBytes: 36)
+                guard let id = UUID(uuidString: String(decoding: bytes, as: UTF8.self)) else {
+                    throw LauncherError.journalCorrupt("invalid pre-download revision")
+                }
+                revision = id
+            } else { revision = nil } // Legacy stores have no revision.
+        } catch LauncherError.unsafePath { throw LauncherError.journalCorrupt("invalid pre-download revision path") }
+        catch LauncherError.fileTooLarge { throw LauncherError.journalCorrupt("oversized pre-download revision") }
+        return try Snapshot(revision: revision, state: load())
+    }
+
+    func snapshotOrRetireInvalid() throws -> Snapshot {
+        try finishDeletion()
+        do { return try snapshot() }
+        catch LauncherError.journalCorrupt { try remove(); return Snapshot(revision: nil, state: nil) }
+    }
+
+    func advanceRevision() throws {
+        try fs.writeAtomically(Data(UUID().uuidString.utf8), to: Self.revisionPath)
     }
 
     /// Only callers holding the mutation lease may discard a malformed cache.
@@ -93,6 +126,8 @@ struct PreDownloadStore: Sendable {
         let data = try encoder.encode(state)
         guard data.count <= Self.maximumBytes else { throw LauncherError.io("pre-download state size limit") }
         if preparingObjects { try fs.createDirectoryDurably(at: Self.objects) }
+        // A failed descriptor write can invalidate discovery, but keeps the old plan resumable.
+        try advanceRevision()
         try fs.writeAtomically(data, to: destination)
     }
     @discardableResult func replace(_ plan: PreDownloadPlan, updating: (inout PreDownloadState) -> Void = { _ in }) throws -> PreDownloadState {
