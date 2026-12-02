@@ -15824,6 +15824,89 @@
         }
       }
     },
+    "Held in Queue" : {
+      "comment" : "Footer button of a queued game that couldn't start; its menu offers Retry and Remove.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Warteschlange angehalten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retenida en la cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqué dans la file"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tertahan di Antrean"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キューで保留中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대기열에서 보류됨"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retida na fila"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановлено в очереди"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ค้างอยู่ในคิว"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинено в черзі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bị giữ trong hàng đợi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "队列中已暂停"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "佇列中已暫停"
+          }
+        }
+      }
+    },
     "Hide this offer. You can still update from this card later." : {
       "localizations" : {
         "de" : {
@@ -17250,7 +17333,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "後でインストール"
+            "value" : "現在の処理の後にインストール"
           }
         },
         "ko" : {
@@ -40550,7 +40633,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "後でアップデート"
+            "value" : "現在の処理の後にアップデート"
           }
         },
         "ko" : {

@@ -289,6 +289,8 @@ struct GameFooter: View {
         if case .setUpRuntimes = action, model.runtimeSetupIsUpdate(for: game.id) {
             return String(localized: "A dependency update needs you to accept Apple's license terms")
         }
+        // A held queue entry explains itself before any note about other games.
+        if model.heldAfterCurrent(for: game.id), let queued = queueLine { return queued }
         // A disabled button shows no tooltip on macOS, so the reason it waits goes here.
         if let busy = busyElsewhere { return busy }
         // The result of a manual check stays until the status changes for another reason.
@@ -447,15 +449,23 @@ struct PrimaryActionButton: View {
     }
 
     var body: some View {
+        if action.isIdleQueueable, let position = model.afterCurrentPosition(for: game.id) {
+            queued(position)
+        } else if action.isIdleQueueable, model.heldAfterCurrent(for: game.id) {
+            held
+        } else {
+            actionButton
+        }
+    }
+
+    @ViewBuilder private var actionButton: some View {
         switch action {
         case .progress:
             progress
         case .preparing:
             waiting("Preparing…", spinner: true)
         case .install:
-            if let position = model.afterCurrentPosition(for: game.id) {
-                queued(position)
-            } else if model.canQueueAfterCurrent(game.id) {
+            if model.canQueueAfterCurrent(game.id) {
                 prominent("Install After Current", alwaysEnabled: true) { gameSheet = .install(game.id) }
             } else {
                 prominent("Install") { gameSheet = .install(game.id) }
@@ -467,9 +477,7 @@ struct PrimaryActionButton: View {
         case .finishUninstall:
             prominent("Finish Uninstall") { confirmingUninstall = true }
         case .update(let tag):
-            if let position = model.afterCurrentPosition(for: game.id) {
-                queued(position)
-            } else if model.canQueueAfterCurrent(game.id) {
+            if model.canQueueAfterCurrent(game.id) {
                 prominent("Update After Current", alwaysEnabled: true) { model.queueUpdateAfterCurrent(game.id) }
             } else {
                 prominent("Update to \(tag)") { model.updateGame(game.id) }
@@ -521,6 +529,24 @@ struct PrimaryActionButton: View {
         .help(blocked && !alwaysEnabled
             ? (blockedDuringPlay ? Text("Available after the game closes.") : Text("Wait for the other game's download to finish or pause it"))
             : Text(verbatim: ""))
+    }
+
+    /// An After Current entry that couldn't start; the status line above says why.
+    private var held: some View {
+        Menu {
+            Button("Retry", systemImage: "arrow.clockwise") { model.retryQueuedUpdate(game.id) }
+            Button("Remove from queue", systemImage: "minus.circle") { model.removeQueuedUpdate(game.id) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                Text("Held in Queue", comment: "Footer button of a queued game that couldn't start; its menu offers Retry and Remove.")
+            }
+            .frame(minWidth: 180, minHeight: labelHeight)
+        }
+        .menuStyle(.button)
+        .launcherGlassButton()
+        .buttonBorderShape(.capsule)
+        .font(.title3)
     }
 
     /// Waiting for the running download: its place in line, and a way out of the queue.

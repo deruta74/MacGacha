@@ -49,6 +49,14 @@ enum PrimaryAction: Sendable, Equatable {
         }
     }
 
+    /// Actions a waiting queue entry replaces: the game is idle and its download hasn't started or is paused.
+    var isIdleQueueable: Bool {
+        switch self {
+        case .install, .update, .resume: true
+        default: false
+        }
+    }
+
     static func resolve(_ state: GameState, runtimesReady: Bool,
         launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown,
         localRecordKnown: Bool = true) -> Self {
