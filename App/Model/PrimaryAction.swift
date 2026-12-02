@@ -57,6 +57,15 @@ enum PrimaryAction: Sendable, Equatable {
         }
     }
 
+    /// A held queue entry needs Retry or Remove even after the game was installed elsewhere,
+    /// so it replaces every action except running work and a live game.
+    var showsHeldQueueEntry: Bool {
+        switch self {
+        case .progress, .preparing, .launching, .playing, .recoveryNeeded: false
+        default: true
+        }
+    }
+
     static func resolve(_ state: GameState, runtimesReady: Bool,
         launch: LaunchUIState? = nil, missingComponents: Bool = false, rosetta: RosettaStatus = .unknown,
         localRecordKnown: Bool = true) -> Self {

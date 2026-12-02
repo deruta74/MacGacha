@@ -454,7 +454,7 @@ struct PrimaryActionButton: View {
     var body: some View {
         if action.isIdleQueueable, let position = model.afterCurrentPosition(for: game.id) {
             queued(position)
-        } else if action.isIdleQueueable, model.heldAfterCurrent(for: game.id) {
+        } else if action.showsHeldQueueEntry, model.heldAfterCurrent(for: game.id) {
             held
         } else {
             actionButton
