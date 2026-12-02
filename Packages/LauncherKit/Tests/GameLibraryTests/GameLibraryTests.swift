@@ -1854,6 +1854,33 @@ extension GameLibraryTests {
         try f.assertFiles(2)
     }
 
+    @Test(arguments: ["patch", "chunks", "patch-to-chunks", "chunks-to-patch", "edition", "source", "main"])
+    func refreshOffersFreshCampaignWhenCacheCannotCarryOver(scenario: String) async throws {
+        let f = try LibraryFixture()
+        try f.advertise(1); try await f.installGame()
+        let oldPatch = scenario == "patch" || scenario == "patch-to-chunks"
+        try f.advertisePreDownload(enableLdiff: oldPatch)
+        _ = try await libraryCollect(await f.library.preDownload(game))
+        let cache = try PreDownloadStore(fs: f.fs)
+        if scenario == "edition" || scenario == "source" {
+            let old = try #require(try cache.load()).plan
+            let stale = try PreDownloadPlan(edition: scenario == "edition" ? "zzz" : old.edition, region: old.region,
+                installation: old.installation, sourceTag: scenario == "source" ? "0.9" : old.sourceTag,
+                targetTag: old.targetTag, buildID: old.buildID, patchID: old.patchID, kind: old.kind,
+                categories: old.categories, voices: Set(old.voices), containers: old.containers)
+            try cache.save(PreDownloadState(plan: stale))
+        }
+        let version = ["patch", "chunks"].contains(scenario) ? 3 : 2
+        let patch = scenario == "patch" || scenario == "chunks-to-patch"
+        let target = "\(version).0"
+        try f.advertisePreDownload(enableLdiff: patch, target: target, mainTag: scenario == "main" ? "1.1" : "1.0", futureVersion: version)
+        if patch { try f.advertisePatches(tag: target, buildID: "build-\(version)") }
+        let info = try await f.library.preDownloadInfo(game)
+        #expect(info.state == .available && info.version == target && info.bytes > 0)
+        #expect(!info.canDelete && info.planID == nil && info.downloaded == 0)
+        #expect(try f.fs.itemType(at: PreDownloadStore.directory) == nil)
+    }
+
     @Test func refreshPublishesReplacementBeforePruningSharedChunks() async throws {
         let gate = BranchWriteGate(failingSuffix: "state.json"), f = try LibraryFixture(fileOps: gate)
         let library = f.restarted()

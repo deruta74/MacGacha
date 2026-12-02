@@ -70,9 +70,17 @@ extension GameLibrary {
                 return try scope.cache.info(promoted, installed: installed, edition: game.id)
             }
             if let offered {
-                if current != nil {
-                    let state = try scope.cache.replace(offered)
-                    return try scope.cache.info(state, installed: installed, edition: game.id)
+                if let current {
+                    let old = current.plan
+                    if old.edition == offered.edition, old.sourceTag == branches.main.tag,
+                        old.sourceTag == offered.sourceTag, old.kind == offered.kind {
+                        let state = try scope.cache.replacementState(offered, from: current)
+                        if old.targetTag == offered.targetTag || !state.verified.isEmpty {
+                            try scope.cache.publishReplacement(state)
+                            return try scope.cache.info(state, installed: installed, edition: game.id)
+                        }
+                    }
+                    try scope.cache.remove()
                 }
                 return PreDownloadInfo(state: .available, version: offered.targetTag, bytes: try offered.bytes)
             }

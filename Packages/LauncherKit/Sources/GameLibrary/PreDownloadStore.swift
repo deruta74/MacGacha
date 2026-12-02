@@ -81,22 +81,30 @@ struct PreDownloadStore: Sendable {
     }
     @discardableResult func replace(_ plan: PreDownloadPlan, updating: (inout PreDownloadState) -> Void = { _ in }) throws -> PreDownloadState {
         if try fs.size(at: Self.deleting) != nil { try remove() }
-        let old = try load()
+        var state = try replacementState(plan, from: load())
+        updating(&state)
+        try publishReplacement(state)
+        return state
+    }
+
+    func replacementState(_ plan: PreDownloadPlan, from old: PreDownloadState?) throws -> PreDownloadState {
         var state = try PreDownloadState(plan: plan)
-        if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag,
-            old.plan.targetTag == plan.targetTag || (old.plan.kind == .chunks && plan.kind == .chunks) {
+        if let old, old.plan.edition == plan.edition, old.plan.sourceTag == plan.sourceTag, old.plan.kind == plan.kind,
+            old.plan.targetTag == plan.targetTag || plan.kind == .chunks {
             state.verified = Set(old.verified.filter { id in
                 guard let a = old.plan.containers[id]?.object, let b = plan.containers[id]?.object else { return false }
                 return a.transferDigest == b.transferDigest && a.matchesPreDownloadPayload(b)
             })
             state.completed = old.completed && state.verified == Set(plan.containers.keys)
         }
-        updating(&state)
+        return state
+    }
+
+    func publishReplacement(_ state: PreDownloadState) throws {
         // Publication precedes pruning: a crash leaves harmless extra parts,
         // never a resumable plan whose required parts were removed first.
         try save(state)
         try pruneUnreferencedParts(state)
-        return state
     }
     func pruneUnreferencedParts(_ state: PreDownloadState) throws {
         var keep = Set<String>()
