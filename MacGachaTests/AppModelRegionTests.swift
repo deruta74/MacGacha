@@ -252,7 +252,8 @@ import RuntimeManager
         model.applyArt(["hi3": globalArt], in: .global)
         let globalEvent = GameEvent(title: "Global only", date: "", link: nil)
         let global = GameEventsSnapshot(posts: [globalEvent], region: .global, language: .enUS, fetchedAt: date)
-        model.applyEvents(["hi3": global, "honkai-nexus-anima-cn": global], in: .global)
+        model.applyEvents(["hi3": global, "honkai-nexus-anima": global, "honkai-nexus-anima-cn": global], in: .global)
+        #expect(model.launcherEvents(for: "honkai-nexus-anima").isEmpty)
         #expect(model.launcherArt(for: "hi3-cn") == nil)
         #expect(model.launcherEvents(for: "hi3-cn").isEmpty)
         #expect(model.launcherEvents(for: "honkai-nexus-anima-cn").isEmpty)
@@ -265,7 +266,7 @@ import RuntimeManager
         #expect(model.launcherArt(for: "hi3-cn") == mainlandArt)
         #expect(model.launcherArt(for: "honkai-nexus-anima-cn") == catalogArt)
         #expect(model.launcherEvents(for: "hi3-cn") == [mainlandEvent])
-        #expect(model.launcherEvents(for: "honkai-nexus-anima-cn") == [mainlandEvent])
+        #expect(model.launcherEvents(for: "honkai-nexus-anima-cn").isEmpty)
     }
 
     @Test func honkaiSelectionUsesServerArtworkAndCachedDescriptionsWithFallbacks() throws {

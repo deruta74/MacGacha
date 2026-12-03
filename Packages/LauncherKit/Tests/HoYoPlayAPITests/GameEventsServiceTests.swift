@@ -55,7 +55,7 @@ import TestSupport
     }
 
     @Test(arguments: Region.allCases)
-    func mainlandHonkaiEventsUseExactPublisherIDsAndDoNotJoinGlobalServers(region: Region) async throws {
+    func mainlandHonkaiEventsUseTheExactEditionAndSkipCatalogCards(region: Region) async throws {
         let temp = try TempDir(), http = EventsHTTP(region: region)
         http.games = Data(#"""
             {"retcode":0,"data":{"games":[
@@ -69,16 +69,33 @@ import TestSupport
         let cache = temp.url.appendingPathComponent("Events")
         let service = GameEventsService(cacheDirectory: cache, region: region, http: http, now: { eventsFixtureDate })
         let updated = await service.refresh()
-        let expected: Set<String> = region == .mainlandChina ? ["hi3-cn", "honkai-nexus-anima-cn"] : []
+        let expected: Set<String> = region == .mainlandChina ? ["hi3-cn"] : []
         #expect(Set(updated.keys) == expected)
         let requested = Set(http.requests.compactMap {
             URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "game_id" }?.value
         })
-        #expect(requested == (region == .mainlandChina ? ["osvnlOc0S8", "m8TGERqknS"] : []))
+        #expect(requested == (region == .mainlandChina ? ["osvnlOc0S8"] : []))
         let offline = EventsHTTP(region: region)
         let restored = await GameEventsService(cacheDirectory: cache, region: region, http: offline, now: { eventsFixtureDate }).loadCached()
         #expect(restored == updated)
         #expect(offline.requests.isEmpty)
+    }
+
+    @Test(arguments: Region.allCases)
+    func eventsCacheDoesNotRestoreCatalogCards(region: Region) async throws {
+        let temp = try TempDir(), http = EventsHTTP(region: region)
+        let directory = region == .global ? temp.url : temp.url.appendingPathComponent(region.rawValue)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let edition = region == .global ? "hi3" : "hi3-cn"
+        let catalog = region == .global ? "honkai-nexus-anima" : "honkai-nexus-anima-cn"
+        let entry = GameEventsSnapshot(posts: [GameEvent(title: "Activity", date: "", link: nil)],
+            region: region, language: region == .global ? .enUS : .zhCN, fetchedAt: eventsFixtureDate)
+        try JSONEncoder().encode([edition: entry, catalog: entry])
+            .write(to: directory.appendingPathComponent("events-index.json"))
+
+        let service = GameEventsService(cacheDirectory: temp.url, region: region, http: http, now: { eventsFixtureDate })
+        #expect(await service.loadCached() == [edition: entry])
+        #expect(http.requests.isEmpty)
     }
 
     @Test func failedEventsPublicationPreservesCachedSnapshot() async throws {

@@ -43,7 +43,6 @@ public actor GameEventsService {
     private let fileOps: any FileOps
     private let directory: URL
     private let region: Region
-    private let catalogCards: [CatalogGame]
     private let maxIndexEntries: Int
     private var indexLimit: Int { Self.entryIndexLimit * maxIndexEntries }
     private let language: HoYoPlayLanguage
@@ -65,9 +64,7 @@ public actor GameEventsService {
         self.fileOps = fileOps
         directory = region == .global ? cacheDirectory : cacheDirectory.appendingPathComponent(region.rawValue, isDirectory: true)
         self.region = region; self.language = region == .mainlandChina ? .zhCN : language
-        let catalogCards = CatalogGame.allCases.filter { $0.region == region && $0.includesEvents }
-        self.catalogCards = catalogCards
-        maxIndexEntries = GameDefinition.inRegion(region).count + catalogCards.count
+        maxIndexEntries = GameDefinition.inRegion(region).count
         currentDate = now; self.requestTimeout = requestTimeout
         if let http { self.http = http; ownedHTTP = nil }
         else { let session = EventsHTTPSession(region: region); ownedHTTP = session; self.http = session.client }
@@ -107,7 +104,7 @@ public actor GameEventsService {
         guard let data, let saved = try? JSONDecoder().decode([String: GameEventsSnapshot].self, from: data),
             saved.count <= maxIndexEntries else { return }
         let valid = saved.filter { id, entry in
-            CatalogGame.eventsRegion(for: id) == region && entry.region == region && entry.language == language
+            GameDefinition.find(id)?.region == region && entry.region == region && entry.language == language
                 && entry.fetchedAt.timeIntervalSinceReferenceDate.isFinite && entry.posts.count <= Self.postLimit
                 && entry.posts.allSatisfy { post in
                     post.title.unicodeScalars.count <= Self.titleLimit && post.date.unicodeScalars.count <= 128
@@ -131,10 +128,6 @@ public actor GameEventsService {
             var requested: [String: String] = [:]
             for game in games.data.games {
                 guard !game.id.isEmpty, game.id.utf8.count <= 128 else { continue }
-                if let card = catalogCards.first(where: { $0.publisherID == game.id }) {
-                    requested[card.rawValue] = game.id
-                    continue
-                }
                 guard let edition = editions.first(where: {
                         $0.biz == game.biz && ($0.requiredPublisherID.map { $0 == game.id } ?? true)
                     }) else { continue }

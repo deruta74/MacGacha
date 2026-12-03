@@ -543,7 +543,7 @@ final class AppModel {
         let generation = UUID(); eventsExpiryGeneration = generation
         let date = eventsNow()
         let visible = (eventsSnapshots[region] ?? [:]).filter {
-            CatalogGame.eventsRegion(for: $0.key) == region && $0.value.region == region && $0.value.isFresh(at: date)
+            GameDefinition.find($0.key)?.region == region && $0.value.region == region && $0.value.isFresh(at: date)
         }
         gameEvents = visible.mapValues(\.posts)
         guard let next = visible.values.filter({ !$0.posts.isEmpty }).map(\.expiresAt).min() else { return }
