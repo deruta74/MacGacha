@@ -70,10 +70,11 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
         #expect(assemblyQualities.withLock { $0.allSatisfy { $0 == .standard } })
     }
 
-    @Test(arguments: ["hi3", "petit-planet", "petit-planet-cn"])
+    @Test(arguments: ["hi3", "hi3-cn", "petit-planet", "petit-planet-cn"])
     func publisherPinnedEditionsUseTheirExactRecordAcrossTheGameLifecycle(id: String) async throws {
         let game = try #require(GameDefinition.find(id))
         let host = switch id {
+        case "hi3-cn": "autopatchcn.bh3.com"
         case "petit-planet": "autopatchos.hygxbgd.com"
         case "petit-planet-cn": "autopatchcn.hygxbgd.com"
         default: "cdn.hoyoverse.com"

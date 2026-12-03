@@ -68,7 +68,7 @@ import Launch
         #expect(model.dockRunningGame?.id == "genshin")
         #expect(model.dockGames.allSatisfy { !$0.canPlay })
         model.region = .mainlandChina
-        #expect(model.dockGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn", "petit-planet-cn"])
+        #expect(model.dockGames.map(\.id) == ["genshin-cn", "starrail-cn", "zzz-cn", "hi3-cn", "petit-planet-cn"])
         #expect(model.dockRunningGame?.id == "genshin")
     }
 

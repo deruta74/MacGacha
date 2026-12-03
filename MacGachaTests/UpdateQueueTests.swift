@@ -134,6 +134,15 @@ import Testing
         #expect(group.editions.allSatisfy { $0.region == .global && !$0.isInstalled })
     }
 
+    @Test func automaticPickerKeepsMainlandHonkaiStandalone() throws {
+        let model = fixture(QueueGameServices())
+        let group = try #require(model.automaticCheckGameGroups.first { $0.id == "hi3-cn" })
+        #expect(group.region == .mainlandChina && group.displayName == "崩坏3")
+        #expect(group.editions.map(\.id) == ["hi3-cn"])
+        #expect(group.editions.map(\.displayName) == ["崩坏3"])
+        #expect(!model.automaticCheckGameGroups.contains { $0.id == "honkai-nexus-anima-cn" })
+    }
+
     @Test func idleAndWindowOnlyGateTheStart() async throws {
         let signals = QueueSignals(), fake = QueueGameServices(), model = fixture(fake, signals: signals)
         model.updateQueue.requiresIdle = true

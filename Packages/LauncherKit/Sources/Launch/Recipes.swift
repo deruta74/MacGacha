@@ -38,7 +38,7 @@ public enum Recipes {
             copyIfPresent: game.family == .starrail ? [] : [(try! SafeRelativePath("HoYoKProtect.sys"), "HoYoKProtect.sys")],
             timeoutFix: game.family == .genshin || game.family == .zzz, supportsDirectX12: game.family == .zzz,
             gameLogPaths: LaunchLogFiles.gameLogPaths(for: game.id),
-            verifiedBundleIDs: game.family == .honkaiImpact
+            verifiedBundleIDs: game.honkaiImpactServer != nil
                 ? ["d3dmetal-wine11.22mg1.0-gptk4.0b3", "dxmt-wine11.22mg1.0-dxmt0.80"] : nil))
     })
 }

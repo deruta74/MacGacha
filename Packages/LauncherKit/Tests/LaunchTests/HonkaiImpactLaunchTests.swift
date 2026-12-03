@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import GameLibrary
 import LauncherCore
 import RuntimeManager
 import Testing
@@ -40,7 +41,6 @@ import Testing
         ])
         #expect(editions.map(\.unityLogProductName) == ["Honkai Impact 3rd", "崩壊3rd", "붕괴3rd", "Honkai Impact 3", "崩壊3rd"])
         #expect(editions.allSatisfy { $0.voices.isEmpty && $0.biz == "bh3_global" })
-        #expect(GameDefinition.inRegion(.mainlandChina).allSatisfy { $0.family != .honkaiImpact })
         let base = try #require(Recipes.recipe(for: "hi3"))
         for edition in editions {
             let recipe = try #require(Recipes.recipe(for: edition.id))
@@ -55,6 +55,43 @@ import Testing
             #expect(launch.preparation.windowsVersion == .win11 && launch.requiredComponents == [.steamShim])
             #expect(launch.environment["WINEESYNC"] == "1")
         }
+    }
+
+    @Test func mainlandChinaHasAnIndependentIdentityAndUnverifiedHonkaiRecipe() throws {
+        #expect(GameDefinition.inRegion(.mainlandChina).map(\.id) ==
+            ["genshin-cn", "starrail-cn", "zzz-cn", "hi3-cn", "petit-planet-cn"])
+        let game = try #require(GameDefinition.find("hi3-cn"))
+        #expect(game.family == .honkaiImpact && game.region == .mainlandChina && game.honkaiImpactServer == nil)
+        #expect(game.biz == "bh3_cn" && game.gameID == "osvnlOc0S8" && game.voices.isEmpty)
+        #expect(game.executableName == "BH3.exe" && game.dataDirectoryName == "BH3_Data")
+        #expect(game.defaultInstallDirectoryName == "崩坏3" && game.unityLogProductName == "崩坏3")
+        #expect(game.screenshotsPath?.description == "ScreenShot")
+        let recipe = try #require(Recipes.recipe(for: game.id))
+        let global = try #require(Recipes.recipe(for: "hi3"))
+        #expect(recipe.verifiedBuilds.isEmpty)
+        #expect(recipe.executable == global.executable && recipe.wrapper == global.wrapper)
+        #expect(recipe.hidden == global.hidden && recipe.blockedHosts == global.blockedHosts)
+        #expect(recipe.timeoutFix == global.timeoutFix && recipe.supportsDirectX12 == global.supportsDirectX12)
+        #expect(recipe.copyIfPresent.map(\.source) == global.copyIfPresent.map(\.source))
+        #expect(recipe.copyIfPresent.map(\.toSystem32) == global.copyIfPresent.map(\.toSystem32))
+        #expect(recipe.gameLogPaths.contains { $0.description.hasSuffix("/miHoYo/崩坏3/Player.log") })
+        let bundle = "d3dmetal-wine11.22mg1.0-gptk4.0b3"
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.directX12 = true
+        settings.unlockFPS = true
+        settings.surroundSound = true
+        #expect(!recipe.isVerified(build: "9.1.0", settings: settings, runtimeBundleID: bundle))
+        #expect(!recipe.isVerified(build: "9.2.0", settings: settings, runtimeBundleID: bundle))
+        let launch = try LaunchResolver.resolve(recipe: recipe, settings: settings,
+            installRoot: URL(filePath: "/games/崩坏3"), prefix: URL(filePath: "/prefix"), wineBinary: URL(filePath: "/wine"),
+            proxyPort: 1234, componentRoots: [.steamShim: URL(filePath: "/steam-shim")], baseEnvironment: [:],
+            runtimeBundleID: bundle, genshinFpsRiskAcknowledged: true)
+        #expect(launch.preparation.windowsVersion == .win11 && launch.environment["WINEESYNC"] == "1")
+        #expect(launch.requiredComponents == [.steamShim] && launch.componentCopies.isEmpty && launch.fpsInjector == nil)
+        #expect(!launch.preparation.crypt32Native && !launch.preparation.wpfSoftwareRendering)
+        #expect(!WishHistoryExporter.supports(game) && !GenshinFps.applies(to: game.id))
+        #expect(!Crypt32Fix.applies(game: game.id, backend: .d3dmetal, bundleID: Crypt32Fix.bundleID))
+        #expect(!LaunchResolver.offersSurroundSound(game.id, backend: .d3dmetal, runtimeBundleID: bundle))
     }
 
     @Test(arguments: [RuntimeBackend.d3dmetal, .dxmt])

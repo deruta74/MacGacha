@@ -77,6 +77,8 @@ enum GameShortcut {
         } else if let game = GameDefinition.find(gameID), game.family == .petitPlanet {
             let region = game.region == .global ? "Global" : "CN"
             base = "\(game.gameApplicationName) (\(region))"
+        } else if let game = GameDefinition.find(gameID), game.family == .honkaiImpact, game.region == .mainlandChina {
+            base = "\(game.gameApplicationName) (CN)"
         } else { base = displayName }
         var destination = try SafeRelativePath("\(base).app")
         if server == .europeAmericas, try !isShortcut(destination, gameID: gameID, fs: fs),

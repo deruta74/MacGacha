@@ -35,15 +35,16 @@ public struct GameEventsSnapshot: Codable, Equatable, Sendable {
 /// (a sibling of GameArt); CN uses a contained `cn` subdirectory just like art.
 public actor GameEventsService {
     private static let responseLimit = 2 << 20
-    // Reserve space for all 20 posts per edition, including JSON escaping of
+    // Reserve space for all 20 posts per entry, including JSON escaping of
     // 8 KiB links, 512-scalar titles and 128-scalar dates.
-    private static let editionIndexLimit = 512 << 10
+    private static let entryIndexLimit = 512 << 10
     public static let postLimit = 20
     public static let titleLimit = 512 // Unicode scalars, at most 2048 UTF-8 bytes.
     private let fileOps: any FileOps
     private let directory: URL
     private let region: Region
-    private let indexLimit: Int
+    private let maxIndexEntries: Int
+    private var indexLimit: Int { Self.entryIndexLimit * maxIndexEntries }
     private let language: HoYoPlayLanguage
     private let http: any HTTPClient
     private let ownedHTTP: EventsHTTPSession?
@@ -63,7 +64,7 @@ public actor GameEventsService {
         self.fileOps = fileOps
         directory = region == .global ? cacheDirectory : cacheDirectory.appendingPathComponent(region.rawValue, isDirectory: true)
         self.region = region; self.language = region == .mainlandChina ? .zhCN : language
-        indexLimit = Self.editionIndexLimit * GameDefinition.inRegion(region).count
+        maxIndexEntries = GameDefinition.inRegion(region).count
         currentDate = now; self.requestTimeout = requestTimeout
         if let http { self.http = http; ownedHTTP = nil }
         else { let session = EventsHTTPSession(region: region); ownedHTTP = session; self.http = session.client }
@@ -101,7 +102,7 @@ public actor GameEventsService {
         guard !hydrated, !Task.isCancelled else { return }
         hydrated = true
         guard let data, let saved = try? JSONDecoder().decode([String: GameEventsSnapshot].self, from: data),
-            saved.count <= GameDefinition.inRegion(region).count else { return }
+            saved.count <= maxIndexEntries else { return }
         let valid = saved.filter { id, entry in
             GameDefinition.find(id)?.region == region && entry.region == region && entry.language == language
                 && entry.fetchedAt.timeIntervalSinceReferenceDate.isFinite && entry.posts.count <= Self.postLimit
@@ -126,8 +127,8 @@ public actor GameEventsService {
             let editions = GameDefinition.inRegion(region)
             var requested: [String: String] = [:]
             for game in games.data.games {
-                guard !game.id.isEmpty, game.id.utf8.count <= 128,
-                    let edition = editions.first(where: {
+                guard !game.id.isEmpty, game.id.utf8.count <= 128 else { continue }
+                guard let edition = editions.first(where: {
                         $0.biz == game.biz && ($0.requiredPublisherID.map { $0 == game.id } ?? true)
                     }) else { continue }
                 requested[edition.id] = game.id

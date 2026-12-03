@@ -1063,7 +1063,9 @@ public actor LaunchManager {
         guard let definition = GameDefinition.find(game) else { return "A game" }
         return switch definition.family {
         case .honkaiImpact:
-            String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+            definition.region == .global
+                ? String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+                : definition.gameApplicationName
         case .petitPlanet:
             definition.gameApplicationName
         case .genshin, .starrail, .zzz:

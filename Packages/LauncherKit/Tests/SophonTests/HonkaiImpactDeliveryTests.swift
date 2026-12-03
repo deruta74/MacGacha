@@ -29,6 +29,19 @@ func honkaiImpactDeliveryHostsAreExactAndGlobalOnly(server: HonkaiImpactServer) 
     }
 }
 
+@Test func honkaiImpactChinaDeliveryHostIsExactAndRegional() throws {
+    let host = "autopatchcn.bh3.com"
+    for address in ["https://\(host)/manifest", "https://\(host):443/chunk"] {
+        let url = try #require(URL(string: address))
+        #expect(DeliveryHostPolicy.allows(url, region: .mainlandChina))
+        #expect(!DeliveryHostPolicy.allows(url, region: .global))
+    }
+    for address in ["https://sub.\(host)/", "https://\(host).example.invalid/", "http://\(host)/",
+         "https://user@\(host)/", "https://\(host):8443/"] {
+        #expect(!DeliveryHostPolicy.allows(try #require(URL(string: address)), region: .mainlandChina))
+    }
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LIVE_HI3"] == "1"), .timeLimit(.minutes(10)))
 func honkaiImpactGlobalWindowsManifests() async throws {
     let http = DeliveryHostPolicy.makeHTTPClient()
@@ -79,4 +92,31 @@ func honkaiImpactGlobalWindowsManifests() async throws {
         }
     }
     #expect(areaDigests.count == HonkaiImpactServer.allCases.count)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LIVE_HI3"] == "1"), .timeLimit(.minutes(10)))
+func honkaiImpactMainlandChinaWindowsManifests() async throws {
+    let region = Region.mainlandChina
+    let game = try #require(GameDefinition.find("hi3-cn"))
+    let http = DeliveryHostPolicy.makeHTTPClient(region: region)
+    defer { http.invalidate() }
+    let api = DeliveryAPI(http: http, region: region)
+    let branch = try await api.branches(biz: game.biz, gameID: game.gameID).main
+    let config = try await api.config(biz: game.biz, gameID: game.gameID)
+    #expect(branch.gameID == "osvnlOc0S8")
+    #expect(config.executable.description == "BH3.exe" && !config.enableLdiff)
+    #expect(branch.categories.allSatisfy { !$0.isAudio && $0.inFullScenario })
+    let build = try await api.build(branch)
+    let categories = try SophonPlanner.selectCategories(branch, build: build, voices: [])
+    #expect(build.tag == branch.tag)
+    #expect(categories.count == 2 && Set(categories.map(\.matchingField)) == ["asb", "game"])
+    var target: [PlannedCategory] = []
+    for category in categories {
+        #expect(category.manifestPrefix.host == "autopatchcn.bh3.com" && category.chunkPrefix.host == "autopatchcn.bh3.com")
+        let manifest = try await api.manifest(category).manifest
+        target.append(PlannedCategory(category: category, manifest: manifest))
+    }
+    let plan = try SophonPlanner.fullPlan(id: SafeIdentifier(game.id), target: target)
+    #expect(plan.files.contains { $0.path == config.executable })
+    print("\(game.id): \(branch.tag), \(categories.count) full manifests, no game chunks requested")
 }
