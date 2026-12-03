@@ -33,9 +33,8 @@ public actor GameArtService {
 
     public init(cacheDirectory: URL, region: Region = .global, language: HoYoPlayLanguage = .enUS, http: (any HTTPClient)? = nil, log: EventLog? = nil,
         now: @escaping @Sendable () -> Date = Date.init, requestTimeout: Duration = .seconds(30), fileOps: any FileOps = SystemFileOps()) {
-        // Preserve the existing Global cache. CN owns its index and assets in a
-        // separate directory, which Global's regular-file pruning leaves alone.
-        self.directory = region == .global ? cacheDirectory : cacheDirectory.appendingPathComponent(region.rawValue, isDirectory: true)
+        self.directory = region.hoYoPlayCacheSubdirectory.map { cacheDirectory.appendingPathComponent($0, isDirectory: true) }
+            ?? cacheDirectory
         self.fileOps = fileOps
         self.region = region; self.language = region == .mainlandChina ? .zhCN : language
         self.log = log; self.now = now; self.requestTimeout = requestTimeout
