@@ -22,6 +22,7 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         self.family = if let family { family }
             else if biz.hasPrefix("hkrpg_") { .starrail }
             else if biz.hasPrefix("nap_") { .zzz }
+            else if biz.hasPrefix("bh3_") { .honkaiImpact }
             else if biz.hasPrefix("hyg_") { .petitPlanet }
             else { .genshin }
     }
@@ -29,7 +30,7 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
     public static func find(_ id: String) -> Self? { all.first { $0.id == id } }
     public static func inRegion(_ region: Region) -> [Self] { all.filter { $0.region == region } }
 
-    /// Pin HI3 server variants and the Petit Planet edition to their exact HoYoPlay records.
+    /// Pin HI3 and Petit Planet editions to their exact HoYoPlay records.
     package var requiredPublisherID: String? {
         switch family {
         case .honkaiImpact, .petitPlanet: gameID
@@ -37,7 +38,7 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         }
     }
     public var honkaiImpactServer: HonkaiImpactServer? {
-        family == .honkaiImpact ? HonkaiImpactServer(rawValue: id) : nil
+        family == .honkaiImpact && region == .global ? HonkaiImpactServer(rawValue: id) : nil
     }
 
     public var executableName: String {
@@ -62,11 +63,12 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         case (.genshin, .global): "Genshin Impact"
         case (.starrail, .global): "Honkai: Star Rail"
         case (.zzz, .global): "Zenless Zone Zero"
-        case (.honkaiImpact, _): (honkaiImpactServer ?? .europeAmericas).installDirectoryName
+        case (.honkaiImpact, .global): (honkaiImpactServer ?? .europeAmericas).installDirectoryName
         case (.petitPlanet, .global): "Petit Planet Game"
         case (.genshin, .mainlandChina): "原神"
         case (.starrail, .mainlandChina): "崩坏星穹铁道"
         case (.zzz, .mainlandChina): "绝区零"
+        case (.honkaiImpact, .mainlandChina): "崩坏3"
         case (.petitPlanet, .mainlandChina): "星布谷地"
         }
     }
@@ -82,11 +84,12 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         case (.genshin, .global): "Genshin Impact"
         case (.starrail, .global): "Star Rail"
         case (.zzz, .global): "ZenlessZoneZero"
-        case (.honkaiImpact, _): (honkaiImpactServer ?? .europeAmericas).unityLogProductName
+        case (.honkaiImpact, .global): (honkaiImpactServer ?? .europeAmericas).unityLogProductName
         case (.petitPlanet, .global): "PetitPlanet"
         case (.genshin, .mainlandChina): "原神"
         case (.starrail, .mainlandChina): "崩坏：星穹铁道"
         case (.zzz, .mainlandChina): "绝区零"
+        case (.honkaiImpact, .mainlandChina): "崩坏3"
         case (.petitPlanet, .mainlandChina): "星布谷地"
         }
     }
@@ -102,6 +105,7 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
             GameDefinition(id: "genshin-cn", biz: "hk4e_cn", region: .mainlandChina, gameID: "1Z8W5NHUQb", voices: voices, family: .genshin),
             GameDefinition(id: "starrail-cn", biz: "hkrpg_cn", region: .mainlandChina, gameID: "64kMb5iAWu", voices: voices, family: .starrail),
             GameDefinition(id: "zzz-cn", biz: "nap_cn", region: .mainlandChina, gameID: "x6znKlJ0xK", voices: voices, family: .zzz),
+            GameDefinition(id: "hi3-cn", biz: "bh3_cn", region: .mainlandChina, gameID: "osvnlOc0S8", voices: [], family: .honkaiImpact),
             GameDefinition(id: "petit-planet-cn", biz: "hyg_cn", region: .mainlandChina, gameID: "ERYDdvf0w8", voices: voices, family: .petitPlanet)]
     }()
 }

@@ -35,7 +35,7 @@ enum AdoptEditionValidator {
             if try fs.itemType(at: SafeRelativePath(other)) != nil { throw LauncherError.gameEditionMismatch }
         }
         guard present else { throw LauncherError.gameEditionUnknown }
-        if game.honkaiImpactServer != nil {
+        if game.family == .honkaiImpact {
             let path = try SafeRelativePath("pkg_area_name")
             if let type = try fs.itemType(at: path) {
                 guard type == .regularFile else { throw LauncherError.unsafePath("Unsafe game metadata") }
@@ -53,9 +53,8 @@ enum AdoptEditionValidator {
             case "game_id":
                 conflicts = GameDefinition.all.contains { $0.gameID == value && $0.id != game.id }
             case "package_name", "pkg_area_name":
-                conflicts = game.honkaiImpactServer.map { selected in
-                    selected.packageName != value && HonkaiImpactServer.allCases.contains { $0.packageName == value }
-                } ?? false
+                conflicts = game.family == .honkaiImpact && game.honkaiImpactServer?.packageName != value
+                    && HonkaiImpactServer.allCases.contains { $0.packageName == value }
             case "launcher_id":
                 conflicts = Region.allCases.contains { $0.launcherID == value && $0 != game.region }
             default: continue

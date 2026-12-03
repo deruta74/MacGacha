@@ -38,9 +38,9 @@ import TestSupport
     @Test func definitionsAndRecipesCoverExactlyTheSameEditions() {
         #expect(Set(Recipes.games) == Set(GameDefinition.all.map(\.id)))
         #expect(Set(LaunchLogFiles.games) == Set(GameDefinition.all.map(\.id)))
-        #expect(GameDefinition.all.count == 13)
-        #expect(Set(GameDefinition.all.map(\.biz)).count == 9)
-        #expect(Set(GameDefinition.all.map(\.gameID)).count == 13)
+        #expect(GameDefinition.all.count == 14)
+        #expect(Set(GameDefinition.all.map(\.biz)).count == 10)
+        #expect(Set(GameDefinition.all.map(\.gameID)).count == 14)
     }
 
     @Test(arguments: [Region.global, .mainlandChina])
@@ -96,12 +96,12 @@ import TestSupport
         #expect(explicit.family == .zzz)
     }
 
-    @Test(arguments: ["genshin-cn", "starrail-cn", "zzz-cn"])
+    @Test(arguments: ["genshin-cn", "starrail-cn", "zzz-cn", "hi3-cn"])
     func mainlandDefinitionsAndResolution(id: String) throws {
         let game = try #require(GameDefinition.find(id))
         let recipe = try #require(Recipes.recipe(for: id))
         #expect(game.region == .mainlandChina)
-        #expect(game.voices.map(\.code) == ["zh-cn", "en-us", "ja-jp", "ko-kr"])
+        #expect(game.voices.map(\.code) == (id == "hi3-cn" ? [] : ["zh-cn", "en-us", "ja-jp", "ko-kr"]))
         #expect(recipe.verifiedBuilds.isEmpty)
         let global = try #require(GameDefinition.all.first { $0.family == game.family && $0.region == .global })
         #expect(global.defaultInstallDirectoryName != game.defaultInstallDirectoryName)
@@ -138,7 +138,9 @@ import TestSupport
                 componentRoots: roots, baseEnvironment: [:])
             #expect(dx12.arguments.contains("-use-d3d12"))
         case .honkaiImpact:
-            Issue.record("Honkai Impact 3rd is Global only")
+            #expect(game.biz == "bh3_cn" && game.gameID == "osvnlOc0S8")
+            #expect(recipe.wrapper == .steamShim && value.blockedHosts.isEmpty)
+            #expect(value.hidden == Recipes.recipe(for: global.id)?.hidden)
         case .petitPlanet:
             Issue.record("Use the Petit Planet recipe test")
         }
@@ -147,7 +149,7 @@ import TestSupport
         case .genshin: "原神"
         case .starrail: "崩坏：星穹铁道"
         case .zzz: "绝区零"
-        case .honkaiImpact: "Honkai Impact 3rd"
+        case .honkaiImpact: "崩坏3"
         case .petitPlanet: "星布谷地"
         }
         #expect(recipe.gameLogPaths.map(\.description) == ["AppData/LocalLow/miHoYo/\(product)/Player.log", "AppData/LocalLow/miHoYo/\(product)/output_log.txt"])

@@ -60,6 +60,42 @@ import TestSupport
         }
     }
 
+    @Test(arguments: ["hi3", "hi3-cn"])
+    func honkaiImpactAdoptRefusesPositiveCrossRegionEvidence(id: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+            let selected = try #require(GameDefinition.find(id))
+            let other = try #require(GameDefinition.find(id == "hi3" ? "hi3-cn" : "hi3"))
+            let metadata = try SafeRelativePath("config.ini")
+            try fs.writeAtomically(Data("exe".utf8), to: SafeRelativePath("BH3.exe"))
+            try AdoptEditionValidator.validate(selected, in: fs)
+            let marker = try SafeRelativePath("pkg_area_name")
+            try fs.writeAtomically(Data("unrecognized_test_marker".utf8), to: marker)
+            try AdoptEditionValidator.validate(selected, in: fs)
+
+            for text in ["game_biz=\(other.biz)", "game_id=\(other.gameID)",
+                "launcher_id=\(other.region.launcherID)", #"uapc={"\#(other.biz)":{"uapc":""}}"#] {
+                try fs.writeAtomically(Data(text.utf8), to: metadata)
+                #expect(throws: LauncherError.gameEditionMismatch) { try AdoptEditionValidator.validate(selected, in: fs) }
+            }
+            try fs.writeAtomically(Data("uapc={\"bh3_bilibili\":{\"uapc\":\"\"}}".utf8), to: metadata)
+            #expect(throws: LauncherError.gameDistributionUnsupported) { try AdoptEditionValidator.validate(selected, in: fs) }
+
+            if id == "hi3-cn" {
+                for value in ["glb_official", "jp_official", "kr_official", "overseas_official", "asia_official"] {
+                    try fs.writeAtomically(Data(value.utf8), to: marker)
+                    try fs.writeAtomically(Data("game_biz=bh3_cn".utf8), to: metadata)
+                    #expect(throws: LauncherError.gameEditionMismatch) { try AdoptEditionValidator.validate(selected, in: fs) }
+                    try fs.writeAtomically(Data("unrecognized_test_marker".utf8), to: marker)
+                    for key in ["package_name", "pkg_area_name"] {
+                        try fs.writeAtomically(Data("\(key)=\(value)".utf8), to: metadata)
+                        #expect(throws: LauncherError.gameEditionMismatch) { try AdoptEditionValidator.validate(selected, in: fs) }
+                    }
+                }
+            }
+        }
+    }
+
     @Test(arguments: GameDefinition.all.map(\.id))
     func matchingEditionIsAccepted(id: String) async throws {
         try await BlockingIO.run {

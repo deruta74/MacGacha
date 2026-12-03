@@ -6,7 +6,8 @@ import LauncherCore
 
 public enum DeliveryHostPolicy {
     private static let honkaiImpactHosts = Set(HonkaiImpactServer.allCases.map(\.deliveryHost))
-    private static let petitPlanetHosts: [String: Region] = [
+    private static let exactEditionHosts: [String: Region] = [
+        "autopatchcn.bh3.com": .mainlandChina,
         "autopatchos.hygxbgd.com": .global,
         "autopatchcn.hygxbgd.com": .mainlandChina
     ]
@@ -17,7 +18,7 @@ public enum DeliveryHostPolicy {
     public static func allows(_ url: URL, region: Region) -> Bool {
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               let host = url.host?.lowercased() else { return false }
-        if let exactRegion = petitPlanetHosts[host] ?? (honkaiImpactHosts.contains(host) ? .global : nil) {
+        if let exactRegion = exactEditionHosts[host] ?? (honkaiImpactHosts.contains(host) ? .global : nil) {
             return region == exactRegion && (url.port == nil || url.port == 443)
         }
         return region.deliveryDomains.contains {
