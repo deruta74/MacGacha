@@ -32,7 +32,7 @@ public struct GameEventsSnapshot: Codable, Equatable, Sendable {
 }
 
 /// Independent from the art index and asset pruning. Supply its own cache root
-/// (a sibling of GameArt); CN uses a contained `cn` subdirectory just like art.
+/// (a sibling of GameArt), with the same regional layout as art.
 public actor GameEventsService {
     private static let responseLimit = 2 << 20
     // Reserve space for all 20 posts per entry, including JSON escaping of
@@ -62,7 +62,8 @@ public actor GameEventsService {
         http: (any HTTPClient)? = nil, now: @escaping @Sendable () -> Date = Date.init,
         requestTimeout: Duration = .seconds(30), fileOps: any FileOps = SystemFileOps()) {
         self.fileOps = fileOps
-        directory = region == .global ? cacheDirectory : cacheDirectory.appendingPathComponent(region.rawValue, isDirectory: true)
+        directory = region.hoYoPlayCacheSubdirectory.map { cacheDirectory.appendingPathComponent($0, isDirectory: true) }
+            ?? cacheDirectory
         self.region = region; self.language = region == .mainlandChina ? .zhCN : language
         maxIndexEntries = GameDefinition.inRegion(region).count
         currentDate = now; self.requestTimeout = requestTimeout

@@ -6,6 +6,14 @@ import Foundation
 public enum Region: String, Sendable, Codable, CaseIterable {
     case global, mainlandChina
 
+    /// Global keeps its original cache roots. Other regions own subdirectories.
+    package var hoYoPlayCacheSubdirectory: String? {
+        switch self {
+        case .global: nil
+        case .mainlandChina: rawValue
+        }
+    }
+
     public var hypAPIHost: String {
         switch self {
         case .global: "sg-hyp-api.hoyoverse.com"

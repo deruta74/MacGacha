@@ -315,11 +315,13 @@ public struct StorageInventory: StorageServicing {
         }
     }
     private func inactiveCacheTargets(_ fs: ContainedFileSystem, region: Region) throws -> [SafeRelativePath] {
-        if region == .mainlandChina {
-            return try [SafeRelativePath("GameArt/cn"), SafeRelativePath("GameEvents/cn")].filter { try fs.itemType(at: $0) == .directory }
+        let roots = ["GameArt", "GameEvents"]
+        if let subdirectory = region.hoYoPlayCacheSubdirectory {
+            return try roots.map { try SafeRelativePath("\($0)/\(subdirectory)") }
+                .filter { try fs.itemType(at: $0, allowingLeafSymlink: true) == .directory }
         }
-        let art = try children(fs, "GameArt").filter { $0.components.last != "cn" }
-        let events = try children(fs, "GameEvents").filter { $0.components.last != "cn" }
-        return art + events
+        // Only direct files belong to Global. Leave every subdirectory alone.
+        return try roots.flatMap { try children(fs, $0) }
+            .filter { try fs.itemType(at: $0, allowingLeafSymlink: true) == .regularFile }
     }
 }

@@ -99,39 +99,66 @@ struct StorageInventoryTests {
         #expect(edition.preDownload.bytes == (try install.allocatedBytes(at: SafeRelativePath(".macgacha-predownload"))))
     }
 
-    @Test func newestOwnedLogAndActiveRegionSurviveCleanup() async throws {
+    @Test func newestOwnedLogSurvivesCleanup() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let paths = AppPaths(root: root), fs = try ContainedFileSystem(root: root)
+        let paths = AppPaths(root: root)
         let first = try SessionLog.create(paths: paths, game: "genshin", header: [:], now: Date(timeIntervalSince1970: 100), timeZone: .gmt, maxBytes: 4096)
         first.finish()
         let newest = try SessionLog.create(paths: paths, game: "genshin", header: [:], now: Date(timeIntervalSince1970: 200), timeZone: .gmt, maxBytes: 4096)
         newest.finish()
-        try fs.writeAtomically(Data([3]), to: SafeRelativePath("cache/GameArt/global.png"))
-        try fs.writeAtomically(Data([4]), to: SafeRelativePath("cache/GameArt/cn/image.png"))
-        try fs.writeAtomically(Data([5]), to: SafeRelativePath("cache/GameEvents/events-index.json"))
-        try fs.writeAtomically(Data([6]), to: SafeRelativePath("cache/GameEvents/cn/events-index.json"))
         let service = StorageInventory(paths: paths)
-        let context = StorageContext(region: .global, cacheDirectory: root.appendingPathComponent("cache"))
+        let context = StorageContext(region: .global)
         let snapshot = try await service.refresh(context)
         let log = try #require(snapshot.candidates.first { $0.kind == .oldSessionLog })
         try await service.cleanUp(log, context: context)
         #expect(!FileManager.default.fileExists(atPath: first.url.path))
         #expect(FileManager.default.fileExists(atPath: newest.url.path))
-        let cache = try #require(snapshot.candidates.first { $0.kind == .inactiveRegionCache })
+    }
+
+    @Test(arguments: Region.allCases)
+    func onlyInactiveRegionCacheIsCountedAndRemoved(active: Region) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cacheDirectory = root.appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        let fs = try ContainedFileSystem(root: cacheDirectory)
+        // Spell out the on-disk layout independently of production path helpers.
+        let globalFiles = try ["GameArt/global.png", "GameEvents/events-index.json"].map { try SafeRelativePath($0) }
+        let chinaFiles = try ["GameArt/mainlandChina/image.png", "GameEvents/mainlandChina/events-index.json"]
+            .map { try SafeRelativePath($0) }
+        let otherFiles = try ["GameArt/other/image.png", "GameEvents/other/events-index.json"].map { try SafeRelativePath($0) }
+        let otherData = Data(repeating: 3, count: 128 << 10)
+        let globalData = Data(repeating: 1, count: 8 << 10)
+        let chinaData = Data(repeating: 2, count: 32 << 10)
+        for path in globalFiles { try fs.writeAtomically(globalData, to: path) }
+        for path in chinaFiles { try fs.writeAtomically(chinaData, to: path) }
+        for path in otherFiles { try fs.writeAtomically(otherData, to: path) }
+
+        let inactive: Region = active == .global ? .mainlandChina : .global
+        let expectedTargets = inactive == .global ? globalFiles :
+            try ["GameArt/mainlandChina", "GameEvents/mainlandChina"].map { try SafeRelativePath($0) }
+        let expectedBytes = try fs.reclaimableAllocatedBytes(at: expectedTargets)
+        #expect(expectedBytes > 0)
+        let service = StorageInventory(paths: AppPaths(root: root))
+        let context = StorageContext(region: active, cacheDirectory: cacheDirectory)
+        let candidates = try await service.refresh(context).candidates.filter { $0.kind == .inactiveRegionCache }
+        #expect(candidates.count == 1)
+        let cache = try #require(candidates.first)
+        #expect(cache.region == inactive)
+        #expect(Set(cache.targets) == Set(expectedTargets))
+        #expect(cache.bytes == expectedBytes)
         await #expect(throws: (any Error).self) {
-            try await service.cleanUp(cache, context: StorageContext(region: .mainlandChina, cacheDirectory: context.cacheDirectory))
+            try await service.cleanUp(cache, context: StorageContext(region: inactive, cacheDirectory: cacheDirectory))
         }
         try await service.cleanUp(cache, context: context)
-        #expect(try fs.itemType(at: SafeRelativePath("cache/GameArt/cn")) == nil)
-        #expect(try fs.itemType(at: SafeRelativePath("cache/GameEvents/cn")) == nil)
-        #expect(try fs.readFile(at: SafeRelativePath("cache/GameArt/global.png"), maxBytes: 10) == Data([3]))
-        let cnContext = StorageContext(region: .mainlandChina, cacheDirectory: context.cacheDirectory)
-        let global = try #require(try await service.refresh(cnContext).candidates.first { $0.kind == .inactiveRegionCache })
-        try await service.cleanUp(global, context: cnContext)
-        #expect(try fs.itemType(at: SafeRelativePath("cache/GameArt/global.png")) == nil)
-        #expect(try fs.itemType(at: SafeRelativePath("cache/GameEvents/events-index.json")) == nil)
+        for path in expectedTargets { #expect(try fs.itemType(at: path) == nil) }
+        let activeFiles = active == .global ? globalFiles : chinaFiles
+        let activeData = active == .global ? globalData : chinaData
+        for path in activeFiles { #expect((try? fs.readFile(at: path, maxBytes: activeData.count)) == activeData) }
+        for path in otherFiles { #expect((try? fs.readFile(at: path, maxBytes: otherData.count)) == otherData) }
+        #expect(try await service.refresh(context).candidates.allSatisfy { $0.kind != .inactiveRegionCache })
     }
 
     @Test func runtimeCandidatesRespectSelectionRollbackPinsAndLivePins() async throws {
@@ -193,17 +220,17 @@ struct StorageInventoryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let paths = AppPaths(root: root), fs = try ContainedFileSystem(root: root)
-        try fs.writeAtomically(Data([9]), to: SafeRelativePath("cache/GameArt/cn/game/game.exe"))
+        try fs.writeAtomically(Data([9]), to: SafeRelativePath("cache/GameArt/mainlandChina/game/game.exe"))
         let service = StorageInventory(paths: paths)
         let context = StorageContext(region: .global, cacheDirectory: root.appendingPathComponent("cache"))
         let candidate = try #require(try await service.refresh(context).candidates.first { $0.kind == .inactiveRegionCache })
-        let install = try #require(try fs.pinDirectoryIfPresent(at: SafeRelativePath("cache/GameArt/cn/game")))
-        let record = GameRecord(installPath: root.appendingPathComponent("cache/GameArt/cn/game").resolvingSymlinksInPath(), ownership: .adopted,
+        let install = try #require(try fs.pinDirectoryIfPresent(at: SafeRelativePath("cache/GameArt/mainlandChina/game")))
+        let record = GameRecord(installPath: root.appendingPathComponent("cache/GameArt/mainlandChina/game").resolvingSymlinksInPath(), ownership: .adopted,
             executable: try SafeRelativePath("game.exe"), installIdentity: try install.rootIdentity())
         try await GameRecordStore(directory: paths.games).save(record, for: "zzz")
         #expect(try await service.refresh(context).candidates.allSatisfy { $0.kind != .inactiveRegionCache })
         await #expect(throws: (any Error).self) { try await service.cleanUp(candidate, context: context) }
-        #expect(try fs.readFile(at: SafeRelativePath("cache/GameArt/cn/game/game.exe"), maxBytes: 10) == Data([9]))
+        #expect(try fs.readFile(at: SafeRelativePath("cache/GameArt/mainlandChina/game/game.exe"), maxBytes: 10) == Data([9]))
     }
 
     @Test func runtimeBundleEstimateIncludesItsHelperHardLinks() async throws {
