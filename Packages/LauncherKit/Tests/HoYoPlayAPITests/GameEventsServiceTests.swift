@@ -54,6 +54,33 @@ import TestSupport
         #expect(requests.first?.query?.contains("game_id=\(remoteID)") == true)
     }
 
+    @Test(arguments: Region.allCases)
+    func mainlandHonkaiEventsUseExactPublisherIDsAndDoNotJoinGlobalServers(region: Region) async throws {
+        let temp = try TempDir(), http = EventsHTTP(region: region)
+        http.games = Data(#"""
+            {"retcode":0,"data":{"games":[
+              {"id":"osvnlOc0S8","biz":"bh3_cn","game_server_configs":[{"game_id":"5TIVvvcwtM"}]},
+              {"id":"m8TGERqknS","biz":"abc_cn"},
+              {"id":"decoy-hi3","biz":"bh3_cn"},
+              {"id":"decoy-nexus","biz":"abc_cn"},
+              {"id":"yneO4yGc4x","biz":"abc_global"}
+            ]}}
+            """#.utf8)
+        let cache = temp.url.appendingPathComponent("Events")
+        let service = GameEventsService(cacheDirectory: cache, region: region, http: http, now: { eventsFixtureDate })
+        let updated = await service.refresh()
+        let expected: Set<String> = region == .mainlandChina ? ["hi3-cn", "honkai-nexus-anima-cn"] : []
+        #expect(Set(updated.keys) == expected)
+        let requested = Set(http.requests.compactMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "game_id" }?.value
+        })
+        #expect(requested == (region == .mainlandChina ? ["osvnlOc0S8", "m8TGERqknS"] : []))
+        let offline = EventsHTTP(region: region)
+        let restored = await GameEventsService(cacheDirectory: cache, region: region, http: offline, now: { eventsFixtureDate }).loadCached()
+        #expect(restored == updated)
+        #expect(offline.requests.isEmpty)
+    }
+
     @Test func failedEventsPublicationPreservesCachedSnapshot() async throws {
         let temp = try TempDir(), http = EventsHTTP(), directory = temp.url.appendingPathComponent("GameEvents")
         let previous = await GameEventsService(cacheDirectory: directory, http: http).refresh()

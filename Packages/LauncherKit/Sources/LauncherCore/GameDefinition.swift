@@ -110,17 +110,41 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
     }()
 }
 
-/// Global HoYoPlay cards without an installable game edition.
+/// HoYoPlay cards without an installable game edition.
 public enum CatalogGame: String, CaseIterable, Sendable {
     case nexusAnima = "honkai-nexus-anima"
+    case nexusAnimaCN = "honkai-nexus-anima-cn"
+
+    public var region: Region {
+        switch self {
+        case .nexusAnima: .global
+        case .nexusAnimaCN: .mainlandChina
+        }
+    }
 
     public var publisherID: String {
         switch self {
         case .nexusAnima: "yneO4yGc4x"
+        case .nexusAnimaCN: "m8TGERqknS"
+        }
+    }
+
+    public var website: URL {
+        switch self {
+        case .nexusAnima: URL(string: "https://hna.hoyoverse.com")!
+        case .nexusAnimaCN: URL(string: "https://yyjl.mihoyo.com")!
         }
     }
 
     public static func artRegion(for id: String) -> Region? {
-        Self(rawValue: id) == nil ? GameDefinition.find(id)?.region : .global
+        Self(rawValue: id)?.region ?? GameDefinition.find(id)?.region
+    }
+
+    // The existing Global pre-registration card is art-only.
+    package var includesEvents: Bool { self == .nexusAnimaCN }
+
+    public static func eventsRegion(for id: String) -> Region? {
+        if let card = Self(rawValue: id), card.includesEvents { return card.region }
+        return GameDefinition.find(id)?.region
     }
 }

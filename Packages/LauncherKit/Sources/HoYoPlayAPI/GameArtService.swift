@@ -105,11 +105,12 @@ public actor GameArtService {
             await hydrate(fs, root: root)
             let age = now().timeIntervalSince(index.fetchedAt)
             let editionIDs = GameDefinition.inRegion(region).map(\.id)
+            let catalogCards = CatalogGame.allCases.filter { $0.region == region }
             // Track the registry separately from the publisher's response. A new edition
             // needs an immediate refresh, even when the publisher omits some games.
             if age >= 0 && age < Self.ttl && (index.language ?? .enUS) == language,
                 index.editionIDs == editionIDs,
-                (region != .global || (index.catalogCardCount == CatalogGame.allCases.count && index.honkaiServerDescriptions != nil)),
+                index.catalogCardCount == catalogCards.count, (region != .global || index.honkaiServerDescriptions != nil),
                 index.games.values.allSatisfy({ $0.backgrounds != nil }) { return cached() }
             let http = http; let log = log; let timeout = requestTimeout
             let urls = Self.apiURLs(region: region, language: language)
@@ -168,12 +169,12 @@ public actor GameArtService {
                 selected[id] = next
             }
             // A successful publisher refresh may remove the reservation listing.
-            for card in CatalogGame.allCases where requested[card.rawValue] == nil {
+            for card in catalogCards where requested[card.rawValue] == nil {
                 selected[card.rawValue]?.reservationOpen = false
             }
             try Task.checkCancellation()
             let retained = Set(selected.values.flatMap(\.urls).map(\.absoluteString))
-            let next = ArtIndex(fetchedAt: now(), language: language, region: region, editionIDs: editionIDs, catalogCardCount: CatalogGame.allCases.count,
+            let next = ArtIndex(fetchedAt: now(), language: language, region: region, editionIDs: editionIDs, catalogCardCount: catalogCards.count,
                 games: selected, assets: files.filter { retained.contains($0.key) },
                 honkaiServerDescriptions: region == .global ? serverDescriptions : nil)
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -387,8 +388,9 @@ public actor GameArtService {
         let basic = try JSONDecoder().decode(Envelope<Basic>.self, from: basic)
         guard games.retcode ?? 0 == 0, basic.retcode ?? 0 == 0 else { throw LauncherError.io("Art API refused request") }
         let editions = GameDefinition.inRegion(region)
+        let catalogCards = CatalogGame.allCases.filter { $0.region == region }
         func cardID(_ game: Game) -> String? {
-            if region == .global, let card = CatalogGame.allCases.first(where: { $0.publisherID == game.id }) {
+            if let card = catalogCards.first(where: { $0.publisherID == game.id }) {
                 return card.rawValue
             }
             if let publisherID = game.id, let edition = editions.first(where: { $0.requiredPublisherID == publisherID }) {
