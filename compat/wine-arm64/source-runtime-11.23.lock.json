@@ -1,0 +1,15 @@
+{
+  "version": "11.23",
+  "status": "research-only",
+  "wineSource": {
+    "url": "https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz",
+    "bytes": 47026792,
+    "sha256": "b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f",
+    "signature": {
+      "url": "https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz.sign",
+      "bytes": 833,
+      "sha256": "53fbc548e5684ebb63d6cca1ad5699cf0243eadc0228c27e807ec8eef98d9eaf",
+      "signerFingerprint": "DA23579A74D4AD9AF9D3F945CEFAC8EAAF17519D"
+    }
+  }
+}
