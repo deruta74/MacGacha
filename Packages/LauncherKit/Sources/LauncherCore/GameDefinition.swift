@@ -22,7 +22,6 @@ public struct GameDefinition: Sendable, Hashable, Identifiable {
         self.family = if let family { family }
             else if biz.hasPrefix("hkrpg_") { .starrail }
             else if biz.hasPrefix("nap_") { .zzz }
-            else if biz.hasPrefix("bh3_") { .honkaiImpact }
             else if biz.hasPrefix("hyg_") { .petitPlanet }
             else { .genshin }
     }

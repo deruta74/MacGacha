@@ -261,7 +261,8 @@ extension AppModel {
         if id.hasPrefix("genshin") { return "7.2.0" }
         if id.hasPrefix("starrail") { return "4.7.0" }
         if id.hasPrefix("zzz") { return "3.4.0" }
-        if id.hasPrefix("hi3") { return "9.1.0" }
+        if id == "hi3-cn" { return "9.2.0" }
+        if HonkaiImpactServer(rawValue: id) != nil { return "9.1.0" }
         return "1.0.0"
     }
 

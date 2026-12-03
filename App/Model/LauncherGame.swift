@@ -8,7 +8,7 @@ import LauncherCore
 struct LauncherGame: Identifiable, Hashable {
     let id: String
     let name: String
-    var region: Region { GameDefinition.find(id)?.region ?? .global }
+    var region: Region { CatalogGame.artRegion(for: id) ?? .global }
     /// Fallback colors while art loads or when offline.
     let tint: Color
     let deepTint: Color
@@ -28,7 +28,9 @@ extension LauncherGame {
             name = definition.region == .global ? String(localized: "Zenless Zone Zero") : String(localized: "绝区零", comment: "Mainland China edition; keep the official Chinese name in every language")
             tint = Color(red: 0.85, green: 0.93, blue: 0.30); deepTint = Color(red: 0.10, green: 0.10, blue: 0.10)
         case .honkaiImpact:
-            name = String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+            name = definition.region == .global
+                ? String(localized: "Honkai Impact 3rd", comment: "Official name of the Honkai Impact 3rd Global edition")
+                : definition.gameApplicationName
             tint = .orange; deepTint = .indigo
         case .petitPlanet:
             name = definition.region == .global ? String(localized: "Petit Planet", comment: "Official localized name of the Petit Planet Global edition") : String(localized: "星布谷地", comment: "Mainland China edition; keep the official Chinese name in every language")
@@ -48,9 +50,12 @@ extension LauncherGame {
 extension LauncherGame {
     static func cards(in region: Region, honkaiServer: HonkaiImpactServer = .europeAmericas) -> [Self] {
         var cards = games(in: region).filter { HonkaiImpactServer(rawValue: $0.id) == nil || $0.id == honkaiServer.rawValue }
-        if region == .global {
-            cards.append(Self(id: CatalogGame.nexusAnima.rawValue, name: "Honkai: Nexus Anima",
-                tint: .cyan, deepTint: .indigo))
+        for card in CatalogGame.allCases where card.region == region {
+            let name = switch card {
+            case .nexusAnima: "Honkai: Nexus Anima"
+            case .nexusAnimaCN: "崩坏：因缘精灵"
+            }
+            cards.append(Self(id: card.rawValue, name: name, tint: .cyan, deepTint: .indigo))
         }
         return cards
     }

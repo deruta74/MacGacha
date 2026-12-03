@@ -443,7 +443,7 @@ private struct ArtIndex: Codable, Sendable {
     var region: Region? = nil
     /// Edition registry at the last successful fetch. Legacy indexes still hydrate offline.
     var editionIDs: [String]? = nil
-    /// Refresh older Global indexes when the set of catalog-only cards changes.
+    /// Refresh when the region’s catalog card count changes.
     var catalogCardCount: Int? = nil
     var games: [String: RemoteArt] = [:]
     var assets: [String: AssetRecord] = [:]

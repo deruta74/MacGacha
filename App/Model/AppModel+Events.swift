@@ -7,7 +7,7 @@ import LauncherCore
 
 @MainActor extension AppModel {
     func applyEvents(_ events: [String: GameEventsSnapshot], in region: Region) {
-        eventsSnapshots[region] = events.filter { GameDefinition.find($0.key)?.region == region && $0.value.region == region }
+        eventsSnapshots[region] = events.filter { CatalogGame.eventsRegion(for: $0.key) == region && $0.value.region == region }
         // An inactive region's late response must not reset the visible timer.
         if self.region == region { revalidateGameEvents() }
     }

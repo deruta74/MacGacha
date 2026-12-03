@@ -13,6 +13,19 @@ struct GameShortcutTests {
         #expect(GameShortcut.gameID(from: url) == server.rawValue)
     }
 
+    @Test func mainlandHonkaiShortcutUsesItsOwnStableNameAndRoute() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HI3CNShortcuts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = try GameShortcut.write(gameID: "hi3-cn", name: "崩坏3", icns: nil,
+            hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+        let rewritten = try GameShortcut.write(gameID: "hi3-cn", name: "Unrelated display title", icns: nil,
+            hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
+        #expect(original == rewritten && original.lastPathComponent == "崩坏3.app")
+        let url = try #require(GameShortcut.playURL("hi3-cn"))
+        #expect(GameShortcut.gameID(from: url) == "hi3-cn")
+        #expect(GameShortcut.gameID(from: try #require(GameShortcut.playURL("honkai-nexus-anima-cn"))) == nil)
+    }
+
     @Test(arguments: [false, true])
     func petitPlanetShortcutsSeparateIdenticalNamesAndKeepStableDestinations(cnFirst: Bool) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PetitPlanetShortcuts-\(UUID())")
