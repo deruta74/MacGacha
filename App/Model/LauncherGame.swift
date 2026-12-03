@@ -51,10 +51,9 @@ extension LauncherGame {
     static func cards(in region: Region, honkaiServer: HonkaiImpactServer = .europeAmericas) -> [Self] {
         var cards = games(in: region).filter { HonkaiImpactServer(rawValue: $0.id) == nil || $0.id == honkaiServer.rawValue }
         for card in CatalogGame.allCases where card.region == region {
-            let name = switch card {
-            case .nexusAnima: "Honkai: Nexus Anima"
-            case .nexusAnimaCN: "崩坏：因缘精灵"
-            }
+            let name = card == .nexusAnimaCN
+                ? String(localized: "崩坏：因缘精灵", comment: "Mainland China edition; keep the official Chinese name in every language")
+                : "Honkai: Nexus Anima"
             cards.append(Self(id: card.rawValue, name: name, tint: .cyan, deepTint: .indigo))
         }
         return cards
