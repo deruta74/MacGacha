@@ -142,10 +142,7 @@ struct RootView: View {
                 if let card = CatalogGame(rawValue: game.id) {
                     VStack(alignment: .trailing, spacing: 12) {
                         Text(game.name).font(.largeTitle.bold()).foregroundStyle(.white)
-                        let site = switch card {
-                        case .nexusAnima: "https://hna.hoyoverse.com"
-                        }
-                        Link(destination: URL(string: site)!) {
+                        Link(destination: card.website) {
                             if model.gameArt[game.id]?.reservationOpen == true {
                                 Text("Pre-register")
                             } else {
