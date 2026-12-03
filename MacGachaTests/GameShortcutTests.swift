@@ -13,14 +13,31 @@ struct GameShortcutTests {
         #expect(GameShortcut.gameID(from: url) == server.rawValue)
     }
 
-    @Test func mainlandHonkaiShortcutUsesItsOwnStableNameAndRoute() throws {
+    @Test func mainlandHonkaiShortcutDoesNotReplaceTheLegacyGlobalShortcut() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HI3CNShortcuts-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let original = try GameShortcut.write(gameID: "hi3-cn", name: "崩坏3", icns: nil,
+        let globalContents = directory.appendingPathComponent("崩坏3.app/Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: globalContents, withIntermediateDirectories: true)
+        let globalPlist = globalContents.appendingPathComponent("Info.plist")
+        let globalData = try GameShortcut.infoPlist(gameID: "hi3", name: "崩坏3", hasIcon: false)
+        try globalData.write(to: globalPlist)
+
+        let original = try GameShortcut.write(gameID: "hi3-cn", name: "崩坏3", icns: Data("synthetic icon".utf8),
             hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
-        let rewritten = try GameShortcut.write(gameID: "hi3-cn", name: "Unrelated display title", icns: nil,
+        #expect(original.lastPathComponent == "崩坏3 (CN).app")
+        let icon = original.appendingPathComponent("Contents/Resources/AppIcon.icns")
+        #expect(FileManager.default.fileExists(atPath: icon.path))
+        let rewritten = try GameShortcut.write(gameID: "hi3-cn", name: "崩坏3", icns: nil,
             hostBundleID: "test.host", hostPath: "/test/MacGacha.app", in: directory)
-        #expect(original == rewritten && original.lastPathComponent == "崩坏3.app")
+        #expect(rewritten == original)
+        #expect(!FileManager.default.fileExists(atPath: icon.path))
+        #expect(try Data(contentsOf: globalPlist) == globalData)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(Set(entries) == ["崩坏3.app", "崩坏3 (CN).app"])
+        let data = try Data(contentsOf: rewritten.appendingPathComponent("Contents/Info.plist"))
+        let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["CFBundleIdentifier"] as? String == GameShortcut.bundlePrefix + "hi3-cn")
+        #expect(plist["CFBundleDisplayName"] as? String == "崩坏3")
         let url = try #require(GameShortcut.playURL("hi3-cn"))
         #expect(GameShortcut.gameID(from: url) == "hi3-cn")
         #expect(GameShortcut.gameID(from: try #require(GameShortcut.playURL("honkai-nexus-anima-cn"))) == nil)
