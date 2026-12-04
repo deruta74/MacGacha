@@ -107,15 +107,29 @@ class SourcePreparationTests(unittest.TestCase):
 
         expected = json.loads(manifest.read_text())
         text = patch.read_text()
-        # Wine keeps the user locale in the HKL low word. ANSI WM_CHAR must use the layout's language.
-        for source, line in [
-            ('dlls/user32/message.c', '+    ret = GetLocaleInfoW( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl),'),
-            ('dlls/win32u/message.c', '+    locale = get_locale_data( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl) );'),
-        ]:
-            self.assertIn(source, expected)
-            section = text.split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
-            self.assertIn(line, section)
-        self.assertNotIn('--- a/dlls/winemac.drv/keyboard.c\n', text)
+        # Both ANSI converters must use the same per-thread layout language, not a modified HKL or KLID.
+        for source, lines in {
+            'dlls/user32/message.c': ('NtUserCallNoParam( NtUserCallNoParam_GetKeyboardLayoutLang )',),
+            'dlls/win32u/message.c': ('locale = get_locale_data( get_keyboard_layout_lang() );',),
+            'dlls/win32u/sysparams.c': ('case NtUserCallNoParam_GetKeyboardLayoutLang:',
+                                       'return get_keyboard_layout_lang();'),
+            'include/ntuser.h': ('NtUserCallNoParam_GetKeyboardLayoutLang,',),
+            'dlls/win32u/input.c': ('(HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang',
+                                   'lang = user_driver->pGetKeyboardLayoutLang( layout );',
+                                   'info->kbd_layout_lang = lang;',
+                                   'return info->kbd_layout_lang;',
+                                   'return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);'),
+            'dlls/winemac.drv/gdi.c': ('.pGetKeyboardLayoutLang = macdrv_GetKeyboardLayoutLang,',),
+            'dlls/winemac.drv/keyboard.c': ('layout->layout_id == HIWORD(hkl)', 'lang = layout->lang;'),
+        }.items():
+            with self.subTest(source=source):
+                self.assertIn(source, expected)
+                section = text.split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
+                added = '\n'.join(line for line in section.splitlines() if line.startswith('+'))
+                for line in lines:
+                    self.assertIn(line, added)
+                if source == 'dlls/winemac.drv/keyboard.c':
+                    self.assertNotIn('MAKELONG(', added)
 
 
 if __name__ == '__main__': unittest.main()
