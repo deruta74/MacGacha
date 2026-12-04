@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-0078D4?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.4.2](https://github.com/deruta74/MacGacha/releases/tag/v0.4.2) を公開しました**。『プチプラネット』への対応に加え、**現在の処理の後にインストール** で複数のゲームをキューに追加できるようになりました。『ゼンレスゾーンゼロ』の事前ダウンロードにも対応し、ゲームメニューの項目も絞りました。すでに 0.3.1 以降をお使いの場合は、MacGacha が自動更新します。気になる点があれば[ご報告ください](#feedback)。
+> ✨ **[MacGacha 0.4.3](https://github.com/deruta74/MacGacha/releases/tag/v0.4.3) を公開しました**。中国大陸版の『崩壊3rd』に対応したほか、/etc/hosts がゲームサーバーを転送している場合に警告するようになりました。ほかの文字で入力するためのフォントを追加し、『プチプラネット』のログイン時の認証画面も修正しました。すでに 0.3.1 以降をお使いの場合は、MacGacha が自動更新します。気になる点があれば[ご報告ください](#feedback)。
 
 Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**『ゼンレスゾーンゼロ』**、**『崩壊3rd』**、**『プチプラネット』** を利用するための、macOS ネイティブのランチャーです。HoYoverse の公式サーバーからゲームをインストール、更新、検証し、Wine / DXMT / D3DMetal の実行環境を管理して、各ゲームをワンクリックで起動します。
 
