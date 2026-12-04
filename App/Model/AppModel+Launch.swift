@@ -138,6 +138,7 @@ import RuntimeManager
     func hostsFileRedirects(for gameID: String) -> HostsFileRedirects? { launchHostsFileRedirects[gameID] }
 
     func hasLaunchDetails(_ id: String) -> Bool {
+        if launchHostsFileRedirects[id] != nil { return true }
         if case .failed(let failure) = launchStates[id], failure.diagnosis != nil { return true }
         return successfulLaunches[id] != nil
     }

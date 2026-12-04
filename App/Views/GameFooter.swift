@@ -87,7 +87,7 @@ struct GameFooter: View {
                 let line = action == .progress && progressHovered ? state.progressDetail ?? statusLine : statusLine
                 if !line.isEmpty || launchLogAvailable {
                     FooterStatusNotice(title: line, isFailure: isLaunchFailure, showsLog: launchLogAvailable,
-                        showsDetails: isLaunchFailure && model.hasLaunchDetails(game.id),
+                        showsDetails: (isLaunchFailure || model.hostsFileRedirects(for: game.id) != nil) && model.hasLaunchDetails(game.id),
                         openDetails: { gameSheet = .launchDetails(game.id) }) {
                         model.openLaunchLog(game.id)
                     }
@@ -329,7 +329,11 @@ struct GameFooter: View {
 
     /// Something the last launch couldn't apply. It stays until Play is pressed again.
     private var note: String? {
-        switch model.launchNotes[game.id] {
+        if model.hostsFileRedirects(for: game.id) != nil {
+            return String(localized: "/etc/hosts redirects this game's servers, so it may fail to connect",
+                comment: "Footer note. /etc/hosts is a file path, keep it unchanged")
+        }
+        return switch model.launchNotes[game.id] {
         case .starRailSettingsMissing:
             String(localized: "Change any option in the game's graphics settings once, then play again to use 120 FPS")
         case .surroundUnavailable:

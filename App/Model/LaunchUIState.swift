@@ -58,7 +58,10 @@ struct LaunchFailureInfo: Sendable, Equatable {
         let reason = diagnosis?.reason ?? .unknown
         if reason == .location { return locationHint ?? Self.locationUnavailableLine }
         if stage == .lock || reason == .busy { return message }
-        if cause == .hostsFileRedirect { return String(localized: "Game servers are redirected in /etc/hosts") }
+        if cause == .hostsFileRedirect {
+            return String(localized: "\(gameName) couldn't reach its servers because /etc/hosts redirects them",
+                comment: "Launch failure; the argument is the game's name. /etc/hosts is a file path, keep it unchanged")
+        }
         if reason != .unknown { return LaunchDiagnosticText.explanation(self) }
         return switch stage {
         case .preflight, .lock: message
