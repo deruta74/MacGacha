@@ -37,7 +37,7 @@ public actor LaunchManager {
     private let displayProbe: any DisplayProbe
     private let operatingSystemVersion: OperatingSystemVersion
     private let proxyFactory: ProxyFactory
-    private let inspectHostsFile: @Sendable () async -> HostsFileRedirects?
+    private let inspectHostsFile: @Sendable (GameFamily) async -> HostsFileRedirects?
     private let baseEnvironment: [String: String]
     private let journalFileOps: any FileOps
     private let hideHooks: LaunchFileHooks
@@ -116,7 +116,7 @@ public actor LaunchManager {
         self.hideHooks = .none; self.beforeJournalRead = {}; self.beforeRecoveryRead = {}
         self.sessionProvenance = Self.currentSessionProvenance
         self.proxyFactory = { hosts, log in try await SessionProxy.start(blockedHosts: hosts, log: log) }
-        self.inspectHostsFile = { await HostsFileInspector().inspect() }
+        self.inspectHostsFile = { await HostsFileInspector().inspect(prioritizing: $0) }
     }
 
     package init(paths: AppPaths, runtimes: any LaunchRuntimeProviding, prefixes: any LaunchPrefixProviding,
@@ -131,7 +131,7 @@ public actor LaunchManager {
         playTimeInstant: @escaping @Sendable () throws -> (bootSessionUUID: String, seconds: Double) = LaunchManager.currentPlayTimeInstant,
         beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         fpsInjectorStatus: @escaping @Sendable (ProcessIdentity) throws -> SessionChildStatus = OwnedSessionChild.systemStatus,
-        inspectHostsFile: @escaping @Sendable () async -> HostsFileRedirects? = { nil },
+        inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.now = now
@@ -298,7 +298,7 @@ public actor LaunchManager {
                 return (settings, global, refused)
             }
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
-            if let matches = await inspectHostsFile(), matches.totalCount > 0 {
+            if let matches = await inspectHostsFile(game.family), matches.totalCount > 0 {
                 hostsFileRedirects = matches
                 eventLog.post(.warning, "launch", "Hosts file redirects detected", metadata: ["count": String(matches.totalCount)])
                 events.yield(.note(.hostsFileRedirects(matches)))

@@ -67,10 +67,18 @@ struct HostsFileInspectorTests {
         }
     }
 
+    @Test func sharedAndFamilyNamesSortTogetherAheadOfOtherNames() throws {
+        let data = Data(":: a.bhsr.com z.yuanshen.com m.mihoyo.com b.bh3.com a.yuanshen.com".utf8)
+        let matches = try #require(HostsFileInspector.inspect(contents: data, prioritizing: .genshin))
+        #expect(matches.entries.map(\.host) == [
+            "a.yuanshen.com", "m.mihoyo.com", "z.yuanshen.com", "a.bhsr.com", "b.bh3.com"
+        ])
+    }
+
     @Test func attributionIncludesMatchesBeyondTheDisplayLimit() throws {
         let unrelated = (0..<64).map { "a\($0).starrails.com" }
         let data = Data((":: " + (unrelated + ["z.yuanshen.com"]).joined(separator: " ")).utf8)
-        let matches = try #require(HostsFileInspector.inspect(contents: data))
+        let matches = try #require(HostsFileInspector.inspect(contents: data, prioritizing: .starrail))
         #expect(matches.totalCount == 65)
         #expect(matches.entries.map(\.host) == unrelated.sorted())
         #expect(matches.hasMatch(for: .genshin))

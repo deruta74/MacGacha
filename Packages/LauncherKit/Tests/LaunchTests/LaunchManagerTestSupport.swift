@@ -222,7 +222,7 @@ final class ManagerFixture: Sendable {
         log: EventLog? = nil, displayProbe: any DisplayProbe = FixedDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         runner overrideRunner: (any ProcessRunner)? = nil, runtimes overrideRuntimes: (any LaunchRuntimeProviding)? = nil, clock overrideClock: ManagerClock? = nil, bootSessionUUID: String = ManagerFixture.bootSessionUUID,
         playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
-        inspectHostsFile: @escaping @Sendable () async -> HostsFileRedirects? = { nil }) -> LaunchManager {
+        inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
             proxyFactory: { [proxy] _, log in proxy.start(log: log); return proxy }, baseEnvironment: [:], journalFileOps: overrideJournalOps ?? journalOps, hideHooks: hideHooks, beforeJournalRead: beforeJournalRead, beforeRecoveryRead: beforeRecoveryRead,

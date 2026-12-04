@@ -27,13 +27,13 @@ import LauncherCore
             try LaunchHistoryStore(paths: f.paths).recordVerifiedSession(prior, normal: true)
         }
         let calls = Mutex(0)
-        let manager = f.manager(inspectHostsFile: {
+        let manager = f.manager(inspectHostsFile: { family in
             calls.withLock { $0 += 1 }
             return HostsFileInspector.inspect(contents: Data("""
                 0.0.0.0 globaldp-prod-os01.starrails.com.
                 2001:db8::1 globaldp-prod-cn01.juequling.com
                 :: log-upload.mihoyo.com
-                """.utf8))
+                """.utf8), prioritizing: family)
         })
         let consumer = await f.consume(manager, events: events)
         if processAppeared {
@@ -52,7 +52,7 @@ import LauncherCore
         let failure = try #require(result.compactMap { if case .failed(let failure) = $0 { failure } else { nil } }.first)
         let matches = try #require(notes.first)
         #expect(notes.count == 1)
-        #expect(matches.entries.map(\.host) == ["globaldp-prod-cn01.juequling.com", "globaldp-prod-os01.starrails.com", "log-upload.mihoyo.com"])
+        #expect(matches.entries.map(\.host) == ["globaldp-prod-os01.starrails.com", "log-upload.mihoyo.com", "globaldp-prod-cn01.juequling.com"])
         #expect(matches.totalCount == 3)
         #expect(failure.stage == .watch)
         #expect(failure.cause == nil)
@@ -76,9 +76,9 @@ import LauncherCore
 
     @Test(arguments: [false, true]) func emptyOrUnknownInspectionEmitsNoNote(unknown: Bool) async throws {
         let f = try await ManagerFixture.make(), events = ManagerEvents()
-        let manager = f.manager(inspectHostsFile: {
+        let manager = f.manager(inspectHostsFile: { family in
             if unknown { return nil }
-            return HostsFileInspector.inspect(contents: Data(":: localhost".utf8))
+            return HostsFileInspector.inspect(contents: Data(":: localhost".utf8), prioritizing: family)
         })
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
@@ -93,8 +93,8 @@ import LauncherCore
 
     @Test func redirectsDoNotTurnAnExitAfterReadyIntoFailure() async throws {
         let f = try await ManagerFixture.make(), events = ManagerEvents()
-        let manager = f.manager(inspectHostsFile: {
-            HostsFileInspector.inspect(contents: Data(":: log-upload.mihoyo.com".utf8))
+        let manager = f.manager(inspectHostsFile: { family in
+            HostsFileInspector.inspect(contents: Data(":: log-upload.mihoyo.com".utf8), prioritizing: family)
         })
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
@@ -110,7 +110,7 @@ import LauncherCore
     @Test(arguments: [false, true]) func reattachAndRecoverySkipInspection(reattach: Bool) async throws {
         let f = try await ManagerFixture.make(initialGame: reattach)
         let calls = Mutex(0)
-        let manager = f.manager(inspectHostsFile: {
+        let manager = f.manager(inspectHostsFile: { _ in
             calls.withLock { $0 += 1 }
             return nil
         })

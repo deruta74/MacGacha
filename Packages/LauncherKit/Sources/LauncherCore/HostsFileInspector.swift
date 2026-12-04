@@ -14,7 +14,7 @@ public struct HostsFileRedirects: Equatable, Sendable {
         }
     }
 
-    /// Sorted by normalized host, with the first listed address for each name.
+    /// Launches list relevant names first. Each group is sorted by host and retains the first listed address.
     public let entries: [Entry]
     /// Number of distinct matching names, including any omitted from entries.
     public let totalCount: Int
@@ -23,7 +23,7 @@ public struct HostsFileRedirects: Equatable, Sendable {
     private let scopes: Set<PublisherScope>
 
     package func hasMatch(for family: GameFamily) -> Bool {
-        scopes.contains(.shared) || scopes.contains(.game(family))
+        scopes.contains { $0.applies(to: family) }
     }
 
     public init(entries: [Entry], totalCount: Int) {
@@ -49,17 +49,17 @@ public struct HostsFileInspector: Sendable {
     }
 
     /// Returns nil if the file could not be inspected. A successful read can have no matches.
-    public func inspect() async -> HostsFileRedirects? {
+    public func inspect(prioritizing family: GameFamily? = nil) async -> HostsFileRedirects? {
         try? await BlockingIO.run {
             let directory = try ContainedFileSystem(root: file.deletingLastPathComponent())
             let data = try directory.readFile(at: SafeRelativePath(file.lastPathComponent), maxBytes: Self.maxBytes)
-            return Self.inspect(contents: data)
+            return Self.inspect(contents: data, prioritizing: family)
         }
     }
 
-    package static func inspect(contents: Data) -> HostsFileRedirects? {
+    package static func inspect(contents: Data, prioritizing family: GameFamily? = nil) -> HostsFileRedirects? {
         guard contents.count <= maxBytes else { return nil }
-        var matches: [String: String] = [:]
+        var matches: [String: (address: String, relevant: Bool)] = [:]
         var scopes: Set<PublisherScope> = []
         for line in contents.lazy.split(whereSeparator: { $0 == 0x0a || $0 == 0x0d }) {
             guard !Task.isCancelled else { return nil }
@@ -72,13 +72,14 @@ public struct HostsFileInspector: Sendable {
             for field in fields.dropFirst() {
                 guard let host = normalizedHost(field), matches[host] == nil,
                       let scope = PublisherScope(host: host) else { continue }
-                matches[host] = listedAddress
+                matches[host] = (listedAddress, family.map { scope.applies(to: $0) } ?? false)
                 scopes.insert(scope)
             }
         }
-        let entries = matches.keys.sorted().prefix(maxEntries).compactMap { host in
-            matches[host].map { HostsFileRedirects.Entry(host: host, address: $0) }
-        }
+        let entries = matches.sorted { lhs, rhs in
+            if lhs.value.relevant != rhs.value.relevant { return lhs.value.relevant }
+            return lhs.key < rhs.key
+        }.prefix(maxEntries).map { HostsFileRedirects.Entry(host: $0.key, address: $0.value.address) }
         return HostsFileRedirects(entries: entries, totalCount: matches.count, scopes: scopes)
     }
 
@@ -119,6 +120,10 @@ public struct HostsFileInspector: Sendable {
 private enum PublisherScope: Hashable, Sendable {
     case shared
     case game(GameFamily)
+
+    func applies(to family: GameFamily) -> Bool {
+        self == .shared || self == .game(family)
+    }
 
     init?(host: String) {
         // All listed publisher domains have two labels.
