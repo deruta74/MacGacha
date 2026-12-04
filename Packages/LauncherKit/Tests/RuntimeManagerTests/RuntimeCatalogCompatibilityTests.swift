@@ -40,11 +40,11 @@ import LauncherCore
         #expect(try await reopened.snapshot().catalog.revision == 2)
         #expect(try await reopened.snapshot().selections == pinned.selections)
     }
-    @Test func newBaselineAcceptsRevisionFour() async throws {
+    @Test func newBaselineAcceptsTheRepositoryRevision() async throws {
         let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let service = RuntimeCatalogService(baseline: baseline)
         let catalog = try await service.accept(metadata: Data(contentsOf: root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json")))
-        #expect(catalog.catalog.revision == 4)
+        #expect(catalog.catalog.revision == 5)
         #expect(catalog.recommendedBundle(for: .d3dmetal)?.components.count == 2)
     }
 }
