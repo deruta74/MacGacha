@@ -22,6 +22,11 @@ extension LaunchUIState {
     }
 }
 
+/// The footer's existing compatibility notes. Hosts-file evidence is independent.
+enum LaunchPresentationNote: Sendable, Equatable {
+    case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable
+}
+
 struct LaunchFailureInfo: Sendable, Equatable {
     let stage: LaunchStage
     let message: String
@@ -29,6 +34,7 @@ struct LaunchFailureInfo: Sendable, Equatable {
     let unverifiedBuild: Bool
     var cause: LaunchFailureCause? = nil
     var diagnosis: LaunchDiagnosis? = nil
+    var hostsFileRedirects: HostsFileRedirects? = nil
 
     static var locationUnavailableLine: String {
         String(localized: "Install location unavailable — connect the drive it's on")
@@ -52,6 +58,7 @@ struct LaunchFailureInfo: Sendable, Equatable {
         let reason = diagnosis?.reason ?? .unknown
         if reason == .location { return locationHint ?? Self.locationUnavailableLine }
         if stage == .lock || reason == .busy { return message }
+        if cause == .hostsFileRedirect { return String(localized: "Game servers are redirected in /etc/hosts") }
         if reason != .unknown { return LaunchDiagnosticText.explanation(self) }
         return switch stage {
         case .preflight, .lock: message

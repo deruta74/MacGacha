@@ -339,7 +339,8 @@ final class AppModel {
     @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
     @ObservationIgnored var playTimeRefreshRevision = UUID()
-    var launchNotes: [String: LaunchNote] = [:]
+    var launchNotes: [String: LaunchPresentationNote] = [:]
+    var launchHostsFileRedirects: [String: HostsFileRedirects] = [:]
     @ObservationIgnored var launchFailures: [String: LaunchFailureInfo] = [:]
     var recoveryNotices: [RecoveryNotice] = []
     var durableLaunchSettings: [String: LaunchSettings] = [:]
