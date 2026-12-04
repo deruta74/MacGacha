@@ -96,7 +96,7 @@ class SourcePreparationTests(unittest.TestCase):
         self.assertIn('-    ret = TRUE; /* TODO: should be ctx->fOpen */', section)
         self.assertIn('+    ret = ctx->fOpen;', section)
 
-    def test_1122_keyboard_layouts_use_their_own_input_language(self):
+    def test_1122_input_code_page_follows_the_keyboard_layout(self):
         inputs = ROOT / 'compat/wine'
         lock = json.loads((inputs / 'source-runtime-11.22.lock.json').read_text())
         compatibility = lock['compatibility']
@@ -105,14 +105,17 @@ class SourcePreparationTests(unittest.TestCase):
         self.assertEqual(build.sha(patch), compatibility['sha256'])
         self.assertEqual(build.sha(manifest), compatibility['resultManifestSha256'])
 
-        source = 'dlls/winemac.drv/keyboard.c'
-        self.assertIn(source, json.loads(manifest.read_text()))
-        section = patch.read_text().split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
-        # The HKL low word selects the ANSI WM_CHAR code page, so it must be the layout's language.
-        self.assertIn('+    if (!layout->layout_id) return UlongToHandle(MAKELONG(layout->lang, layout->lang));', section)
-        self.assertIn('+    return UlongToHandle(MAKELONG(layout->lang, layout->layout_id));', section)
-        self.assertNotIn('+    LCID locale', section)
-        self.assertEqual(section.count('-    LCID locale = LOWORD(NtUserGetKeyboardLayout(0));'), 3)
+        expected = json.loads(manifest.read_text())
+        text = patch.read_text()
+        # Wine keeps the user locale in the HKL low word. ANSI WM_CHAR must use the layout's language.
+        for source, line in [
+            ('dlls/user32/message.c', '+    ret = GetLocaleInfoW( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl),'),
+            ('dlls/win32u/message.c', '+    locale = get_locale_data( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl) );'),
+        ]:
+            self.assertIn(source, expected)
+            section = text.split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
+            self.assertIn(line, section)
+        self.assertNotIn('--- a/dlls/winemac.drv/keyboard.c\n', text)
 
 
 if __name__ == '__main__': unittest.main()

@@ -7914,6 +7914,20 @@
  }
  
  static HRESULT WINAPI media_object_Discontinuity(IMediaObject *iface, DWORD index)
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -80,7 +80,10 @@
+     int ret;
+     HKL hkl = NtUserGetKeyboardLayout( 0 );
+ 
+-    ret = GetLocaleInfoW( LOWORD(hkl), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
++    /* Wine keeps the user locale in the low word, so use the layout's language from the
++     * high word when it is one. Custom ids (0xexxx/0xfxxx and aliases) fall back. */
++    ret = GetLocaleInfoW( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl),
++                          LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&cp, sizeof(cp) / sizeof(WCHAR) );
+     if (!ret) cp = CP_ACP;
+     return cp;
 --- a/dlls/win32u/d3dkmt.c
 +++ b/dlls/win32u/d3dkmt.c
 @@ -31,6 +31,7 @@
@@ -8402,6 +8416,17 @@
      }
  }
  
+@@ -4184,7 +4195,9 @@
+     HKL hkl = NtUserGetKeyboardLayout( 0 );
+     CPTABLEINFO *ret = NULL;
+ 
+-    locale = get_locale_data( LOWORD(hkl) );
++    /* Wine keeps the user locale in the low word, so use the layout's language from the
++     * high word when it is one. Custom ids (0xexxx/0xfxxx and aliases) fall back. */
++    locale = get_locale_data( (HIWORD(hkl) & 0x8000) ? LOWORD(hkl) : HIWORD(hkl) );
+     if (locale && locale->idefaultansicodepage != CP_UTF8)
+         ret = get_cptable( locale->idefaultansicodepage );
+     return ret ? ret : &ansi_cp;
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -3128,10 +3128,22 @@
@@ -12194,79 +12219,6 @@
          break;
      case WINDOW_DRAG_BEGIN:
          macdrv_window_drag_begin(hwnd, event);
---- a/dlls/winemac.drv/keyboard.c
-+++ b/dlls/winemac.drv/keyboard.c
-@@ -439,10 +439,12 @@
-     return locale->inotneutral ? entry->id : locale->idefaultlanguage;
- }
- 
--static HKL get_layout_hkl(struct layout *layout, LCID locale)
-+static HKL get_layout_hkl(struct layout *layout)
- {
--    if (!layout->layout_id) return UlongToHandle(MAKELONG(locale, layout->lang));
--    return UlongToHandle(MAKELONG(locale, layout->layout_id));
-+    /* The low word is the input language, as on Windows. It selects the code page
-+     * for ANSI WM_CHAR, so it must follow the layout rather than the user locale. */
-+    if (!layout->layout_id) return UlongToHandle(MAKELONG(layout->lang, layout->lang));
-+    return UlongToHandle(MAKELONG(layout->lang, layout->layout_id));
- }
- 
- /******************************************************************
-@@ -478,7 +480,6 @@
-  */
- static void update_layout_list(void)
- {
--    LCID locale = LOWORD(NtUserGetKeyboardLayout(0));
-     CFArrayRef sources;
-     struct layout *layout;
-     int i;
-@@ -515,10 +516,10 @@
-             else if (index) layout->layout_id = 0xf000 | next_layout_id++;
- 
-             list_add_tail(&layout_list, &layout->entry);
--            TRACE("adding new layout %p\n", get_layout_hkl(layout, locale));
-+            TRACE("adding new layout %p\n", get_layout_hkl(layout));
-         }
-         else
--            TRACE("enabling already existing layout %p\n", get_layout_hkl(layout, locale));
-+            TRACE("enabling already existing layout %p\n", get_layout_hkl(layout));
- 
-         layout->enabled = TRUE;
-     }
-@@ -533,7 +534,6 @@
-  */
- HKL macdrv_get_hkl_from_source(TISInputSourceRef input)
- {
--    LCID locale = LOWORD(NtUserGetKeyboardLayout(0));
-     struct layout *layout;
-     HKL ret = 0;
- 
-@@ -541,7 +541,7 @@
- 
-     update_layout_list();
-     layout = get_layout_from_source(input);
--    if (layout) ret = get_layout_hkl(layout, locale);
-+    if (layout) ret = get_layout_hkl(layout);
- 
-     pthread_mutex_unlock(&layout_list_mutex);
- 
-@@ -1264,7 +1264,6 @@
-  */
- UINT macdrv_GetKeyboardLayoutList(INT size, HKL *list)
- {
--    LCID locale = LOWORD(NtUserGetKeyboardLayout(0));
-     int count = 0;
-     struct layout *layout;
- 
-@@ -1280,7 +1279,7 @@
-         if (list)
-         {
-             if (count >= size) break;
--            list[count] = get_layout_hkl(layout, locale);
-+            list[count] = get_layout_hkl(layout);
-             TRACE("\t%d: %p\n", count, list[count]);
-         }
-         count++;
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
 @@ -84,6 +84,9 @@
