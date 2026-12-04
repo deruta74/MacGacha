@@ -119,7 +119,7 @@ struct LaunchDetailsSheet: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            Text("Another launcher may have added these lines. Remove them from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file.",
+            Text("Another launcher may have added these entries. Remove these host names from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file.",
                 comment: "/etc/hosts and the Terminal command are literal text, keep them unchanged")
                 .font(.caption)
                 .foregroundStyle(.secondary)

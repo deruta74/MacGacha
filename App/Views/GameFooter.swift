@@ -329,10 +329,10 @@ struct GameFooter: View {
 
     /// Something the last launch couldn't apply. It stays until Play is pressed again.
     private var note: String? {
-        if model.hostsFileRedirects(for: game.id) != nil {
-            return String(localized: "/etc/hosts redirects this game's servers, so it may fail to connect",
+        let hostsNote = model.hostsFileRedirects(for: game.id) == nil ? nil
+            : String(localized: "/etc/hosts redirects this game's servers, so it may fail to connect",
                 comment: "Footer note. /etc/hosts is a file path, keep it unchanged")
-        }
+        // A note about this launch's own settings comes first. The hosts entries stay in Launch Details.
         return switch model.launchNotes[game.id] {
         case .starRailSettingsMissing:
             String(localized: "Change any option in the game's graphics settings once, then play again to use 120 FPS")
@@ -340,7 +340,7 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
-        case nil: nil
+        case nil: hostsNote
         }
     }
 

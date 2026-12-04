@@ -4056,85 +4056,85 @@
         }
       }
     },
-    "Another launcher may have added these lines. Remove them from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file." : {
+    "Another launcher may have added these entries. Remove these host names from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file." : {
       "comment" : "/etc/hosts and the Terminal command are literal text, keep them unchanged",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein anderer Launcher hat diese Zeilen möglicherweise hinzugefügt. Entferne sie aus /etc/hosts, zum Beispiel mit sudo nano /etc/hosts im Terminal, und starte das Spiel dann erneut. MacGacha ändert diese Datei nie."
+            "value" : "Ein anderer Launcher hat diese Einträge möglicherweise hinzugefügt. Entferne diese Hostnamen aus /etc/hosts, zum Beispiel mit sudo nano /etc/hosts im Terminal, und starte das Spiel dann erneut. MacGacha ändert diese Datei nie."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puede que otro lanzador haya añadido estas líneas. Elimínalas de /etc/hosts, por ejemplo con sudo nano /etc/hosts en Terminal, y vuelve a iniciar el juego. MacGacha nunca modifica este archivo."
+            "value" : "Puede que otro lanzador haya añadido estas entradas. Elimina estos nombres de host de /etc/hosts, por ejemplo con sudo nano /etc/hosts en Terminal, y vuelve a iniciar el juego. MacGacha nunca modifica este archivo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un autre lanceur a peut-être ajouté ces lignes. Supprimez-les de /etc/hosts, par exemple avec sudo nano /etc/hosts dans Terminal, puis relancez le jeu. MacGacha ne modifie jamais ce fichier."
+            "value" : "Un autre lanceur a peut-être ajouté ces entrées. Supprimez ces noms d'hôte de /etc/hosts, par exemple avec sudo nano /etc/hosts dans Terminal, puis relancez le jeu. MacGacha ne modifie jamais ce fichier."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Launcher lain mungkin telah menambahkan baris ini. Hapus dari /etc/hosts, misalnya dengan sudo nano /etc/hosts di Terminal, lalu mulai game lagi. MacGacha tidak pernah mengubah file ini."
+            "value" : "Launcher lain mungkin telah menambahkan entri ini. Hapus nama host ini dari /etc/hosts, misalnya dengan sudo nano /etc/hosts di Terminal, lalu mulai game lagi. MacGacha tidak pernah mengubah file ini."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これらの行は別のランチャーが追加した可能性があります。ターミナルで sudo nano /etc/hosts を実行するなどして /etc/hosts から削除し、ゲームをもう一度起動してください。MacGacha がこのファイルを変更することはありません。"
+            "value" : "これらのエントリは別のランチャーが追加した可能性があります。ターミナルで sudo nano /etc/hosts を実行するなどして /etc/hosts からこれらのホスト名を削除し、ゲームをもう一度起動してください。MacGacha がこのファイルを変更することはありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 런처가 이 줄을 추가했을 수 있습니다. 터미널에서 sudo nano /etc/hosts를 실행하는 등의 방법으로 /etc/hosts에서 삭제한 다음 게임을 다시 시작하세요. MacGacha는 이 파일을 변경하지 않습니다."
+            "value" : "다른 런처가 이 항목을 추가했을 수 있습니다. 터미널에서 sudo nano /etc/hosts를 실행하는 등의 방법으로 /etc/hosts에서 이 호스트 이름을 삭제한 다음 게임을 다시 시작하세요. MacGacha는 이 파일을 변경하지 않습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outro iniciador pode ter adicionado estas linhas. Remova-as do /etc/hosts, por exemplo com sudo nano /etc/hosts no Terminal, e inicie o jogo novamente. O MacGacha nunca altera este arquivo."
+            "value" : "Outro iniciador pode ter adicionado estas entradas. Remova estes nomes de host do /etc/hosts, por exemplo com sudo nano /etc/hosts no Terminal, e inicie o jogo novamente. O MacGacha nunca altera este arquivo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Эти строки мог добавить другой лаунчер. Удалите их из /etc/hosts, например командой sudo nano /etc/hosts в Терминале, и запустите игру снова. MacGacha никогда не меняет этот файл."
+            "value" : "Эти записи мог добавить другой лаунчер. Удалите эти имена хостов из /etc/hosts, например командой sudo nano /etc/hosts в Терминале, и запустите игру снова. MacGacha никогда не меняет этот файл."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ตัวเปิดเกมอื่นอาจเพิ่มบรรทัดเหล่านี้ไว้ ลบออกจาก /etc/hosts เช่น ใช้คำสั่ง sudo nano /etc/hosts ใน Terminal แล้วเริ่มเกมอีกครั้ง MacGacha จะไม่แก้ไขไฟล์นี้"
+            "value" : "ตัวเปิดเกมอื่นอาจเพิ่มรายการเหล่านี้ไว้ ลบชื่อโฮสต์เหล่านี้ออกจาก /etc/hosts เช่น ใช้คำสั่ง sudo nano /etc/hosts ใน Terminal แล้วเริ่มเกมอีกครั้ง MacGacha จะไม่แก้ไขไฟล์นี้"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ці рядки міг додати інший лаунчер. Видаліть їх з /etc/hosts, наприклад командою sudo nano /etc/hosts у Терміналі, і запустіть гру знову. MacGacha ніколи не змінює цей файл."
+            "value" : "Ці записи міг додати інший лаунчер. Видаліть ці імена хостів з /etc/hosts, наприклад командою sudo nano /etc/hosts у Терміналі, і запустіть гру знову. MacGacha ніколи не змінює цей файл."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Một trình khởi chạy khác có thể đã thêm các dòng này. Hãy xóa chúng khỏi /etc/hosts, ví dụ bằng sudo nano /etc/hosts trong Terminal, rồi khởi động lại trò chơi. MacGacha không bao giờ thay đổi tệp này."
+            "value" : "Một trình khởi chạy khác có thể đã thêm các mục này. Hãy xóa các tên máy chủ này khỏi /etc/hosts, ví dụ bằng sudo nano /etc/hosts trong Terminal, rồi khởi động lại trò chơi. MacGacha không bao giờ thay đổi tệp này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这些条目可能是其他启动器添加的。请从 /etc/hosts 中删除它们，例如在“终端”中运行 sudo nano /etc/hosts，然后重新启动游戏。MacGacha 不会修改此文件。"
+            "value" : "这些条目可能是其他启动器添加的。请从 /etc/hosts 中删除这些主机名，例如在“终端”中运行 sudo nano /etc/hosts，然后重新启动游戏。MacGacha 不会修改此文件。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這些項目可能是其他啟動器加入的。請從 /etc/hosts 中刪除它們，例如在「終端機」中執行 sudo nano /etc/hosts，然後重新啟動遊戲。MacGacha 不會修改此檔案。"
+            "value" : "這些項目可能是其他啟動器加入的。請從 /etc/hosts 中刪除這些主機名稱，例如在「終端機」中執行 sudo nano /etc/hosts，然後重新啟動遊戲。MacGacha 不會修改此檔案。"
           }
         }
       }
