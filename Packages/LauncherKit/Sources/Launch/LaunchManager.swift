@@ -37,6 +37,7 @@ public actor LaunchManager {
     private let displayProbe: any DisplayProbe
     private let operatingSystemVersion: OperatingSystemVersion
     private let proxyFactory: ProxyFactory
+    private let inspectHostsFile: @Sendable ([String]) async -> HostsFileRedirects?
     private let baseEnvironment: [String: String]
     private let journalFileOps: any FileOps
     private let hideHooks: LaunchFileHooks
@@ -57,6 +58,8 @@ public actor LaunchManager {
         var watchPhase: LaunchSession.State
         let lock: SessionLock
         let pin: RuntimePin
+        // Local diagnostic evidence stays out of journals and logs.
+        let hostsFileRedirects: HostsFileRedirects?
         var log: SessionLog?
         var lifecycleLog: SessionLifecycleLog?
         var recoveredLogEvidenceReady = false
@@ -85,8 +88,9 @@ public actor LaunchManager {
         var finalization: (session: LaunchSession, outcome: RestoreOutcome)?
         var worker: Task<Void, Never>?
         var continuation: AsyncStream<LaunchEvent>.Continuation?
-        init(session: LaunchSession, lock: SessionLock, pin: RuntimePin, log: SessionLog? = nil) {
+        init(session: LaunchSession, lock: SessionLock, pin: RuntimePin, log: SessionLog? = nil, hostsFileRedirects: HostsFileRedirects? = nil) {
             self.session = session; self.lock = lock; self.pin = pin; self.log = log
+            self.hostsFileRedirects = hostsFileRedirects
             self.lifecycleLog = log.map(SessionLifecycleLog.init)
             self.watchPhase = session.state == .running ? .running : .spawning
             self.ready = session.reachedReady == true
@@ -112,6 +116,7 @@ public actor LaunchManager {
         self.hideHooks = .none; self.beforeJournalRead = {}; self.beforeRecoveryRead = {}
         self.sessionProvenance = Self.currentSessionProvenance
         self.proxyFactory = { hosts, log in try await SessionProxy.start(blockedHosts: hosts, log: log) }
+        self.inspectHostsFile = { await HostsFileInspector().inspect(excluding: $0) }
     }
 
     package init(paths: AppPaths, runtimes: any LaunchRuntimeProviding, prefixes: any LaunchPrefixProviding,
@@ -126,6 +131,7 @@ public actor LaunchManager {
         playTimeInstant: @escaping @Sendable () throws -> (bootSessionUUID: String, seconds: Double) = LaunchManager.currentPlayTimeInstant,
         beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         fpsInjectorStatus: @escaping @Sendable (ProcessIdentity) throws -> SessionChildStatus = OwnedSessionChild.systemStatus,
+        inspectHostsFile: @escaping @Sendable ([String]) async -> HostsFileRedirects? = { _ in nil },
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.now = now
@@ -137,6 +143,7 @@ public actor LaunchManager {
         self.paths = paths; self.runtimes = runtimes; self.prefixes = prefixes; self.preparation = preparation
         self.spawner = spawner; self.inspector = inspector; self.runner = runner; self.clock = clock; self.displayProbe = displayProbe
         self.fpsInjectorStatus = fpsInjectorStatus
+        self.inspectHostsFile = inspectHostsFile
         self.proxyFactory = proxyFactory; self.baseEnvironment = baseEnvironment; self.journalFileOps = journalFileOps
         self.recipeOverrides = recipeOverrides
         self.hideHooks = hideHooks; self.beforeJournalRead = beforeJournalRead; self.beforeRecoveryRead = beforeRecoveryRead
@@ -274,6 +281,7 @@ public actor LaunchManager {
         defer { finishedSupervision(game: game.id) }
         var stage = LaunchStage.preflight
         var attempted: LaunchConfiguration?
+        var hostsFileRedirects: HostsFileRedirects?
         let recipe = recipeOverrides[game.id] ?? Recipes.recipe(for: game.id)
         var unverified = recipe?.isVerified(build: gameBuild) != true
         do {
@@ -290,6 +298,11 @@ public actor LaunchManager {
                 return (settings, global, refused)
             }
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
+            if let matches = await inspectHostsFile(recipe.blockedHosts), matches.totalCount > 0 {
+                hostsFileRedirects = matches
+                eventLog.post(.warning, "launch", "Hosts file redirects detected", metadata: ["count": String(matches.totalCount)])
+                events.yield(.note(.hostsFileRedirects(matches)))
+            }
             if riskRefused {
                 events.yield(.note(.fpsUnlockUnavailable))
                 event("FPS unlock unavailable", game: game.id, metadata: ["reason": "riskNotAcknowledged"])
@@ -401,7 +414,7 @@ public actor LaunchManager {
                 gameModeEnabled: globalSettings.gameModeEnabled && helper != nil)
             session.configuration = attempted
             session.historyRetry = previous != nil
-            let context = Context(session: session, lock: lock, pin: pin)
+            let context = Context(session: session, lock: lock, pin: pin, hostsFileRedirects: hostsFileRedirects)
             context.endOutcome = "startup failure"
             context.continuation = events; context.unverifiedBuild = unverified; contexts[game.id] = context
             stage = .snapshot; events.yield(.stage(stage))
@@ -496,7 +509,8 @@ public actor LaunchManager {
                 if context.ownedWrapper != nil, let executable = Self.executable(context.session) {
                     // A successful spawn is irreversible: retain ownership and
                     // defer its failure report until verified end and restore.
-                    context.deferredFailure = Self.failure(error, stage: stage, log: context.lifecycleLog?.url, unverified: unverified, diagnosis: diagnosis)
+                    context.deferredFailure = Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
+                        unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
                     await pending(context, reason: "Process state could not be confirmed")
                     await watch(game: game.id, executable: executable)
                 } else {
@@ -512,7 +526,8 @@ public actor LaunchManager {
                     await report(error, stage: stage, context: context, unverified: unverified, diagnosis: diagnosis)
                 }
             } else {
-                events.yield(.failed(Self.failure(error, stage: stage, log: nil, unverified: unverified, diagnosis: diagnosis))); events.finish()
+                events.yield(.failed(Self.failure(error, stage: stage, log: nil, unverified: unverified,
+                    diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects))); events.finish()
                 reservedGame = nil
             }
         }
@@ -1023,7 +1038,7 @@ public actor LaunchManager {
     private func report(_ error: any Error, stage: LaunchStage, context: Context, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil) async {
         let diagnosis = if let diagnosis { diagnosis } else {
             await diagnose(game: context.session.game, gameBuild: context.session.configuration?.gameBuild ?? "unknown",
-                gameBuildID: context.session.configuration?.gameBuildID, reason: cause == .antiCheatOffline ? .network : .classify(error), attempted: context.session.configuration,
+                gameBuildID: context.session.configuration?.gameBuildID, reason: cause?.diagnosisReason ?? .classify(error), attempted: context.session.configuration,
                 allowRetry: context.session.historyRetry != true)
         }
         if stage == .watch {
@@ -1032,11 +1047,13 @@ public actor LaunchManager {
             event("Launch failed", game: context.session.game, level: .error, metadata: metadata)
         }
         context.continuation?.yield(.stage(.report))
-        context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.lifecycleLog?.url, unverified: unverified, cause: cause, diagnosis: diagnosis)))
+        context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
+            unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects)))
         context.continuation?.finish(); context.continuation = nil
     }
-    /// Reads the game's own startup error, if it wrote one during this session.
+    /// Prefer the preflight evidence to the game's fallback driver error.
     private func endCause(_ context: Context) async -> LaunchFailureCause? {
+        if context.hostsFileRedirects != nil { return .hostsFileRedirect }
         let session = context.session
         let found = (try? await BlockingIO.run {
             AntiCheatDriverError.occurred(installRoot: session.installRoot, identity: session.installIdentity, since: session.createdAt)
@@ -1055,9 +1072,10 @@ public actor LaunchManager {
         let fields = Self.failureMetadata(error, stage: stage)
         note(context, "failed \(stage.rawValue) case=\(fields["case", default: "io"])" + (fields["reason"].map { " reason=\($0)" } ?? ""))
     }
-    private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil) -> LaunchFailure {
+    private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil,
+        hostsFileRedirects: HostsFileRedirects? = nil) -> LaunchFailure {
         LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
-            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis)
+            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
     }
     private static func name(_ game: String) -> String {
         guard let definition = GameDefinition.find(game) else { return "A game" }
