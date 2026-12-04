@@ -318,7 +318,8 @@ public actor LaunchManager {
             }
             let selection = try await previous.mapSelection(using: runtimes, settings: settings)
             let bundle = selection.bundle
-            unverified = !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: bundle.id.rawValue)
+            // Catalog revisions can ship new bundle IDs for a compiled profile, so verify by profile.
+            unverified = !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: selection.runtimeProfileID)
             event("Launch runtime selected", game: game.id, metadata: ["runtimeBundle": bundle.id.rawValue,
                 "buildVerification": unverified ? "unverified" : "verified"])
             let prefix = try await prefixes.prefixURL(game: game.id, bundle: bundle)
@@ -424,7 +425,8 @@ public actor LaunchManager {
                 context.log = try await BlockingIO.run {
                     try SessionLog.create(paths: paths, game: game.id, header: ["recipe": game.id,
                         "recipeVersion": String(recipe.recipeVersion), "gameBuild": gameBuild, "backend": settings.backend.rawValue,
-                        "runtimeBundle": bundle.id.rawValue, "runtimeDigest": bundle.digest.hex, "componentIDs": ids.joined(separator: ","),
+                        "runtimeBundle": bundle.id.rawValue, "runtimeProfile": selection.runtimeProfileID,
+                        "runtimeDigest": bundle.digest.hex, "componentIDs": ids.joined(separator: ","),
                         "settings": String(describing: settings)], now: Date(), timeZone: .current, maxBytes: 64 << 20,
                         ticker: ClockSessionLogTicker(clock: clock), launchSettings: settings)
                 }
