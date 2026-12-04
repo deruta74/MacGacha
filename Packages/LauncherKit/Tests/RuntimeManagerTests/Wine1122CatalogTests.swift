@@ -29,13 +29,13 @@ import LauncherCore
         #expect(try await service.snapshot().catalog.revision == 3)
     }
 
-    @Test func revisionFourPreservesHistoryPinsAndExplicitRollback() async throws {
+    @Test func currentRevisionPreservesHistoryPinsAndExplicitRollback() async throws {
         let service = try RuntimeCatalogService(baseline: baseline)
         _ = try await service.accept(metadata: fixture("catalog-r3"))
         let old = try SafeIdentifier("d3dmetal-wine11.20mg1.0-gptk4.0b3")
         let pinned = try await service.selectBundle(id: old, pinned: true, installedBundleIDs: [old])
         let updated = try await service.accept(metadata: currentMetadata)
-        #expect(updated.catalog.revision == 4)
+        #expect(updated.catalog.revision == 5)
         #expect(updated.selections == pinned.selections)
         let newer = try SafeIdentifier("d3dmetal-wine11.22mg1.0-gptk4.0b3")
         _ = try await service.selectBundle(id: newer, pinned: false, installedBundleIDs: [old, newer])
@@ -51,17 +51,34 @@ import LauncherCore
         let service = try RuntimeCatalogService(baseline: baseline)
         let snapshot = try await service.accept(metadata: currentMetadata)
         let bundle = try #require(snapshot.recommendedBundle(for: backend))
-        #expect(bundle.components.contains(try SafeIdentifier("wine-11.22-macgacha-1.0")))
-        #expect(snapshot.profile(for: bundle.id) == bundle.id)
+        #expect(bundle.components.contains(try SafeIdentifier("wine-11.22-macgacha-1.1")))
+        let profile = try #require(snapshot.profile(for: bundle.id))
+        #expect(profile.rawValue == (backend == .d3dmetal ? SurroundAudio.wine1122BundleID : "dxmt-wine11.22mg1.0-dxmt0.80"))
         for kind in [ComponentKind.jadeite, .steamShim, .genshinFps] {
             #expect(snapshot.helper(kind: kind, for: bundle.id) != nil)
         }
         #expect(snapshot.helper(kind: .crypt32Fix, for: bundle.id) == nil)
         #expect(snapshot.helper(kind: .surroundAudio, for: bundle.id)?.id.rawValue == (backend == .d3dmetal ? SurroundAudio.wine1122ComponentID : nil))
         for game in GameDefinition.all {
-            #expect(!Crypt32Fix.applies(game: game.id, backend: backend, bundleID: bundle.id.rawValue))
-            #expect(SurroundAudio.applies(game: game.id, backend: backend, bundleID: bundle.id.rawValue) ==
+            #expect(!Crypt32Fix.applies(game: game.id, backend: backend, bundleID: profile.rawValue))
+            #expect(SurroundAudio.applies(game: game.id, backend: backend, bundleID: profile.rawValue) ==
                 (backend == .d3dmetal && (game.family == .genshin || game.family == .zzz)))
         }
+    }
+
+    @Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
+    func version11UpdateFollowsUnpinnedSelectionsAndKeepsPinnedRollback(backend: RuntimeBackend) async throws {
+        let service = try RuntimeCatalogService(baseline: baseline)
+        let r4 = try await service.accept(metadata: fixture("catalog-r4"))
+        let previous = try #require(r4.recommendedBundle(for: backend))
+        #expect(previous.components.contains(try SafeIdentifier("wine-11.22-macgacha-1.0")))
+        let updated = try await service.accept(metadata: currentMetadata)
+        let current = try #require(updated.recommendedBundle(for: backend))
+        #expect(current.id != previous.id)
+        #expect(updated.profile(for: current.id) == updated.profile(for: previous.id))
+        #expect(updated.helper(kind: .surroundAudio, for: current.id)?.id == updated.helper(kind: .surroundAudio, for: previous.id)?.id)
+        let pinned = try await service.selectBundle(id: previous.id, pinned: true, installedBundleIDs: [previous.id, current.id])
+        #expect(pinned.selectedBundle(for: backend)?.id == previous.id)
+        #expect(pinned.selections.bundles[backend]?.pinned == true)
     }
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "clientContract": "macgacha-runtime-v1",
   "manifest": {
     "schemaVersion": 3,
@@ -332,6 +332,28 @@
           "redistributable": true,
           "termsRevision": "surround-audio-wine-11.20-1"
         }
+      },
+      {
+        "id": "wine-11.22-macgacha-1.1",
+        "kind": "wine",
+        "version": "11.22-macgacha-1.1",
+        "sourceMode": "download",
+        "url": "https://github.com/deruta74/MacGacha/releases/download/wine-11.22-macgacha-1.1/wine-11.22-macgacha-1.1.tar.xz",
+        "size": 91955728,
+        "installedSize": 620124241,
+        "sha256": {
+          "algorithm": "sha256",
+          "hex": "7f94d744e0337aff77041d844dbc58af50727166fc303dc6b3f8330e7171e21e"
+        },
+        "archive": "tar.xz",
+        "rootPath": "wine",
+        "license": {
+          "name": "LGPL-2.1-or-later",
+          "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+          "redistributable": true,
+          "termsRevision": "LGPL-2.1"
+        },
+        "wineBinary": "bin/wine"
       }
     ],
     "bundles": [
@@ -410,6 +432,28 @@
           "d3dmetal-4.0b3"
         ],
         "environment": {}
+      },
+      {
+        "id": "dxmt-wine11.22mg1.1-dxmt0.80",
+        "displayName": "DXMT",
+        "summary": "MacGacha Wine 11.22 · DXMT 0.80",
+        "backend": "dxmt",
+        "components": [
+          "wine-11.22-macgacha-1.1",
+          "dxmt-0.80"
+        ],
+        "environment": {}
+      },
+      {
+        "id": "d3dmetal-wine11.22mg1.1-gptk4.0b3",
+        "displayName": "D3DMetal",
+        "summary": "MacGacha Wine 11.22 · Apple D3DMetal 4.0 beta 3",
+        "backend": "d3dmetal",
+        "components": [
+          "wine-11.22-macgacha-1.1",
+          "d3dmetal-4.0b3"
+        ],
+        "environment": {}
       }
     ]
   },
@@ -440,6 +484,14 @@
     },
     {
       "bundleID": "d3dmetal-wine11.22mg1.0-gptk4.0b3",
+      "profileID": "d3dmetal-wine11.22mg1.0-gptk4.0b3"
+    },
+    {
+      "bundleID": "dxmt-wine11.22mg1.1-dxmt0.80",
+      "profileID": "dxmt-wine11.22mg1.0-dxmt0.80"
+    },
+    {
+      "bundleID": "d3dmetal-wine11.22mg1.1-gptk4.0b3",
       "profileID": "d3dmetal-wine11.22mg1.0-gptk4.0b3"
     }
   ],
@@ -508,8 +560,8 @@
     }
   ],
   "recommendedBundles": {
-    "dxmt": "dxmt-wine11.22mg1.0-dxmt0.80",
-    "d3dmetal": "d3dmetal-wine11.22mg1.0-gptk4.0b3"
+    "dxmt": "dxmt-wine11.22mg1.1-dxmt0.80",
+    "d3dmetal": "d3dmetal-wine11.22mg1.1-gptk4.0b3"
   },
   "recommendedHelpers": {
     "jadeite": "jadeite-4.1.0",
