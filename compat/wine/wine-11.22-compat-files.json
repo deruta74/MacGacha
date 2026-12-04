@@ -72,6 +72,7 @@
   "dlls/winemac.drv/d3dmetal_objc.m": "d1b216b3fa093dc41c018684edea615eea42a4a7f605260361fe13fac35faff0",
   "dlls/winemac.drv/dllmain.c": "58d7f98b875e20319de5d1d8cef8d3430b4cd89b2b324b5464d051e3235e15a6",
   "dlls/winemac.drv/event.c": "d2e1a5bab149618524c172cf6944e08d08555861cb591f0984b56856e75d602e",
+  "dlls/winemac.drv/keyboard.c": "36ceaf90897900e513b23e475fab345c3df5cd6f64e34b6fda88efe9edf19f4a",
   "dlls/winemac.drv/macdrv.h": "1585df633414d29c6d1a72f257468bd318ad1986647e608783d5bdf449d01e4f",
   "dlls/winemac.drv/macdrv_cocoa.h": "e0c5a7690ff11b5d80ec9ccd728dc687d5baface2ae80d236ae8754f978befbb",
   "dlls/winemac.drv/macdrv_main.c": "322811859e827b921b759a0e71a066171df7542d2f4a915f3c3fa713cb8c1029",

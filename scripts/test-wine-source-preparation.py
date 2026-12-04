@@ -96,5 +96,23 @@ class SourcePreparationTests(unittest.TestCase):
         self.assertIn('-    ret = TRUE; /* TODO: should be ctx->fOpen */', section)
         self.assertIn('+    ret = ctx->fOpen;', section)
 
+    def test_1122_keyboard_layouts_use_their_own_input_language(self):
+        inputs = ROOT / 'compat/wine'
+        lock = json.loads((inputs / 'source-runtime-11.22.lock.json').read_text())
+        compatibility = lock['compatibility']
+        patch = inputs / compatibility['patch']
+        manifest = inputs / compatibility['resultManifest']
+        self.assertEqual(build.sha(patch), compatibility['sha256'])
+        self.assertEqual(build.sha(manifest), compatibility['resultManifestSha256'])
+
+        source = 'dlls/winemac.drv/keyboard.c'
+        self.assertIn(source, json.loads(manifest.read_text()))
+        section = patch.read_text().split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
+        # The HKL low word selects the ANSI WM_CHAR code page, so it must be the layout's language.
+        self.assertIn('+    if (!layout->layout_id) return UlongToHandle(MAKELONG(layout->lang, layout->lang));', section)
+        self.assertIn('+    return UlongToHandle(MAKELONG(layout->lang, layout->layout_id));', section)
+        self.assertNotIn('+    LCID locale', section)
+        self.assertEqual(section.count('-    LCID locale = LOWORD(NtUserGetKeyboardLayout(0));'), 3)
+
 
 if __name__ == '__main__': unittest.main()
