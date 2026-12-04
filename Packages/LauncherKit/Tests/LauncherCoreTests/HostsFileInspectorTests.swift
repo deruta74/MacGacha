@@ -47,6 +47,37 @@ struct HostsFileInspectorTests {
         #expect(result.entries.map(\.host) == (100..<164).map { "h\($0).mihoyo.com" })
     }
 
+    @Test func publisherDomainsApplyToAllEditionsOfTheirFamily() throws {
+        let groups: [(GameFamily?, [String])] = [
+            (nil, ["hoyoverse.com", "mihoyo.com", "hoyolab.com", "miyoushe.com"]),
+            (.genshin, ["yuanshen.com", "genshinimpact.com"]),
+            (.starrail, ["starrails.com", "bhsr.com"]),
+            (.zzz, ["juequling.com", "zenlesszonezero.com"]),
+            (.honkaiImpact, ["bh3.com", "honkaiimpact3.com"]),
+            (.petitPlanet, ["hygxbgd.com"])
+        ]
+        for (family, domains) in groups {
+            for domain in domains {
+                let matches = try #require(HostsFileInspector.inspect(contents: Data(":: \(domain) sdk.\(domain)".utf8)))
+                #expect(matches.totalCount == 2)
+                for edition in GameDefinition.all {
+                    #expect(matches.hasMatch(for: edition.family) == (family == nil || family == edition.family))
+                }
+            }
+        }
+    }
+
+    @Test func attributionIncludesMatchesBeyondTheDisplayLimit() throws {
+        let unrelated = (0..<64).map { "a\($0).starrails.com" }
+        let data = Data((":: " + (unrelated + ["z.yuanshen.com"]).joined(separator: " ")).utf8)
+        let matches = try #require(HostsFileInspector.inspect(contents: data))
+        #expect(matches.totalCount == 65)
+        #expect(matches.entries.map(\.host) == unrelated.sorted())
+        #expect(matches.hasMatch(for: .genshin))
+        #expect(matches.hasMatch(for: .starrail))
+        #expect(!matches.hasMatch(for: .zzz))
+    }
+
     @Test func exactLimitIsAcceptedAndOversizedInputIsUnknown() throws {
         let limit = 1 << 20
         let result = try #require(HostsFileInspector.inspect(contents: Data(repeating: 0x23, count: limit)))
@@ -68,6 +99,21 @@ struct HostsFileInspectorTests {
         let data = Data("\(address) sdk.mihoyo.com".utf8)
         let result = try #require(HostsFileInspector.inspect(contents: data))
         #expect(result.totalCount == 0)
+    }
+
+    @Test func onlySpaceAndTabSeparateFields() throws {
+        let data = Data("::\u{00a0}nbsp.mihoyo.com\n127.1\u{0b}invalid vt.mihoyo.com\n::\tkeep.mihoyo.com".utf8)
+        let matches = try #require(HostsFileInspector.inspect(contents: data))
+        #expect(matches.entries.map(\.host) == ["keep.mihoyo.com"])
+    }
+
+    @Test func boundsWholeScopedAddressInBytes() throws {
+        let prefix = "fe80::1%"
+        let boundary = prefix + String(repeating: "x", count: 64 - prefix.utf8.count)
+        let data = Data("\(boundary) limit.mihoyo.com\n\(boundary)x oversized.mihoyo.com\n\(prefix)12 numeric.mihoyo.com".utf8)
+        let matches = try #require(HostsFileInspector.inspect(contents: data))
+        #expect(matches.entries == [.init(host: "limit.mihoyo.com", address: boundary),
+                                   .init(host: "numeric.mihoyo.com", address: "fe80::1%12")])
     }
 
     @Test func invalidBytesAffectOnlyTheirUncommentedLine() throws {

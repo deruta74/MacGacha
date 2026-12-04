@@ -47,6 +47,39 @@ struct AntiCheatDriverErrorTests {
         #expect(failure.hostsFileRedirects == (hasRedirect ? matches : nil))
     }
 
+    @Test(arguments: ["globaldp-prod-os01.starrails.com", "sdk.mihoyo.com", "dispatch.yuanshen.com"])
+    func genshinDriverErrorUsesOnlyRelevantRedirects(host: String) async throws {
+        let f = try await ManagerFixture.make()
+        let game = try #require(GameDefinition.find("genshin"))
+        let matches = try #require(HostsFileInspector.inspect(contents: Data(":: \(host)".utf8)))
+        let manager = f.manager(inspectHostsFile: { matches })
+        try await BlockingIO.run {
+            try ContainedFileSystem(root: f.installRoot).writeAtomically(Data(), to: SafeRelativePath(game.executableName))
+            var settings = LaunchSettings.defaults(for: game.id)
+            settings.compatibilityPatches = false
+            try LaunchSettingsStore(paths: f.paths).save(settings, for: game.id)
+        }
+        let process = InspectedProcess(identity: f.gameProcess.identity, executablePath: "/wine/\(game.executableName)", arguments: [])
+        f.inspector.update { $0.processes = [process] }
+
+        var note: HostsFileRedirects?, failure: LaunchFailure?
+        for await event in await manager.launch(game: game, installRoot: f.installRoot, gameBuild: "7.1.0") {
+            switch event {
+            case .note(.hostsFileRedirects(let redirects)): note = redirects
+            case .running:
+                try await f.writeDriverError(Self.log(at: Date()))
+                try await f.end(manager)
+            case .failed(let value): failure = value
+            default: break
+            }
+        }
+        let reported = try #require(failure)
+        #expect(reported.cause == (host == "globaldp-prod-os01.starrails.com" ? .antiCheatOffline : .hostsFileRedirect))
+        #expect(reported.diagnosis?.reason == .network)
+        #expect(note?.entries.map(\.host) == [host])
+        #expect(reported.hostsFileRedirects == note)
+    }
+
     @Test func staleDriverErrorLeavesCauseUnknownDespiteRedirects() async throws {
         let f = try await ManagerFixture.make(), events = ManagerEvents()
         let matches = try #require(HostsFileInspector.inspect(contents: Data(":: sdk.mihoyo.com".utf8)))

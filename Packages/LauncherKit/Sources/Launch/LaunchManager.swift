@@ -1059,7 +1059,9 @@ public actor LaunchManager {
         }) ?? false
         guard found else { return nil }
         note(context, "anti-cheat driver failed at startup")
-        return context.hostsFileRedirects == nil ? .antiCheatOffline : .hostsFileRedirect
+        guard let game = GameDefinition.find(session.game),
+              context.hostsFileRedirects?.hasMatch(for: game.family) == true else { return .antiCheatOffline }
+        return .hostsFileRedirect
     }
     private static func failureMetadata(_ error: any Error, stage: LaunchStage) -> [String: String] {
         let failure = error as? LauncherError ?? (error is CancellationError ? .cancelled : .io(""))

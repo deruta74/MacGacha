@@ -19,7 +19,19 @@ public struct HostsFileRedirects: Equatable, Sendable {
     /// Number of distinct matching names, including any omitted from entries.
     public let totalCount: Int
 
+    // Keep the scope of every match, including names beyond the presentation limit.
+    private let scopes: Set<PublisherScope>
+
+    package func hasMatch(for family: GameFamily) -> Bool {
+        scopes.contains(.shared) || scopes.contains(.game(family))
+    }
+
     public init(entries: [Entry], totalCount: Int) {
+        self.init(entries: entries, totalCount: totalCount, scopes: Set(entries.compactMap { PublisherScope(host: $0.host) }))
+    }
+
+    fileprivate init(entries: [Entry], totalCount: Int, scopes: Set<PublisherScope>) {
+        self.scopes = scopes
         self.entries = entries
         self.totalCount = totalCount
     }
@@ -28,13 +40,7 @@ public struct HostsFileRedirects: Equatable, Sendable {
 public struct HostsFileInspector: Sendable {
     private static let maxBytes = 1 << 20
     private static let maxEntries = 64
-    // Regional HoYoPlay/Sophon delivery, game dispatch and SDK traffic, and
-    // publisher websites. Do not include shared infrastructure domains.
-    private static let publisherDomains: Set<String> = [
-        "bh3.com", "bhsr.com", "genshinimpact.com", "honkaiimpact3.com", "hoyolab.com",
-        "hoyoverse.com", "hygxbgd.com", "juequling.com", "mihoyo.com", "miyoushe.com",
-        "starrails.com", "yuanshen.com", "zenlesszonezero.com"
-    ]
+    private static let maxAddressBytes = 64
 
     private let file: URL
 
@@ -54,29 +60,33 @@ public struct HostsFileInspector: Sendable {
     package static func inspect(contents: Data) -> HostsFileRedirects? {
         guard contents.count <= maxBytes else { return nil }
         var matches: [String: String] = [:]
+        var scopes: Set<PublisherScope> = []
         for line in contents.lazy.split(whereSeparator: { $0 == 0x0a || $0 == 0x0d }) {
             guard !Task.isCancelled else { return nil }
             // A comment can use a different encoding from the address and names.
             let bytes = line.prefix { $0 != 0x23 }
             guard let text = String(bytes: bytes, encoding: .utf8) else { continue }
-            let fields = text.split(whereSeparator: \.isWhitespace)
+            let fields = text.unicodeScalars.split { $0 == " " || $0 == "\t" }.lazy.map { Substring($0) }
             guard fields.count > 1, let address = fields.first, isIPAddress(address) else { continue }
             let listedAddress = String(address)
             for field in fields.dropFirst() {
                 guard let host = normalizedHost(field), matches[host] == nil,
-                      isPublisherHost(host) else { continue }
+                      let scope = PublisherScope(host: host) else { continue }
                 matches[host] = listedAddress
+                scopes.insert(scope)
             }
         }
         let entries = matches.keys.sorted().prefix(maxEntries).compactMap { host in
             matches[host].map { HostsFileRedirects.Entry(host: host, address: $0) }
         }
-        return HostsFileRedirects(entries: entries, totalCount: matches.count)
+        return HostsFileRedirects(entries: entries, totalCount: matches.count, scopes: scopes)
     }
 
     private static func isIPAddress(_ field: Substring) -> Bool {
+        // inet_aton can accept trailing control whitespace. Such bytes are part of the token here.
+        guard field.utf8.count <= maxAddressBytes, !field.utf8.contains(where: { $0 <= 0x20 || $0 == 0x7f }) else { return false }
         let address = field.prefix { $0 != "%" }
-        guard !address.isEmpty, address.utf8.count < Int(INET6_ADDRSTRLEN), !field.utf8.contains(0) else { return false }
+        guard !address.isEmpty, address.utf8.count < Int(INET6_ADDRSTRLEN) else { return false }
 
         if address.contains(":") {
             // Validate the IPv6 literal independently of its optional interface name or index.
@@ -103,12 +113,25 @@ public struct HostsFileInspector: Sendable {
         }) else { return nil }
         return name.lowercased()
     }
+}
 
-    private static func isPublisherHost(_ host: String) -> Bool {
-        if publisherDomains.contains(host) { return true }
-        // Every current publisher domain has two labels. Only examine the
-        // final two labels, so a lookalike like mihoyo.com.example can't match.
-        guard let last = host.lastIndex(of: "."), let secondLast = host[..<last].lastIndex(of: ".") else { return false }
-        return publisherDomains.contains(String(host[host.index(after: secondLast)...]))
+// Regional delivery, dispatch and SDK traffic, and publisher websites.
+private enum PublisherScope: Hashable, Sendable {
+    case shared
+    case game(GameFamily)
+
+    init?(host: String) {
+        // All listed publisher domains have two labels.
+        guard let dot = host.lastIndex(of: ".") else { return nil }
+        let start = host[..<dot].lastIndex(of: ".").map { host.index(after: $0) } ?? host.startIndex
+        switch host[start...] {
+        case "hoyoverse.com", "mihoyo.com", "hoyolab.com", "miyoushe.com": self = .shared
+        case "yuanshen.com", "genshinimpact.com": self = .game(.genshin)
+        case "starrails.com", "bhsr.com": self = .game(.starrail)
+        case "juequling.com", "zenlesszonezero.com": self = .game(.zzz)
+        case "bh3.com", "honkaiimpact3.com": self = .game(.honkaiImpact)
+        case "hygxbgd.com": self = .game(.petitPlanet)
+        default: return nil
+        }
     }
 }
