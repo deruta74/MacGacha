@@ -47,13 +47,40 @@ struct HostsFileInspectorTests {
         #expect(result.entries.map(\.host) == (100..<164).map { "h\($0).mihoyo.com" })
     }
 
-    @Test func exactLimitIsAcceptedAndMalformedInputIsUnknown() throws {
+    @Test func exactLimitIsAcceptedAndOversizedInputIsUnknown() throws {
         let limit = 1 << 20
         let result = try #require(HostsFileInspector.inspect(contents: Data(repeating: 0x23, count: limit)))
         #expect(result.entries.isEmpty)
         #expect(result.totalCount == 0)
         #expect(HostsFileInspector.inspect(contents: Data(repeating: 0x23, count: limit + 1)) == nil)
-        #expect(HostsFileInspector.inspect(contents: Data([0xff])) == nil)
+    }
+
+    @Test(arguments: ["fe80::1%en0", "fe80:0000:0000:0000:0000:0000:0000:0001%bridge100",
+                      "127.1", "0", "0x7f000001", "0177.1"])
+    func acceptsScopedIPv6AndNumericIPv4(address: String) throws {
+        let data = Data("\(address) sdk.mihoyo.com".utf8)
+        let result = try #require(HostsFileInspector.inspect(contents: data))
+        #expect(result.entries == [.init(host: "sdk.mihoyo.com", address: address)])
+    }
+
+    @Test(arguments: ["localhost", "127.1oops", "127.1%en0", "fe80::1%", "garbage%en0", "0\0bad"])
+    func rejectsInvalidAddressTokens(address: String) throws {
+        let data = Data("\(address) sdk.mihoyo.com".utf8)
+        let result = try #require(HostsFileInspector.inspect(contents: data))
+        #expect(result.totalCount == 0)
+    }
+
+    @Test func invalidBytesAffectOnlyTheirUncommentedLine() throws {
+        var bytes = Data("# ".utf8)
+        bytes.append(0x96) // Windows-1252 en dash
+        bytes.append(contentsOf: "\r\n127.0.0.1 sdk.mihoyo.com # ".utf8)
+        bytes.append(0x96)
+        bytes.append(contentsOf: "\n:: skip.mihoyo.com ".utf8)
+        bytes.append(0xff)
+        bytes.append(contentsOf: "\r\n:: keep.mihoyo.com".utf8)
+        let result = try #require(HostsFileInspector.inspect(contents: bytes))
+        #expect(result.entries == [.init(host: "keep.mihoyo.com", address: "::"),
+                                   .init(host: "sdk.mihoyo.com", address: "127.0.0.1")])
     }
 
     @Test func containedReadRejectsSymlinksMissingOversizedAndNonRegularFiles() async throws {

@@ -32,25 +32,32 @@ struct AntiCheatDriverErrorTests {
         #expect(!AntiCheatDriverError.matches("", since: Self.start))
     }
 
-    @Test func gameEndingWithFreshDriverErrorReportsOfflineCause() async throws {
-        let f = try await ManagerFixture.make(), manager = f.manager(), events = ManagerEvents()
+    @Test(arguments: [false, true]) func freshDriverErrorSelectsNetworkCause(hasRedirect: Bool) async throws {
+        let f = try await ManagerFixture.make(), events = ManagerEvents()
+        let matches = HostsFileInspector.inspect(contents: Data(":: sdk.mihoyo.com".utf8))
+        let manager = f.manager(inspectHostsFile: { hasRedirect ? matches : nil })
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
         try await f.writeDriverError(Self.log(at: Date()))
         try await f.end(manager); await consumer.value
         let failure = try #require(await events.values.compactMap { if case .failed(let value) = $0 { value } else { nil } }.first)
         #expect(failure.stage == .watch)
-        #expect(failure.cause == .antiCheatOffline)
+        #expect(failure.cause == (hasRedirect ? .hostsFileRedirect : .antiCheatOffline))
+        #expect(failure.diagnosis?.reason == .network)
+        #expect(failure.hostsFileRedirects == (hasRedirect ? matches : nil))
     }
 
-    @Test func staleDriverErrorLeavesCauseUnknown() async throws {
-        let f = try await ManagerFixture.make(), manager = f.manager(), events = ManagerEvents()
+    @Test func staleDriverErrorLeavesCauseUnknownDespiteRedirects() async throws {
+        let f = try await ManagerFixture.make(), events = ManagerEvents()
+        let matches = try #require(HostsFileInspector.inspect(contents: Data(":: sdk.mihoyo.com".utf8)))
+        let manager = f.manager(inspectHostsFile: { matches })
         try await f.writeDriverError(Self.log(at: Date().addingTimeInterval(-3_600)))
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning(); try await f.end(manager); await consumer.value
         let failure = try #require(await events.values.compactMap { if case .failed(let value) = $0 { value } else { nil } }.first)
         #expect(failure.stage == .watch)
         #expect(failure.cause == nil)
+        #expect(failure.hostsFileRedirects == matches)
     }
 
     @Test func oversizedLogIsIgnored() async throws {

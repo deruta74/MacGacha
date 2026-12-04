@@ -1051,16 +1051,15 @@ public actor LaunchManager {
             unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects)))
         context.continuation?.finish(); context.continuation = nil
     }
-    /// Prefer the preflight evidence to the game's fallback driver error.
+    /// Preflight redirects can explain a startup network failure once the driver log confirms it.
     private func endCause(_ context: Context) async -> LaunchFailureCause? {
-        if context.hostsFileRedirects != nil { return .hostsFileRedirect }
         let session = context.session
         let found = (try? await BlockingIO.run {
             AntiCheatDriverError.occurred(installRoot: session.installRoot, identity: session.installIdentity, since: session.createdAt)
         }) ?? false
         guard found else { return nil }
         note(context, "anti-cheat driver failed at startup")
-        return .antiCheatOffline
+        return context.hostsFileRedirects == nil ? .antiCheatOffline : .hostsFileRedirect
     }
     private static func failureMetadata(_ error: any Error, stage: LaunchStage) -> [String: String] {
         let failure = error as? LauncherError ?? (error is CancellationError ? .cancelled : .io(""))

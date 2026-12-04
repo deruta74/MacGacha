@@ -7,8 +7,25 @@ import LauncherCore
 @testable import Launch
 
 @Suite(.timeLimit(.minutes(1))) struct LaunchHostsFileTests {
-    @Test(arguments: [false, true]) func earlyExitReportsRedirectsWithoutDriverLog(processAppeared: Bool) async throws {
+    @Test(arguments: [false, true]) func earlyExitWithoutDriverEvidenceKeepsRedirectsAndRetry(processAppeared: Bool) async throws {
         let f = try await ManagerFixture.make(initialGame: processAppeared), events = ManagerEvents()
+        // A prior successful session with different settings makes a retry eligible.
+        try await BlockingIO.run {
+            let game = f.game.id
+            let recipe = try #require(Recipes.recipe(for: game))
+            var settings = LaunchSettings.defaults(for: game)
+            settings.metalHUD = true
+            let config = LaunchConfiguration(gameBuild: "4.6.0", selection: f.runtime.selected,
+                recipeVersion: recipe.recipeVersion, settings: settings)
+            var prior = LaunchSession(sessionID: UUID(), game: game, installRoot: f.installRoot,
+                installIdentity: try ContainedFileSystem(root: f.installRoot).rootIdentity(), prefix: f.prefix,
+                bundleID: config.bundleID, runtimeDigest: config.runtimeDigest, wineBinary: f.bundle.wineBinary,
+                wineserver: f.bundle.root.appendingPathComponent("bin/wineserver"), componentIDs: config.componentIDs,
+                recipeVersion: recipe.recipeVersion, settings: settings, reachedRunning: true, reachedReady: true,
+                confirmedRunningSeconds: 120, verifiedEndedAt: Date(timeIntervalSince1970: 500))
+            prior.configuration = config
+            try LaunchHistoryStore(paths: f.paths).recordVerifiedSession(prior, normal: true)
+        }
         let calls = Mutex(0)
         let manager = f.manager(inspectHostsFile: {
             calls.withLock { $0 += 1 }
@@ -38,8 +55,9 @@ import LauncherCore
         #expect(matches.entries.map(\.host) == ["globaldp-prod-cn01.juequling.com", "globaldp-prod-os01.starrails.com", "log-upload.mihoyo.com"])
         #expect(matches.totalCount == 3)
         #expect(failure.stage == .watch)
-        #expect(failure.cause == .hostsFileRedirect)
-        #expect(failure.diagnosis?.reason == .network)
+        #expect(failure.cause == nil)
+        #expect(failure.diagnosis?.reason == .unknown)
+        #expect(failure.diagnosis?.retryID != nil)
         #expect(failure.hostsFileRedirects == matches)
 
         await manager.flushLogs()
@@ -52,7 +70,8 @@ import LauncherCore
         #expect(notices.count == 1)
         #expect(notices.first?.category == "launch")
         #expect(notices.first?.metadata == ["count": "3"])
-        #expect(records.first { $0.message == "Launch failed" }?.metadata["cause"] == "hostsFileRedirect")
+        let failed = try #require(records.first { $0.message == "Launch failed" })
+        #expect(failed.metadata["cause"] == nil)
     }
 
     @Test(arguments: [false, true]) func emptyOrUnknownInspectionEmitsNoNote(unknown: Bool) async throws {

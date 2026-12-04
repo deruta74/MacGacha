@@ -12,7 +12,7 @@ public enum LaunchFailureCause: String, Sendable, Equatable {
     /// The anti-cheat driver failed at startup, which under Wine means the
     /// game couldn't reach its servers (see `AntiCheatDriverError`).
     case antiCheatOffline
-    /// The preflight hosts file mapped at least one publisher hostname.
+    /// The session had a startup driver failure and preflight found a publisher hostname in the hosts file.
     case hostsFileRedirect
 
     var diagnosisReason: LaunchFailureReason {

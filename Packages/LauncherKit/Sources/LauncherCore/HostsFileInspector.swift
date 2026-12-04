@@ -52,16 +52,20 @@ public struct HostsFileInspector: Sendable {
     }
 
     package static func inspect(contents: Data) -> HostsFileRedirects? {
-        guard contents.count <= maxBytes, let text = String(data: contents, encoding: .utf8) else { return nil }
+        guard contents.count <= maxBytes else { return nil }
         var matches: [String: String] = [:]
-        for line in text.split(whereSeparator: \.isNewline) {
+        for line in contents.lazy.split(whereSeparator: { $0 == 0x0a || $0 == 0x0d }) {
             guard !Task.isCancelled else { return nil }
-            let fields = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
+            // A comment can use a different encoding from the address and names.
+            let bytes = line.prefix { $0 != 0x23 }
+            guard let text = String(bytes: bytes, encoding: .utf8) else { continue }
+            let fields = text.split(whereSeparator: \.isWhitespace)
             guard fields.count > 1, let address = fields.first, isIPAddress(address) else { continue }
+            let listedAddress = String(address)
             for field in fields.dropFirst() {
                 guard let host = normalizedHost(field), matches[host] == nil,
                       isPublisherHost(host) else { continue }
-                matches[host] = String(address)
+                matches[host] = listedAddress
             }
         }
         let entries = matches.keys.sorted().prefix(maxEntries).compactMap { host in
@@ -71,9 +75,22 @@ public struct HostsFileInspector: Sendable {
     }
 
     private static func isIPAddress(_ field: Substring) -> Bool {
-        guard field.utf8.count < Int(INET6_ADDRSTRLEN), !field.utf8.contains(0) else { return false }
-        var v4 = in_addr(), v6 = in6_addr()
-        return String(field).withCString { inet_pton(AF_INET, $0, &v4) == 1 || inet_pton(AF_INET6, $0, &v6) == 1 }
+        let address = field.prefix { $0 != "%" }
+        guard !address.isEmpty, address.utf8.count < Int(INET6_ADDRSTRLEN), !field.utf8.contains(0) else { return false }
+
+        if address.contains(":") {
+            // Validate the IPv6 literal independently of its optional interface name or index.
+            if address.endIndex < field.endIndex {
+                let zone = field[field.index(after: address.endIndex)...]
+                guard !zone.isEmpty, !zone.contains("%") else { return false }
+            }
+            var v6 = in6_addr()
+            return String(address).withCString { inet_pton(AF_INET6, $0, &v6) == 1 }
+        }
+
+        guard address.endIndex == field.endIndex else { return false }
+        var v4 = in_addr()
+        return String(address).withCString { inet_aton($0, &v4) == 1 }
     }
 
     private static func normalizedHost(_ field: Substring) -> String? {
