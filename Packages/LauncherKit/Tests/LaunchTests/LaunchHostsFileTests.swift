@@ -9,14 +9,14 @@ import LauncherCore
 @Suite(.timeLimit(.minutes(1))) struct LaunchHostsFileTests {
     @Test(arguments: [false, true]) func earlyExitReportsRedirectsWithoutDriverLog(processAppeared: Bool) async throws {
         let f = try await ManagerFixture.make(initialGame: processAppeared), events = ManagerEvents()
-        let calls = Mutex<[[String]]>([])
-        let manager = f.manager(inspectHostsFile: { excluded in
-            calls.withLock { $0.append(excluded) }
+        let calls = Mutex(0)
+        let manager = f.manager(inspectHostsFile: {
+            calls.withLock { $0 += 1 }
             return HostsFileInspector.inspect(contents: Data("""
                 0.0.0.0 globaldp-prod-os01.starrails.com.
                 2001:db8::1 globaldp-prod-cn01.juequling.com
                 :: log-upload.mihoyo.com
-                """.utf8), excluding: excluded)
+                """.utf8))
         })
         let consumer = await f.consume(manager, events: events)
         if processAppeared {
@@ -29,14 +29,14 @@ import LauncherCore
             }
         }
         await consumer.value
-        #expect(calls.withLock { $0 } == [["globaldp-prod-os01.starrails.com"]])
+        #expect(calls.withLock { $0 } == 1)
         let result = await events.values
         let notes = result.compactMap { if case .note(.hostsFileRedirects(let matches)) = $0 { matches } else { nil } }
         let failure = try #require(result.compactMap { if case .failed(let failure) = $0 { failure } else { nil } }.first)
         let matches = try #require(notes.first)
         #expect(notes.count == 1)
-        #expect(matches.entries.map(\.host) == ["globaldp-prod-cn01.juequling.com", "log-upload.mihoyo.com"])
-        #expect(matches.totalCount == 2)
+        #expect(matches.entries.map(\.host) == ["globaldp-prod-cn01.juequling.com", "globaldp-prod-os01.starrails.com", "log-upload.mihoyo.com"])
+        #expect(matches.totalCount == 3)
         #expect(failure.stage == .watch)
         #expect(failure.cause == .hostsFileRedirect)
         #expect(failure.diagnosis?.reason == .network)
@@ -51,15 +51,15 @@ import LauncherCore
         let notices = records.filter { $0.message == "Hosts file redirects detected" }
         #expect(notices.count == 1)
         #expect(notices.first?.category == "launch")
-        #expect(notices.first?.metadata == ["count": "2"])
+        #expect(notices.first?.metadata == ["count": "3"])
         #expect(records.first { $0.message == "Launch failed" }?.metadata["cause"] == "hostsFileRedirect")
     }
 
     @Test(arguments: [false, true]) func emptyOrUnknownInspectionEmitsNoNote(unknown: Bool) async throws {
         let f = try await ManagerFixture.make(), events = ManagerEvents()
-        let manager = f.manager(inspectHostsFile: { excluded in
+        let manager = f.manager(inspectHostsFile: {
             if unknown { return nil }
-            return HostsFileInspector.inspect(contents: Data(":: globaldp-prod-os01.starrails.com".utf8), excluding: excluded)
+            return HostsFileInspector.inspect(contents: Data(":: localhost".utf8))
         })
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
@@ -74,7 +74,7 @@ import LauncherCore
 
     @Test func redirectsDoNotTurnAnExitAfterReadyIntoFailure() async throws {
         let f = try await ManagerFixture.make(), events = ManagerEvents()
-        let manager = f.manager(inspectHostsFile: { _ in
+        let manager = f.manager(inspectHostsFile: {
             HostsFileInspector.inspect(contents: Data(":: log-upload.mihoyo.com".utf8))
         })
         let consumer = await f.consume(manager, events: events)
@@ -91,7 +91,7 @@ import LauncherCore
     @Test(arguments: [false, true]) func reattachAndRecoverySkipInspection(reattach: Bool) async throws {
         let f = try await ManagerFixture.make(initialGame: reattach)
         let calls = Mutex(0)
-        let manager = f.manager(inspectHostsFile: { _ in
+        let manager = f.manager(inspectHostsFile: {
             calls.withLock { $0 += 1 }
             return nil
         })

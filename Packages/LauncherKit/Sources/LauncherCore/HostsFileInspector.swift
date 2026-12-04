@@ -43,24 +43,23 @@ public struct HostsFileInspector: Sendable {
     }
 
     /// Returns nil if the file could not be inspected. A successful read can have no matches.
-    public func inspect(excluding hosts: [String]) async -> HostsFileRedirects? {
+    public func inspect() async -> HostsFileRedirects? {
         try? await BlockingIO.run {
             let directory = try ContainedFileSystem(root: file.deletingLastPathComponent())
             let data = try directory.readFile(at: SafeRelativePath(file.lastPathComponent), maxBytes: Self.maxBytes)
-            return Self.inspect(contents: data, excluding: hosts)
+            return Self.inspect(contents: data)
         }
     }
 
-    package static func inspect(contents: Data, excluding hosts: [String] = []) -> HostsFileRedirects? {
+    package static func inspect(contents: Data) -> HostsFileRedirects? {
         guard contents.count <= maxBytes, let text = String(data: contents, encoding: .utf8) else { return nil }
-        let excluded = Set(hosts.compactMap { normalizedHost($0[...]) })
         var matches: [String: String] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             guard !Task.isCancelled else { return nil }
             let fields = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
             guard fields.count > 1, let address = fields.first, isIPAddress(address) else { continue }
             for field in fields.dropFirst() {
-                guard let host = normalizedHost(field), !excluded.contains(host), matches[host] == nil,
+                guard let host = normalizedHost(field), matches[host] == nil,
                       isPublisherHost(host) else { continue }
                 matches[host] = String(address)
             }

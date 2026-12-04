@@ -32,11 +32,11 @@ struct HostsFileInspectorTests {
         #expect(result.totalCount == 7)
     }
 
-    @Test func exactExclusionsUseTheSameNormalization() throws {
-        let contents = "0.0.0.0 dispatch.starrails.com. other.dispatch.starrails.com games.mihoyo.com\r\n"
-        let result = try #require(HostsFileInspector.inspect(contents: Data(contents.utf8),
-            excluding: ["DISPATCH.STARRAILS.COM.", "games.mihoyo.com"]))
-        #expect(result.entries.map(\.host) == ["other.dispatch.starrails.com"])
+    @Test(arguments: ["globaldp-prod-os01.starrails.com", "globaldp-prod-cn01.bhsr.com"])
+    func reportsStarRailDispatchEntry(host: String) throws {
+        let contents = Data("0.0.0.0 \(host)\r\n".utf8)
+        let result = try #require(HostsFileInspector.inspect(contents: contents))
+        #expect(result.entries == [.init(host: host, address: "0.0.0.0")])
         #expect(result.totalCount == 1)
     }
 
@@ -70,10 +70,10 @@ struct HostsFileInspectorTests {
         try Data(repeating: 0x23, count: (1 << 20) + 1).write(to: oversized)
         try #require(mkfifo(fifo.path, 0o600) == 0)
 
-        let read = await HostsFileInspector(file: ordinary).inspect(excluding: [])
+        let read = await HostsFileInspector(file: ordinary).inspect()
         #expect(read?.entries == [.init(host: "clean.mihoyo.com", address: "::")])
         for file in [link, oversized, fifo, root.appendingPathComponent("missing")] {
-            #expect(await HostsFileInspector(file: file).inspect(excluding: []) == nil)
+            #expect(await HostsFileInspector(file: file).inspect() == nil)
         }
     }
 }
