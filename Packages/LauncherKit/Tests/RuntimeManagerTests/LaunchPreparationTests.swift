@@ -98,6 +98,22 @@ import TestSupport
         }
     }
 
+    @Test func skippedFontIsCopiedOnceItsSourceReturns() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
+            let arial = try SafeRelativePath("FontSources/Arial.ttf")
+            try fixture.fs.removeFile(at: arial)
+            let preparer = fixture.preparer(FakeProcessRunner())
+            try await preparer.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
+            #expect(try fixture.revision() == 4)
+            #expect(try fixture.fs.itemType(at: PreparationFixture.fontPath("arial.ttf")) == nil)
+
+            try fixture.fs.writeAtomically(PreparationFixture.fontBytes("Arial.ttf"), to: arial)
+            try await preparer.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
+            try fixture.expectFontCopies()
+        }
+    }
+
     @Test func cancelledFontCopyDoesNotPublishFontOrRevision() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)

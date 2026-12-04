@@ -76,9 +76,11 @@ public struct LaunchPreparation: Sendable {
         try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: prefixFS, wineBinary: binary, runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
         try PrefixShellFolders.repair(in: prefixFS)
         let environment = PrefixManager.preparationEnvironment(prefix: prefix)
+        // Checked on every launch, not only at a revision bump, so a font skipped
+        // because its macOS source was unavailable is copied once it returns.
+        try provisionFallbackFonts(in: prefixFS)
         let needsProvisioning = (marker.provisioningRevision ?? 0) < Self.provisioningRevision
         if needsProvisioning {
-            try provisionFallbackFonts(in: prefixFS)
             try await run(binary, ["reg", "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
             for value in ["ProxyServer", "ProxyOverride"] {
                 try await run(binary, ["reg", "delete", Self.internetSettings, "/v", value, "/f"], environment, allowMissingValue: true)
