@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Launch
+import LauncherCore
 import SwiftUI
 
 /// Why the last launch failed, what changed since the last good session, and a one-time retry with that setup.
@@ -35,13 +36,14 @@ struct LaunchDetailsSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                         if !changes.isEmpty { changedValues }
                     }
+                    if let redirects = model.hostsFileRedirects(for: game.id) { hostsEntries(redirects) }
                     lastSuccessful
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 460)
-            if failure != nil {
+            if let failure, failure.cause != .hostsFileRedirect {
                 Text(offersRetry
                     ? String(localized: "Uses the previous installed configuration once, without changing saved settings.")
                     : String(localized: "Verify files or check Dependencies. Game updates cannot be undone here."))
@@ -93,6 +95,35 @@ struct LaunchDetailsSheet: View {
             }
             .font(.callout)
             .textSelection(.enabled)
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Read-only evidence from /etc/hosts. MacGacha never edits the file, so the user removes these lines.
+    private func hostsEntries(_ redirects: HostsFileRedirects) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Entries in /etc/hosts", comment: "Section title. /etc/hosts is a file path, keep it unchanged").font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 4) {
+                ForEach(redirects.entries, id: \.host) { entry in
+                    GridRow {
+                        Text(verbatim: entry.address).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                        Text(verbatim: entry.host)
+                    }
+                }
+            }
+            .font(.callout.monospaced())
+            .textSelection(.enabled)
+            if redirects.totalCount > redirects.entries.count {
+                Text("And \(redirects.totalCount - redirects.entries.count) more", comment: "Below a list of host names; the argument is how many are not shown")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Text("Another launcher may have added these entries. Remove these host names from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file.",
+                comment: "/etc/hosts and the Terminal command are literal text, keep them unchanged")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10, style: .continuous))

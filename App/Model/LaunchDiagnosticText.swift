@@ -108,6 +108,10 @@ enum LaunchDiagnosticText {
 
     /// Configuration changes are possible leads when no typed evidence establishes a cause.
     static func explanation(_ failure: LaunchFailureInfo) -> String {
+        if failure.cause == .hostsFileRedirect {
+            return String(localized: "Entries in /etc/hosts send the game's servers to another address, so the game couldn't connect.",
+                comment: "/etc/hosts is a file path, keep it unchanged")
+        }
         if failure.cause == .antiCheatOffline { return String(localized: "The game could not reach its servers. Check your connection or try another network.") }
         switch failure.diagnosis?.reason ?? .unknown {
         case .runtime: return String(localized: "The selected runtime is unavailable. Check Dependencies.")

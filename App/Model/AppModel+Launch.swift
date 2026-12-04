@@ -135,7 +135,10 @@ import RuntimeManager
         if let history = try? await launchServices.successfulLaunches() { successfulLaunches = history }
     }
 
+    func hostsFileRedirects(for gameID: String) -> HostsFileRedirects? { launchHostsFileRedirects[gameID] }
+
     func hasLaunchDetails(_ id: String) -> Bool {
+        if launchHostsFileRedirects[id] != nil { return true }
         if case .failed(let failure) = launchStates[id], failure.diagnosis != nil { return true }
         return successfulLaunches[id] != nil
     }
@@ -212,6 +215,7 @@ import RuntimeManager
         rememberHonkaiServer(for: id)
         defaults?.set(id, forKey: Self.selectedGameKey)
         launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil
+        launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
         launchObservationGenerations[id] = UUID()
         launchStates[id] = .starting(.preflight)
@@ -296,7 +300,13 @@ import RuntimeManager
             if case .recoveryNeeded = launchStates[id] { return }
             launchStates[id] = .starting(stage)
             await captureLog(id)
-        case .note(let note): launchNotes[id] = note
+        case .note(let note):
+            switch note {
+            case .starRailSettingsMissing: launchNotes[id] = .starRailSettingsMissing
+            case .surroundUnavailable: launchNotes[id] = .surroundUnavailable
+            case .fpsUnlockUnavailable: launchNotes[id] = .fpsUnlockUnavailable
+            case .hostsFileRedirects(let matches): launchHostsFileRedirects[id] = matches
+            }
         case .running:
             launchSlotOwner = id; liveLaunchGames.insert(id)
             if launchStates[id] != .ready { launchStates[id] = .running }
@@ -330,7 +340,7 @@ import RuntimeManager
             recordLaunchFailure(LaunchFailureInfo(stage: failure.stage,
                 message: LaunchFailureInfo.safeMessage(for: failure),
                 hasLog: sessionLogsEnabled && launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
-                cause: failure.cause, diagnosis: failure.diagnosis), id: id)
+                cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects), id: id)
             _ = await refreshLaunchSession(id)
         }
     }

@@ -221,7 +221,8 @@ final class ManagerFixture: Sendable {
         beforeRecoveryRead: @escaping @Sendable () async throws -> Void = {}, inspector overrideInspector: (any ProcessInspector)? = nil,
         log: EventLog? = nil, displayProbe: any DisplayProbe = FixedDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         runner overrideRunner: (any ProcessRunner)? = nil, runtimes overrideRuntimes: (any LaunchRuntimeProviding)? = nil, clock overrideClock: ManagerClock? = nil, bootSessionUUID: String = ManagerFixture.bootSessionUUID,
-        playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {}) -> LaunchManager {
+        playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
+        inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
             proxyFactory: { [proxy] _, log in proxy.start(log: log); return proxy }, baseEnvironment: [:], journalFileOps: overrideJournalOps ?? journalOps, hideHooks: hideHooks, beforeJournalRead: beforeJournalRead, beforeRecoveryRead: beforeRecoveryRead,
@@ -229,7 +230,7 @@ final class ManagerFixture: Sendable {
             playTimeInstant: overrideInstant ?? { [clock = overrideClock ?? clock] in
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
-            }, beforeSessionLogWrite: beforeSessionLogWrite, now: now)
+            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, now: now)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

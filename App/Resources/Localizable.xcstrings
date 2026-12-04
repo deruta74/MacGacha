@@ -250,6 +250,89 @@
         }
       }
     },
+    "%@ couldn't reach its servers because /etc/hosts redirects them" : {
+      "comment" : "Launch failure; the argument is the game's name. /etc/hosts is a file path, keep it unchanged",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ konnte die Server nicht erreichen, weil /etc/hosts sie umleitet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no pudo conectar con sus servidores porque /etc/hosts los redirige"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n'a pas pu joindre ses serveurs, car /etc/hosts les redirige"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tidak dapat menjangkau servernya karena /etc/hosts mengalihkannya"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts がリダイレクトしているため、%@がサーバーに接続できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts가 서버를 리디렉션하여 %@이(가) 서버에 연결하지 못함"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não conseguiu acessar seus servidores porque o /etc/hosts os redireciona"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: нет связи с серверами игры, их перенаправляет /etc/hosts"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ เพราะ /etc/hosts เปลี่ยนเส้นทางไว้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: немає зв'язку із серверами гри, їх перенаправляє /etc/hosts"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ không thể kết nối tới máy chủ vì /etc/hosts chuyển hướng chúng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 无法连接到服务器，因为 /etc/hosts 重定向了它们"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 無法連線到伺服器，因為 /etc/hosts 重新導向了它們"
+          }
+        }
+      }
+    },
     "%@ Settings" : {
       "comment" : "Sheet title; the argument is the game's name",
       "localizations" : {
@@ -2001,6 +2084,89 @@
         }
       }
     },
+    "/etc/hosts redirects this game's servers, so it may fail to connect" : {
+      "comment" : "Footer note. /etc/hosts is a file path, keep it unchanged",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts leitet die Server dieses Spiels um, daher kann die Verbindung fehlschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts redirige los servidores de este juego, por lo que es posible que no se conecte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts redirige les serveurs de ce jeu, la connexion risque d'échouer"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts mengalihkan server game ini, jadi game mungkin gagal terhubung"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts がこのゲームのサーバーをリダイレクトしているため、接続できない可能性があります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts가 이 게임의 서버를 리디렉션하여 연결하지 못할 수 있음"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O /etc/hosts redireciona os servidores deste jogo, então ele pode não conseguir se conectar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts перенаправляет серверы этой игры, она может не подключиться"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts เปลี่ยนเส้นทางเซิร์ฟเวอร์ของเกมนี้ เกมจึงอาจเชื่อมต่อไม่ได้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts перенаправляє сервери цієї гри, вона може не під'єднатися"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts chuyển hướng máy chủ của trò chơi này, nên trò chơi có thể không kết nối được"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 重定向了此游戏的服务器，游戏可能无法连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 重新導向了此遊戲的伺服器，遊戲可能無法連線"
+          }
+        }
+      }
+    },
     "15 minutes" : {
       "localizations" : {
         "de" : {
@@ -3643,6 +3809,89 @@
         }
       }
     },
+    "And %lld more" : {
+      "comment" : "Below a list of host names; the argument is how many are not shown",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Und %lld weitere"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Y %lld más"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et %lld de plus"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dan %lld lainnya"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほか %lld 件"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "외 %lld개"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "E mais %lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "И ещё %lld"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "และอีก %lld รายการ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "І ще %lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Và %lld mục khác"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还有 %lld 个"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還有 %lld 個"
+          }
+        }
+      }
+    },
     "Animated backgrounds" : {
       "localizations" : {
         "de" : {
@@ -3803,6 +4052,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "另一款遊戲正忙 — 完成後即可開始此遊戲"
+          }
+        }
+      }
+    },
+    "Another launcher may have added these entries. Remove these host names from /etc/hosts, for example with sudo nano /etc/hosts in Terminal, then start the game again. MacGacha never changes this file." : {
+      "comment" : "/etc/hosts and the Terminal command are literal text, keep them unchanged",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein anderer Launcher hat diese Einträge möglicherweise hinzugefügt. Entferne diese Hostnamen aus /etc/hosts, zum Beispiel mit sudo nano /etc/hosts im Terminal, und starte das Spiel dann erneut. MacGacha ändert diese Datei nie."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que otro lanzador haya añadido estas entradas. Elimina estos nombres de host de /etc/hosts, por ejemplo con sudo nano /etc/hosts en Terminal, y vuelve a iniciar el juego. MacGacha nunca modifica este archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre lanceur a peut-être ajouté ces entrées. Supprimez ces noms d'hôte de /etc/hosts, par exemple avec sudo nano /etc/hosts dans Terminal, puis relancez le jeu. MacGacha ne modifie jamais ce fichier."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launcher lain mungkin telah menambahkan entri ini. Hapus nama host ini dari /etc/hosts, misalnya dengan sudo nano /etc/hosts di Terminal, lalu mulai game lagi. MacGacha tidak pernah mengubah file ini."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのエントリは別のランチャーが追加した可能性があります。ターミナルで sudo nano /etc/hosts を実行するなどして /etc/hosts からこれらのホスト名を削除し、ゲームをもう一度起動してください。MacGacha がこのファイルを変更することはありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 런처가 이 항목을 추가했을 수 있습니다. 터미널에서 sudo nano /etc/hosts를 실행하는 등의 방법으로 /etc/hosts에서 이 호스트 이름을 삭제한 다음 게임을 다시 시작하세요. MacGacha는 이 파일을 변경하지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outro iniciador pode ter adicionado estas entradas. Remova estes nomes de host do /etc/hosts, por exemplo com sudo nano /etc/hosts no Terminal, e inicie o jogo novamente. O MacGacha nunca altera este arquivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эти записи мог добавить другой лаунчер. Удалите эти имена хостов из /etc/hosts, например командой sudo nano /etc/hosts в Терминале, и запустите игру снова. MacGacha никогда не меняет этот файл."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตัวเปิดเกมอื่นอาจเพิ่มรายการเหล่านี้ไว้ ลบชื่อโฮสต์เหล่านี้ออกจาก /etc/hosts เช่น ใช้คำสั่ง sudo nano /etc/hosts ใน Terminal แล้วเริ่มเกมอีกครั้ง MacGacha จะไม่แก้ไขไฟล์นี้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ці записи міг додати інший лаунчер. Видаліть ці імена хостів з /etc/hosts, наприклад командою sudo nano /etc/hosts у Терміналі, і запустіть гру знову. MacGacha ніколи не змінює цей файл."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một trình khởi chạy khác có thể đã thêm các mục này. Hãy xóa các tên máy chủ này khỏi /etc/hosts, ví dụ bằng sudo nano /etc/hosts trong Terminal, rồi khởi động lại trò chơi. MacGacha không bao giờ thay đổi tệp này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些条目可能是其他启动器添加的。请从 /etc/hosts 中删除这些主机名，例如在“终端”中运行 sudo nano /etc/hosts，然后重新启动游戏。MacGacha 不会修改此文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些項目可能是其他啟動器加入的。請從 /etc/hosts 中刪除這些主機名稱，例如在「終端機」中執行 sudo nano /etc/hosts，然後重新啟動遊戲。MacGacha 不會修改此檔案。"
           }
         }
       }
@@ -12198,6 +12530,172 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "英語"
+          }
+        }
+      }
+    },
+    "Entries in /etc/hosts" : {
+      "comment" : "Section title. /etc/hosts is a file path, keep it unchanged",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einträge in /etc/hosts"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entradas en /etc/hosts"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entrées de /etc/hosts"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entri di /etc/hosts"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts のエントリ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts의 항목"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entradas no /etc/hosts"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записи в /etc/hosts"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการใน /etc/hosts"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записи в /etc/hosts"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các mục trong /etc/hosts"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 中的条目"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 中的項目"
+          }
+        }
+      }
+    },
+    "Entries in /etc/hosts send the game's servers to another address, so the game couldn't connect." : {
+      "comment" : "/etc/hosts is a file path, keep it unchanged",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einträge in /etc/hosts leiten die Server des Spiels an eine andere Adresse um, daher konnte das Spiel keine Verbindung herstellen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay entradas en /etc/hosts que envían los servidores del juego a otra dirección, por eso el juego no pudo conectarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Des entrées de /etc/hosts envoient les serveurs du jeu vers une autre adresse, le jeu n'a donc pas pu se connecter."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entri di /etc/hosts mengarahkan server game ke alamat lain, jadi game tidak dapat terhubung."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts のエントリがゲームのサーバーを別のアドレスに向けているため、ゲームが接続できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts의 항목이 게임 서버를 다른 주소로 보내서 게임이 연결하지 못했습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entradas no /etc/hosts enviam os servidores do jogo para outro endereço, por isso o jogo não conseguiu se conectar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записи в /etc/hosts направляют серверы игры на другой адрес, поэтому игра не смогла подключиться."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการใน /etc/hosts ส่งเซิร์ฟเวอร์ของเกมไปยังที่อยู่อื่น เกมจึงเชื่อมต่อไม่ได้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записи в /etc/hosts спрямовують сервери гри на іншу адресу, тому гра не змогла під'єднатися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các mục trong /etc/hosts chuyển máy chủ của trò chơi sang địa chỉ khác, nên trò chơi không thể kết nối."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 中的条目把游戏服务器指向了其他地址，因此游戏无法连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/etc/hosts 中的項目把遊戲伺服器指向了其他位址，因此遊戲無法連線。"
           }
         }
       }

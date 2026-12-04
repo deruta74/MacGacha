@@ -88,7 +88,10 @@ extension AppModel {
             if scenario == "consent" { preview.runtimeUpdatesAwaitingConsent = Set(games.map(\.id)) }
             Task { await preview.loadDebugDependencies(installing: name == "dependenciesInstalling", autoUpdate: scenario) }
             model = preview
-        } else { model = debugLaunchPreview(state: name, recoveryNotice: notice, region: region) }
+        } else {
+            model = debugLaunchPreview(state: name, recoveryNotice: notice, region: region,
+                hostsNote: defaults.bool(forKey: "MacGachaDebugHostsNote"))
+        }
         if notice, let recovery = debugRecoveryNotice(in: region) { model?.recoveryNotices = [recovery] }
         if let contents = defaults.string(forKey: "MacGachaDebugHUD").flatMap(MetalHUDContents.init(rawValue:)), let model {
             // Inert in-memory HUD settings for screenshots of the settings sheet.
@@ -226,7 +229,11 @@ extension AppModel {
     }
 
     /// Inert screenshot data: no launch, filesystem mutation or recovery is run.
-    static func debugLaunchPreview(state name: String?, recoveryNotice: Bool, region: Region = .global) -> AppModel? {
+    static func debugLaunchPreview(state name: String?, recoveryNotice: Bool, region: Region = .global, hostsNote: Bool = false) -> AppModel? {
+        let redirects = HostsFileRedirects(entries: [
+            .init(host: "globaldp-prod-cn01.juequling.com", address: "0.0.0.0"),
+            .init(host: "log-upload.mihoyo.com", address: "::")
+        ], totalCount: 2)
         let state: LaunchUIState?
         switch name {
         case "playing": state = .running
@@ -235,6 +242,10 @@ extension AppModel {
             message: String(localized: "The game closed during startup."), hasLog: true, unverifiedBuild: false))
         case "launchOffline": state = .failed(LaunchFailureInfo(stage: .watch,
             message: String(localized: "The game closed during startup."), hasLog: true, unverifiedBuild: false, cause: .antiCheatOffline))
+        case "launchHostsBlocked": state = .failed(LaunchFailureInfo(stage: .watch,
+            message: String(localized: "The game closed during startup."), hasLog: true, unverifiedBuild: false,
+            cause: .hostsFileRedirect, diagnosis: LaunchDiagnosis(reason: .network, previous: nil, attempted: nil),
+            hostsFileRedirects: redirects))
         case "launchDiagnosed": state = .failed(LaunchFailureInfo(stage: .watch,
             message: String(localized: "The game closed during startup."), hasLog: true, unverifiedBuild: false,
             diagnosis: debugLaunchDiagnosis()))
@@ -248,6 +259,9 @@ extension AppModel {
         model.debugLaunchRuntimesReady = true
         for game in LauncherGame.games(in: region) {
             model.launchStates[game.id] = state
+            if name == "launchHostsBlocked" || (name == "playing" && hostsNote) {
+                model.launchHostsFileRedirects[game.id] = redirects
+            }
         }
         let owner = LauncherGame.games(in: region)[1].id
         if ["playing", "launching", "recoveryNeeded"].contains(name) { model.launchSlotOwner = owner }

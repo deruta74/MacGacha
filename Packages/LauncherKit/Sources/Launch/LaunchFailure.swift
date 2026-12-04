@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import LauncherCore
 
 public enum LaunchStage: String, Sendable {
     case preflight, lock, snapshot, prepare, proxy, spawn, watch, restore, report
 }
 
-/// A likely reason the game itself gave for closing, when it left one.
+/// A likely reason the game closed before its window appeared.
 public enum LaunchFailureCause: String, Sendable, Equatable {
     /// The anti-cheat driver failed at startup, which under Wine means the
     /// game couldn't reach its servers (see `AntiCheatDriverError`).
     case antiCheatOffline
+    /// The session had a startup driver failure and preflight found a shared or game-family publisher hostname in the hosts file.
+    case hostsFileRedirect
+
+    var diagnosisReason: LaunchFailureReason {
+        switch self {
+        case .antiCheatOffline, .hostsFileRedirect: .network
+        }
+    }
 }
 
 public enum LaunchLockBlocker: Sendable, Equatable {
@@ -26,15 +35,18 @@ public struct LaunchFailure: Error, Sendable {
     public let cause: LaunchFailureCause?
     public let diagnosis: LaunchDiagnosis?
     public let lockBlocker: LaunchLockBlocker?
+    public let hostsFileRedirects: HostsFileRedirects?
     public init(stage: LaunchStage, message: String, logURL: URL?, unverifiedBuild: Bool, cause: LaunchFailureCause? = nil,
-        diagnosis: LaunchDiagnosis? = nil, lockBlocker: LaunchLockBlocker? = nil) {
+        diagnosis: LaunchDiagnosis? = nil, lockBlocker: LaunchLockBlocker? = nil, hostsFileRedirects: HostsFileRedirects? = nil) {
         self.stage = stage; self.message = message; self.logURL = logURL; self.unverifiedBuild = unverifiedBuild
         self.cause = cause; self.diagnosis = diagnosis; self.lockBlocker = lockBlocker
+        self.hostsFileRedirects = hostsFileRedirects
     }
 }
 
 public enum LaunchNote: Sendable, Equatable {
     case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable
+    case hostsFileRedirects(HostsFileRedirects)
 }
 
 public enum LaunchEvent: Sendable {
