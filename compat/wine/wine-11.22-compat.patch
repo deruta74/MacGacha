@@ -8381,48 +8381,28 @@
  const struct user_driver_funcs *user_driver = &lazy_load_driver;
 --- a/dlls/win32u/input.c
 +++ b/dlls/win32u/input.c
-@@ -1112,6 +1112,19 @@
- 
-     if (!layout) return get_locale_kbd_layout();
+@@ -1114,6 +1114,21 @@
      return layout;
-+}
-+
-+LANGID get_keyboard_layout_lang( void )
-+{
-+    const struct user_thread_info *info = get_user_thread_info();
-+    HKL layout = info->kbd_layout;
-+
-+    if (info->kbd_layout_lang) return info->kbd_layout_lang;
-+    if (!layout) layout = get_locale_kbd_layout();
-+
-+    /* Wine keeps the user locale in the low word. Use it only when the
-+     * high word is an alias whose language the driver did not supply. */
-+    return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);
  }
  
- /**********************************************************************
-@@ -1476,6 +1489,7 @@
-         HWND ime_hwnd = get_default_ime_window( 0 );
-         const NLS_LOCALE_DATA *data;
-         CHARSETINFO cs = {0};
-+        LANGID lang = 0;
- 
-         if (ime_hwnd) send_message( ime_hwnd, WM_IME_INTERNAL, IME_INTERNAL_HKL_DEACTIVATE, HandleToUlong(old_layout) );
- 
-@@ -1485,9 +1499,13 @@
-             WARN( "Failed to find locale data for %04x\n", HIWORD(layout) );
-         else
-             translate_charset_info( ULongToPtr(data->idefaultansicodepage), &cs, TCI_SRCCODEPAGE );
++LANGID get_keyboard_layout_lang( void )
++{
++    HKL layout = get_user_thread_info()->kbd_layout;
++    LANGID lang;
 +
-+        if ((HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang)
-+            lang = user_driver->pGetKeyboardLayoutLang( layout );
- 
-         info->kbd_layout = layout;
-         info->kbd_layout_id = 0;
-+        info->kbd_layout_lang = lang;
- 
-         if (ime_hwnd) send_message( ime_hwnd, WM_IME_INTERNAL, IME_INTERNAL_HKL_ACTIVATE, HandleToUlong(layout) );
- 
++    if (!layout) layout = get_locale_kbd_layout();
++
++    /* Wine keeps the user locale in the low word and the layout language in the high word.
++     * Custom ids (0xexxx/0xfxxx) carry no language, so ask the driver for the current one. */
++    if ((HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang &&
++        (lang = user_driver->pGetKeyboardLayoutLang( layout )))
++        return lang;
++    return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);
++}
++
+ /**********************************************************************
+  *	     NtUserGetKeyState    (win32u.@)
+  *
 --- a/dlls/win32u/message.c
 +++ b/dlls/win32u/message.c
 @@ -918,6 +918,9 @@
@@ -8483,16 +8463,6 @@
      if (locale && locale->idefaultansicodepage != CP_UTF8)
          ret = get_cptable( locale->idefaultansicodepage );
      return ret ? ret : &ansi_cp;
---- a/dlls/win32u/ntuser_private.h
-+++ b/dlls/win32u/ntuser_private.h
-@@ -122,6 +122,7 @@
-     HIMC                          default_imc;            /* default input context */
-     HKL                           kbd_layout;             /* Current keyboard layout */
-     UINT                          kbd_layout_id;          /* Current keyboard layout ID */
-+    LANGID                        kbd_layout_lang;        /* Driver language for the current alias, if known */
-     struct raw_mouse              raw_mouse;              /* accumulated hardware raw mouse frames */
-     INPUT                         mouse_motion;           /* accumulated hardware mouse motion */
-     HWND                          mouse_hwnd;             /* hardware mouse motion target window */
 --- a/dlls/win32u/sysparams.c
 +++ b/dlls/win32u/sysparams.c
 @@ -7624,6 +7624,9 @@

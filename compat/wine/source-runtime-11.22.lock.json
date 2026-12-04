@@ -39,13 +39,13 @@
   "compatibility": {
     "archive": "wine-11.20-build-support.tar.gz",
     "patch": "wine-11.22-compat.patch",
-    "sha256": "5f85605b84ea5bee35d7c7a778f4a3960bebfa41d9fec9603896980ac23dbc10",
+    "sha256": "75932f0c8133068f4b68147adcacad7bbc83b4ea2de8202c656b81a73532a7a4",
     "scripts": [
       "build-wine-p3.sh",
       "stage-full-wine-runtime.py",
       "stage-runtime.py"
     ],
     "resultManifest": "wine-11.22-compat-files.json",
-    "resultManifestSha256": "367e57cf9465a3b88aa2c3dd47b774ea95f29ed5543bcf0f17910d2f94ac8314"
+    "resultManifestSha256": "d7fcce486fd1082f901d63a01b1fa8e7d3e2d40917ecfc493d8d12034a13646b"
   }
 }

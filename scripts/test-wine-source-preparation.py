@@ -107,7 +107,7 @@ class SourcePreparationTests(unittest.TestCase):
 
         expected = json.loads(manifest.read_text())
         text = patch.read_text()
-        # Both ANSI converters must use the same per-thread layout language, not a modified HKL or KLID.
+        # Both ANSI converters ask the driver for the current alias's language, never a modified HKL or KLID.
         for source, lines in {
             'dlls/user32/message.c': ('NtUserCallNoParam( NtUserCallNoParam_GetKeyboardLayoutLang )',),
             'dlls/win32u/message.c': ('locale = get_locale_data( get_keyboard_layout_lang() );',),
@@ -115,9 +115,7 @@ class SourcePreparationTests(unittest.TestCase):
                                        'return get_keyboard_layout_lang();'),
             'include/ntuser.h': ('NtUserCallNoParam_GetKeyboardLayoutLang,',),
             'dlls/win32u/input.c': ('(HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang',
-                                   'lang = user_driver->pGetKeyboardLayoutLang( layout );',
-                                   'info->kbd_layout_lang = lang;',
-                                   'return info->kbd_layout_lang;',
+                                   '(lang = user_driver->pGetKeyboardLayoutLang( layout )))',
                                    'return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);'),
             'dlls/winemac.drv/gdi.c': ('.pGetKeyboardLayoutLang = macdrv_GetKeyboardLayoutLang,',),
             'dlls/winemac.drv/keyboard.c': ('layout->layout_id == HIWORD(hkl)', 'lang = layout->lang;'),
@@ -130,6 +128,8 @@ class SourcePreparationTests(unittest.TestCase):
                     self.assertIn(line, added)
                 if source == 'dlls/winemac.drv/keyboard.c':
                     self.assertNotIn('MAKELONG(', added)
+        # A cached language would go stale when WM_INPUTLANGCHANGE replaces the layout.
+        self.assertNotIn('kbd_layout_lang', text)
 
 
 if __name__ == '__main__': unittest.main()
