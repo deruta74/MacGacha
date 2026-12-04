@@ -7,7 +7,7 @@ import LauncherCore
 /// and verified file copies stay in this prefix; no certificates are installed.
 /// Shares PrefixManager's lock so initialization and preparation cannot overlap.
 public struct LaunchPreparation: Sendable {
-    public static let provisioningRevision = 3
+    public static let provisioningRevision = 4
     private let paths: AppPaths
     private let runner: any ProcessRunner
     private let inspector: any ProcessInspector
@@ -15,7 +15,10 @@ public struct LaunchPreparation: Sendable {
     private let fileOps: any FileOps
     private let registryWaitTimeout: Duration
     private let timeoutWait: @Sendable (Duration) async throws -> Void
+    private let fontSourceDirectory: URL
+    private let log: EventLog
     private static let internetSettings = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
+    private static let maximumFontBytes = 16 << 20
 
     public init(paths: AppPaths, runner: any ProcessRunner, registryWaitTimeout: Duration = .seconds(60),
         inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil) {
@@ -25,10 +28,14 @@ public struct LaunchPreparation: Sendable {
     package init(paths: AppPaths, runner: any ProcessRunner, fileOps: any FileOps,
         registryWaitTimeout: Duration = .seconds(60),
         timeoutWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil) {
+        inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil,
+        fontSourceDirectory: URL = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental", isDirectory: true),
+        log: EventLog? = nil) {
         self.paths = paths; self.runner = runner; self.fileOps = fileOps; self.inspector = inspector
         self.serverProbe = WineServerProbe(root: wineServerRoot)
         self.registryWaitTimeout = registryWaitTimeout; self.timeoutWait = timeoutWait
+        self.fontSourceDirectory = fontSourceDirectory
+        self.log = log ?? EventLog(directory: paths.logs)
     }
 
     @discardableResult public func ensure(prefix: URL, wineBinary: URL, request: PreparationRequest) async throws -> PreparationOutcome {
@@ -71,6 +78,7 @@ public struct LaunchPreparation: Sendable {
         let environment = PrefixManager.preparationEnvironment(prefix: prefix)
         let needsProvisioning = (marker.provisioningRevision ?? 0) < Self.provisioningRevision
         if needsProvisioning {
+            try provisionFallbackFonts(in: prefixFS)
             try await run(binary, ["reg", "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
             for value in ["ProxyServer", "ProxyOverride"] {
                 try await run(binary, ["reg", "delete", Self.internetSettings, "/v", value, "/f"], environment, allowMissingValue: true)
@@ -145,6 +153,43 @@ public struct LaunchPreparation: Sendable {
             try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: SafeRelativePath("\(path)/.macgacha-prefix.pending"))
         }
         return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady)
+    }
+
+    private func provisionFallbackFonts(in prefix: ContainedFileSystem) throws {
+        for name in ["Arial.ttf", "Tahoma.ttf"] {
+            try Task.checkCancellation()
+            let shortName = name.lowercased()
+            let output = try SafeRelativePath("drive_c/windows/Fonts/\(shortName)")
+            if let existing = try prefix.itemType(at: output) {
+                guard existing == .regularFile else { throw LauncherError.unsafePath(output.description) }
+                // Keep both identical copies and fonts installed by the user.
+                continue
+            }
+
+            // Snapshot the bounded source separately so only source failures
+            // are optional. Unsafe destinations and failed publication still fail preparation.
+            let bytes: Data
+            do {
+                let source = try ContainedFileSystem(root: fontSourceDirectory).pinRoot()
+                let input = try SafeRelativePath(name)
+                guard let size = try source.size(at: input), size > 0, size <= Self.maximumFontBytes else {
+                    throw LauncherError.io("Fallback font is unavailable")
+                }
+                bytes = try source.readFile(at: input, maxBytes: Self.maximumFontBytes)
+                guard bytes.count == size else { throw LauncherError.io("Fallback font source changed") }
+            } catch {
+                if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled {
+                    throw LauncherError.cancelled
+                }
+                log.post(.warning, "launch", "Skipped unavailable Unity fallback font", metadata: ["font": shortName])
+                continue
+            }
+            var hash = StreamingHasher(.sha256)
+            hash.update(bytes)
+            try copyVerified(into: prefix, at: output, expected: (Int64(bytes.count), hash.finalize()), replacing: false) { temporary in
+                try prefix.writeAtomically(bytes, to: temporary)
+            }
+        }
     }
 
     private func applyStarRailFrameRate(_ request: PreparationRequest, binary: URL,
@@ -263,14 +308,25 @@ public struct LaunchPreparation: Sendable {
 
     private func copyVerified(_ source: ContainedFileSystem, at input: SafeRelativePath, into fs: ContainedFileSystem, at output: SafeRelativePath) throws {
         let expected = try fingerprint(source, at: input)
+        try copyVerified(into: fs, at: output, expected: expected, replacing: true) { temporary in
+            _ = try source.copyRegularFile(at: input, to: temporary, in: fs, maxBytes: expected.size)
+        }
+    }
+
+    private func copyVerified(into fs: ContainedFileSystem, at output: SafeRelativePath, expected: (size: Int64, digest: Digest),
+        replacing: Bool, stage: (SafeRelativePath) throws -> Void) throws {
         let parent = output.components.dropLast().joined(separator: "/")
         let temporary = try SafeRelativePath("\(parent)/.macgacha-prepare-\(UUID().uuidString)")
         defer { try? fs.removeFile(at: temporary) }
-        _ = try source.copyRegularFile(at: input, to: temporary, in: fs, maxBytes: expected.size)
+        try stage(temporary)
         let actual = try fingerprint(fs, at: temporary)
         guard actual.size == expected.size, actual.digest == expected.digest else { throw LauncherError.io("Launch preparation copy mismatch") }
         try fs.fullSync(at: temporary)
-        try fs.rename(from: temporary, to: output)
+        if replacing {
+            try fs.rename(from: temporary, to: output)
+        } else {
+            try fs.moveItem(at: temporary, to: output)
+        }
         let published = try fingerprint(fs, at: output)
         guard published.size == expected.size, published.digest == expected.digest else { throw LauncherError.io("Launch preparation publication mismatch") }
     }
