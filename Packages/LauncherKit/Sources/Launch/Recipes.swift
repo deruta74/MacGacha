@@ -29,7 +29,8 @@ public enum Recipes {
             hidden = ["\(data)/Plugins/crashreport.exe", "\(data)/Plugins/vulkan-1.dll"]
             wrapper = .steamShim; hosts = []; verified = ["9.1.0"]
         case .petitPlanet:
-            hidden = []
+            // The login captcha browser picks up the game's Vulkan loader and stays white.
+            hidden = ["\(data)/Plugins/x86_64/vulkan-1.dll", "\(data)/Plugins/x86/vulkan-1.dll"]
             wrapper = .steamShim; hosts = []; verified = []
         }
         return (game.id, LaunchRecipe(game: game.id, recipeVersion: 1,
