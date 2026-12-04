@@ -7914,6 +7914,21 @@
  }
  
  static HRESULT WINAPI media_object_Discontinuity(IMediaObject *iface, DWORD index)
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -78,9 +78,10 @@
+ {
+     DWORD cp;
+     int ret;
+-    HKL hkl = NtUserGetKeyboardLayout( 0 );
++    LANGID lang = NtUserCallNoParam( NtUserCallNoParam_GetKeyboardLayoutLang );
+ 
+-    ret = GetLocaleInfoW( LOWORD(hkl), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
++    ret = GetLocaleInfoW( lang,
++                          LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&cp, sizeof(cp) / sizeof(WCHAR) );
+     if (!ret) cp = CP_ACP;
+     return cp;
 --- a/dlls/win32u/d3dkmt.c
 +++ b/dlls/win32u/d3dkmt.c
 @@ -31,6 +31,7 @@
@@ -8354,6 +8369,40 @@
  }
  
  /***********************************************************************
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -1345,6 +1345,7 @@
+     loaderdrv_OpenGLInit,
+     /* thread management */
+     nulldrv_ThreadDetach,
++    NULL, /* pGetKeyboardLayoutLang */
+ };
+ 
+ const struct user_driver_funcs *user_driver = &lazy_load_driver;
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -1114,6 +1114,21 @@
+     return layout;
+ }
+ 
++LANGID get_keyboard_layout_lang( void )
++{
++    HKL layout = get_user_thread_info()->kbd_layout;
++    LANGID lang;
++
++    if (!layout) layout = get_locale_kbd_layout();
++
++    /* Wine keeps the user locale in the low word and the layout language in the high word.
++     * Custom ids (0xexxx/0xfxxx) carry no language, so ask the driver for the current one. */
++    if ((HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang &&
++        (lang = user_driver->pGetKeyboardLayoutLang( layout )))
++        return lang;
++    return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);
++}
++
+ /**********************************************************************
+  *	     NtUserGetKeyState    (win32u.@)
+  *
 --- a/dlls/win32u/message.c
 +++ b/dlls/win32u/message.c
 @@ -918,6 +918,9 @@
@@ -8402,6 +8451,30 @@
      }
  }
  
+@@ -4181,10 +4192,9 @@
+ static CPTABLEINFO *get_input_codepage( void )
+ {
+     const NLS_LOCALE_DATA *locale;
+-    HKL hkl = NtUserGetKeyboardLayout( 0 );
+     CPTABLEINFO *ret = NULL;
+ 
+-    locale = get_locale_data( LOWORD(hkl) );
++    locale = get_locale_data( get_keyboard_layout_lang() );
+     if (locale && locale->idefaultansicodepage != CP_UTF8)
+         ret = get_cptable( locale->idefaultansicodepage );
+     return ret ? ret : &ansi_cp;
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -7624,6 +7624,9 @@
+     case NtUserCallNoParam_GetTaskmanWindow:
+         return HandleToUlong( get_taskman_window() );
+ 
++    case NtUserCallNoParam_GetKeyboardLayoutLang:
++        return get_keyboard_layout_lang();
++
+     case NtUserCallNoParam_DisplayModeChanged:
+         display_mode_changed( FALSE );
+         return TRUE;
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
 @@ -3128,10 +3128,22 @@
@@ -8431,17 +8504,25 @@
  #endif
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
-@@ -55,6 +55,10 @@
-                                       const RECT *old_visible_rect, const RECT *valid_rects );
+@@ -56,6 +56,10 @@
  extern void register_window_surface( struct window_surface *old,
                                       struct window_surface *new );
-+
+ 
 +extern struct window_surface *create_shm_surface( HWND hwnd, HWND parent, const RECT *visible_rect,
 +                                                  struct window_surface *old_surface );
 +extern void process_surface_message( struct flush_shm_surface_params *params );
- 
++
  extern void window_surface_lock( struct window_surface *surface );
  extern void window_surface_unlock( struct window_surface *surface );
+ extern void window_surface_flush( struct window_surface *surface );
+@@ -100,6 +104,7 @@
+ extern HWND get_focus(void);
+ extern DWORD get_input_state(void);
+ extern DWORD get_last_input_time(void);
++extern LANGID get_keyboard_layout_lang(void);
+ extern BOOL get_async_keyboard_state( BYTE state[256] );
+ extern BOOL set_capture_window( HWND hwnd, UINT gui_flags, HWND *prev_ret );
+ extern BOOL set_foreground_window( HWND hwnd, BOOL mouse, BOOL force );
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
 @@ -2330,13 +2330,27 @@
@@ -12194,6 +12275,48 @@
          break;
      case WINDOW_DRAG_BEGIN:
          macdrv_window_drag_begin(hwnd, event);
+--- a/dlls/winemac.drv/gdi.c
++++ b/dlls/winemac.drv/gdi.c
+@@ -241,6 +241,7 @@
+     .pUpdateDisplayDevices = macdrv_UpdateDisplayDevices,
+     .pGetCursorPos = macdrv_GetCursorPos,
+     .pGetKeyboardLayoutList = macdrv_GetKeyboardLayoutList,
++    .pGetKeyboardLayoutLang = macdrv_GetKeyboardLayoutLang,
+     .pGetKeyNameText = macdrv_GetKeyNameText,
+     .pMapVirtualKeyEx = macdrv_MapVirtualKeyEx,
+     .pProcessEvents = macdrv_ProcessEvents,
+--- a/dlls/winemac.drv/keyboard.c
++++ b/dlls/winemac.drv/keyboard.c
+@@ -1149,8 +1149,29 @@
+     NtUserPostMessage( NULL, WM_WINE_IME_NOTIFY, IMN_WINE_SET_OPEN_STATUS, thread_data->ime_open );
+     return TRUE;
+ }
++
+ 
++LANGID macdrv_GetKeyboardLayoutLang(HKL hkl)
++{
++    struct layout *layout;
++    LANGID lang = 0;
+ 
++    /* An alias is assigned once. Disabled sources keep their entries. */
++    pthread_mutex_lock(&layout_list_mutex);
++    LIST_FOR_EACH_ENTRY(layout, &layout_list, struct layout, entry)
++    {
++        if (layout->layout_id == HIWORD(hkl))
++        {
++            lang = layout->lang;
++            break;
++        }
++    }
++    pthread_mutex_unlock(&layout_list_mutex);
++
++    return lang;
++}
++
++
+ /***********************************************************************
+  *              Beep (MACDRV.@)
+  */
 --- a/dlls/winemac.drv/macdrv.h
 +++ b/dlls/winemac.drv/macdrv.h
 @@ -84,6 +84,9 @@
@@ -12206,7 +12329,15 @@
  
  extern const char* debugstr_cf(CFTypeRef t);
  
-@@ -243,6 +246,9 @@
+@@ -171,6 +174,7 @@
+  */
+ #ifndef __OBJC__
+ extern BOOL macdrv_ActivateKeyboardLayout(HKL hkl, UINT flags);
++extern LANGID macdrv_GetKeyboardLayoutLang(HKL hkl);
+ extern void macdrv_Beep(void);
+ extern LONG macdrv_ChangeDisplaySettings(LPDEVMODEW displays, LPCWSTR primary_name, HWND hwnd, DWORD flags, LPVOID lpvoid);
+ extern LRESULT macdrv_ClipboardWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+@@ -243,6 +247,9 @@
      unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
      unsigned int        minimized : 1;          /* is window minimized? */
      unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
@@ -12216,7 +12347,7 @@
  };
  
  struct macdrv_client_surface
-@@ -273,6 +279,7 @@
+@@ -273,6 +280,7 @@
  extern void macdrv_window_maximize_requested(HWND hwnd);
  extern void macdrv_window_minimize_requested(HWND hwnd);
  extern void macdrv_window_did_unminimize(HWND hwnd);
@@ -13754,8 +13885,25 @@
      WM_WINE_FIRST_DRIVER_MSG = 0x80001000,  /* range of messages reserved for the USER driver */
      WM_WINE_CLIPCURSOR = 0x80001ff0, /* internal driver notification messages */
      WM_WINE_SETCURSOR,
+@@ -1076,6 +1086,7 @@
+     /* temporary exports */
+     NtUserExitingThread,
+     NtUserThreadDetach,
++    NtUserCallNoParam_GetKeyboardLayoutLang,
+ };
+ 
+ static inline HWND NtUserGetDesktopWindow(void)
 --- a/include/wine/gdi_driver.h
 +++ b/include/wine/gdi_driver.h
+@@ -224,7 +224,7 @@
+ };
+ 
+ /* increment this when you change the DC function table */
+-#define WINE_GDI_DRIVER_VERSION 110
++#define WINE_GDI_DRIVER_VERSION 111
+ 
+ #define GDI_PRIORITY_NULL_DRV        0  /* null driver */
+ #define GDI_PRIORITY_FONT_DRV      100  /* any font driver */
 @@ -312,7 +312,10 @@
  struct window_surface
  {
@@ -13768,6 +13916,15 @@
      LONG                               ref;   /* reference count */
      HWND                               hwnd;  /* window the surface was created for */
      RECT                               rect;  /* constant, no locking needed */
+@@ -449,6 +452,8 @@
+     UINT    (*pOpenGLInit)(UINT,const struct opengl_funcs *,const struct opengl_driver_funcs **);
+     /* thread management */
+     void    (*pThreadDetach)(void);
++    /* Optional language lookup for an aliased keyboard layout. Zero means unknown. */
++    LANGID  (*pGetKeyboardLayoutLang)(HKL);
+ };
+ 
+ W32KAPI void __wine_set_user_driver( const struct user_driver_funcs *funcs, UINT version );
 --- /dev/null
 +++ b/include/wine/msync.h
 @@ -0,0 +1,21 @@

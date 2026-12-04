@@ -96,5 +96,40 @@ class SourcePreparationTests(unittest.TestCase):
         self.assertIn('-    ret = TRUE; /* TODO: should be ctx->fOpen */', section)
         self.assertIn('+    ret = ctx->fOpen;', section)
 
+    def test_1122_input_code_page_follows_the_keyboard_layout(self):
+        inputs = ROOT / 'compat/wine'
+        lock = json.loads((inputs / 'source-runtime-11.22.lock.json').read_text())
+        compatibility = lock['compatibility']
+        patch = inputs / compatibility['patch']
+        manifest = inputs / compatibility['resultManifest']
+        self.assertEqual(build.sha(patch), compatibility['sha256'])
+        self.assertEqual(build.sha(manifest), compatibility['resultManifestSha256'])
+
+        expected = json.loads(manifest.read_text())
+        text = patch.read_text()
+        # Both ANSI converters ask the driver for the current alias's language, never a modified HKL or KLID.
+        for source, lines in {
+            'dlls/user32/message.c': ('NtUserCallNoParam( NtUserCallNoParam_GetKeyboardLayoutLang )',),
+            'dlls/win32u/message.c': ('locale = get_locale_data( get_keyboard_layout_lang() );',),
+            'dlls/win32u/sysparams.c': ('case NtUserCallNoParam_GetKeyboardLayoutLang:',
+                                       'return get_keyboard_layout_lang();'),
+            'include/ntuser.h': ('NtUserCallNoParam_GetKeyboardLayoutLang,',),
+            'dlls/win32u/input.c': ('(HIWORD(layout) & 0xe000) == 0xe000 && user_driver->pGetKeyboardLayoutLang',
+                                   '(lang = user_driver->pGetKeyboardLayoutLang( layout )))',
+                                   'return (HIWORD(layout) & 0x8000) ? LOWORD(layout) : HIWORD(layout);'),
+            'dlls/winemac.drv/gdi.c': ('.pGetKeyboardLayoutLang = macdrv_GetKeyboardLayoutLang,',),
+            'dlls/winemac.drv/keyboard.c': ('layout->layout_id == HIWORD(hkl)', 'lang = layout->lang;'),
+        }.items():
+            with self.subTest(source=source):
+                self.assertIn(source, expected)
+                section = text.split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
+                added = '\n'.join(line for line in section.splitlines() if line.startswith('+'))
+                for line in lines:
+                    self.assertIn(line, added)
+                if source == 'dlls/winemac.drv/keyboard.c':
+                    self.assertNotIn('MAKELONG(', added)
+        # A cached language would go stale when WM_INPUTLANGCHANGE replaces the layout.
+        self.assertNotIn('kbd_layout_lang', text)
+
 
 if __name__ == '__main__': unittest.main()

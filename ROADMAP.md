@@ -62,9 +62,10 @@ DXMT works for the three games in the table and remains available as an alternat
 
 ## In progress
 
-- **Mainland China editions (beta).** A region switch in Settings shows 原神, 崩坏：星穹铁道, 绝区零, 崩坏3 and 星布谷地 with their own installs, prefixes and settings. 崩坏3 installs through the same flows as the Global servers, and its launch is untested. 绝区零 installs from the miHoYo servers and reaches the login screen with our [Wine crypt32 fix](https://github.com/deruta74/MacGacha/releases/tag/crypt32-fix-wine-11.20-1). A tester logged in and played 原神 7.2 with D3DMetal. 崩坏：星穹铁道 still needs in-game testing, and login on 绝区零 hasn't been tested. Testers with mainland accounts are welcome. A prepared Wine compatibility fix passes ordinary keys through when the IME is closed; Chinese composition still needs live verification.
+- **Mainland China editions (beta).** A region switch in Settings shows 原神, 崩坏：星穹铁道, 绝区零, 崩坏3 and 星布谷地 with their own installs, prefixes and settings. 崩坏3 installs through the same flows as the Global servers, and its launch is untested. 绝区零 installs from the miHoYo servers and reaches the login screen with our [Wine crypt32 fix](https://github.com/deruta74/MacGacha/releases/tag/crypt32-fix-wine-11.20-1). A tester logged in and played 原神 7.2 with D3DMetal. 崩坏：星穹铁道 still needs in-game testing, and login on 绝区零 hasn't been tested. Testers with mainland accounts are welcome.
 - **Star Rail's in-game hotfix restart.** In the one test so far the game came back without its login window. Starting it again from MacGacha logged in normally.
 - **Release day with a pre-download**, which waits for the next game version to be tested end to end.
+- **Typing in other alphabets.** Russian, Arabic and other non-Latin keyboard layouts typed question marks or invisible letters in game text fields. A prepared Wine 11.22 update gives game text the keyboard layout's own code page and lets ordinary keys through when the Chinese input method is closed. MacGacha also copies Arial and Tahoma from macOS into each game's Wine prefix so games can draw these letters. Chinese, Japanese, Russian and Arabic typing work in the Genshin Impact chat with both changes. The Wine update ships separately as a dependency update.
 
 ## Next
 

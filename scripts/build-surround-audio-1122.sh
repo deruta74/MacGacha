@@ -8,13 +8,11 @@ export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
 inputs="$repo_root/compat/surround-audio/wine-11.22"
 shared_inputs="$repo_root/compat/surround-audio"
-runtime_inputs="$repo_root/compat/wine"
+runtime_inputs="$inputs/wine-runtime"
+runtime_lock="$runtime_inputs/source-runtime-11.22.lock.json"
 cache=${SURROUND_AUDIO_CACHE_DIR:-"$repo_root/.build/surround-audio/sources"}
-archive="$cache/wine-source.tar.xz"
-source_url=https://dl.winehq.org/wine/source/11.x/wine-11.22.tar.xz
-source_sha=f172e9c1be73e862057deae1f0e03ce95919986c5df8a18e1c0829c34863c9ee
 fail() { printf 'surround-audio: %s\n' "$*" >&2; exit 1; }
-[[ $# -ge 1 ]] || fail 'usage: build-surround-audio.sh OUTPUT [--fetch-only|--offline] [--verify]'
+[[ $# -ge 1 ]] || fail 'usage: build-surround-audio-1122.sh OUTPUT [--fetch-only|--offline] [--verify]'
 output=$1; shift
 mode=build; verify=0
 for option in "$@"; do
@@ -25,14 +23,15 @@ for option in "$@"; do
     esac
 done
 [[ "$mode" != --fetch-only || "$verify" == 0 ]] || fail '--verify requires build'
-python3 -I - "$repo_root" "$cache" "$mode" <<'FETCH'
+python3 -I "$repo_root/scripts/check-surround-audio-1122.py" --check-inputs
+python3 -I - "$repo_root" "$runtime_lock" "$cache" "$mode" <<'FETCH'
 import importlib.util, json, pathlib, sys
-root, cache = map(pathlib.Path, sys.argv[1:3])
+root, runtime_lock, cache = map(pathlib.Path, sys.argv[1:4])
 spec = importlib.util.spec_from_file_location('winebuild', root / 'scripts/build-wine.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
-lock = json.loads((root / 'compat/wine/source-runtime-11.22.lock.json').read_text())
+lock = json.loads(runtime_lock.read_text())
 names = {lock['sourceArchive'], lock['compatibility']['archive']}
-build.fetch({'inputs': [item for item in lock['inputs'] if item['name'] in names]}, cache, sys.argv[3] == '--offline')
+build.fetch({'inputs': [item for item in lock['inputs'] if item['name'] in names]}, cache, sys.argv[4] == '--offline')
 FETCH
 (cd "$inputs" && shasum -a 256 -c PATCHSUMS)
 [[ "$mode" != --fetch-only ]] || exit 0
@@ -64,13 +63,13 @@ output=$(cd "$output" && pwd -P)
 work=$(mktemp -d /tmp/macgacha-surround1122.XXXXXXXX)
 trap 'status=$?; if [[ -f "$work/build/config.log" ]]; then cp "$work/build/config.log" "$output/audit/config.log"; fi; rm -rf "$work"; exit "$status"' EXIT
 mkdir -p "$work/build"
-python3 -I - "$repo_root" "$cache" "$work" <<'SOURCE'
+python3 -I - "$repo_root" "$runtime_lock" "$cache" "$work" <<'SOURCE'
 import importlib.util, json, pathlib, shutil, sys
-root, cache, work = map(pathlib.Path, sys.argv[1:])
+root, runtime_lock, cache, work = map(pathlib.Path, sys.argv[1:])
 spec = importlib.util.spec_from_file_location('winebuild', root / 'scripts/build-wine.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
-lock = json.loads((root / 'compat/wine/source-runtime-11.22.lock.json').read_text())
-source = build.prepare_wine_source(lock, cache, work / 'prepared')
+lock = json.loads(runtime_lock.read_text())
+source = build.prepare_wine_source(lock, cache, work / 'prepared', inputs=runtime_lock.parent)
 shutil.move(str(source), str(work / 'wine-11.22'))
 SOURCE
 /usr/bin/patch --batch --fuzz=0 -d "$work/wine-11.22" -p1 < "$inputs/winecoreaudio-surround.patch" > "$output/audit/patch.log"
@@ -119,10 +118,12 @@ mkdir -p "$output/build-inputs/compat/surround-audio" "$output/build-inputs/comp
 mkdir -p "$output/build-inputs/compat/surround-audio/wine-11.22" "$output/build-inputs/compat/wine"
 cp "$inputs/winecoreaudio-surround.patch" "$inputs/PATCHSUMS" "$inputs/NOTICE.md" "$output/build-inputs/compat/surround-audio/wine-11.22/"
 cp "$shared_inputs/test-spatial.c" "$shared_inputs/load-probe.c" "$output/build-inputs/compat/surround-audio/"
-cp "$runtime_inputs/source-runtime-11.22.lock.json" "$runtime_inputs/wine-11.22-compat.patch" "$runtime_inputs/wine-11.22-compat-files.json" "$output/build-inputs/compat/wine/"
+cp "$runtime_lock" "$runtime_inputs/wine-11.22-compat.patch" "$runtime_inputs/wine-11.22-compat-files.json" "$output/build-inputs/compat/wine/"
 cp "$repo_root/compat/crypt32-fix/toolchain.lock" "$output/build-inputs/compat/crypt32-fix/"
 cp "$repo_root/compat/steam-shim/toolchain.lock" "$output/build-inputs/compat/steam-shim/"
-for script in build-surround-audio-1122.sh check-surround-audio-1122.py build-wine.py install-steam-shim-toolchain.py check-steam-shim-toolchain.py; do
+# Corresponding source keeps the original standalone scripts and archive layout.
+cp "$inputs/archive-scripts/build-surround-audio-1122.sh" "$inputs/archive-scripts/check-surround-audio-1122.py" "$output/build-inputs/scripts/"
+for script in build-wine.py install-steam-shim-toolchain.py check-steam-shim-toolchain.py; do
     cp "$repo_root/scripts/$script" "$output/build-inputs/scripts/"
 done
 cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$output/build-inputs/"

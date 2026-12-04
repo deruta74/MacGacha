@@ -7,9 +7,10 @@ Component `surround-audio-wine-11.22-1` supports only
 checksums and scopes are retained unchanged. Installing a module never enables
 the per-game Surround preference.
 
-The source is reconstructed from the official Wine 11.22 archive and the exact
-compatibility delta in `../../wine/source-runtime-11.22.lock.json`. The separate
-audio patch modifies only the Unix CoreAudio driver. Its two shared spatial
+The source is reconstructed from the official Wine 11.22 archive and the frozen
+lock, compatibility patch and result manifest in `wine-runtime/` from commit
+`fc3110e`. The build never reads the moving runtime inputs in `compat/wine/`.
+The separate audio patch modifies only the Unix CoreAudio driver. Its two shared spatial
 headers are unchanged from the 11.20 patch. The port retains Wine 11.22's stock
 mixer and late stock output start outside the spatial path, and disposes spatial
 resources on both failed initialization and stream release. The native harness
@@ -34,7 +35,11 @@ MACGACHA_SURROUND_AUDIO_1122_BUILD=/tmp/surround-1122-a swift test --package-pat
 The cache contains `wine-source.tar.xz` and
 `wine-11.20-build-support.tar.gz`, authenticated by the source lock. The ZIP
 contains the module, LGPL text, notices, module checksum and exact patch/build
-inputs. Corresponding source delivery also requires both original archives.
+inputs. It keeps the original input paths under `build-inputs/compat/wine/`
+and embeds the original standalone build and checker scripts from
+`archive-scripts/` under `build-inputs/scripts/`. This preserves the published
+ZIP checksum even though the repository entry points now use the frozen inputs.
+Corresponding source delivery also requires both original archives.
 The manual-only `surround-audio-1122.yml` attaches those inputs to a draft,
 without publishing it. It was not dispatched during local qualification.
 
