@@ -100,7 +100,7 @@ public struct SessionLog: Sendable {
         fields["recipe"] = header["recipe"] ?? game
         fields["recipeVersion"] = header["recipeVersion"] ?? recipe.map { String($0.recipeVersion) } ?? "unknown"
         let verified = recipe?.isVerified(build: header["gameBuild"] ?? "", settings: launchSettings,
-            runtimeBundleID: header["runtimeBundle"]) == true
+            runtimeBundleID: header["runtimeProfile"] ?? header["runtimeBundle"]) == true
             && fields["recipeVersion"] == recipe.map { String($0.recipeVersion) }
         fields["buildVerification"] = verified ? "verified build" : "unverified build"
         let timestamp = ISO8601DateFormatter(); timestamp.timeZone = timeZone
