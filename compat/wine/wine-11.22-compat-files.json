@@ -21,6 +21,7 @@
   "dlls/amd_fidelityfx_upscaler_dx12/unixlib.h": "72157cfd43e8f23938b5d2ac5d439db3796757e90a9118ea918e7d796bc6a158",
   "dlls/dinput/joystick_hid.c": "334db9bdd61c1ee7f3ca3003595de3ac9f0e9f27bd7655ad458c387cc245483a",
   "dlls/hidclass.sys/pnp.c": "3874a5b3817224889fc2e8519bac5aeeb0ee137537e5f12ed5dc52e9d9217190",
+  "dlls/imm32/ime.c": "aab27b87d28e39d7c849e81e97587af2a003ebc6f44faf652bd19fe681083c75",
   "dlls/mfreadwrite/reader.c": "812e0e70186a6bf9594f39c2e4ae096b631dea96f1d5dbcd2435503b356293e3",
   "dlls/mfreadwrite/writer.c": "7ce6c6496c4064eae3b75450f400135375091bf6066a3e71b66710e6d34b53ec",
   "dlls/ntdll/Makefile.in": "12889b0ed677a6f619196e6c366e46e16aef2d213325353e9cccba0c7216eb81",
