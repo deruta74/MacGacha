@@ -6,6 +6,7 @@ from pathlib import Path
 import argparse
 import re
 import subprocess
+import sys
 import tempfile
 
 
@@ -15,6 +16,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--wine-1122', action='store_true')
     args = parser.parse_args()
+    if args.wine_1122:
+        build = (repository / "scripts/build-surround-audio-1122.sh").read_text()
+        if 'compat/wine/source-runtime-11.22.lock.json' in build or '"$repo_root/compat/wine"' in build:
+            raise ValueError("Surround 11.22 must not read the live Wine inputs")
+        subprocess.run([sys.executable, "-I", str(repository / "scripts/check-surround-audio-1122.py"),
+                        "--check-inputs"], check=True, timeout=60)
     patch = (inputs / ("wine-11.22/winecoreaudio-surround.patch" if args.wine_1122 else "winecoreaudio-surround.patch")).read_text()
     with tempfile.TemporaryDirectory(prefix="macgacha-surround-tests-") as temporary:
         scratch = Path(temporary)
