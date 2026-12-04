@@ -9,14 +9,20 @@ on:
         type: choice
         options: ['11.22', '11.20']
         default: '11.22'
+      release_version:
+        description: MacGacha Wine version of the qualified build
+        type: choice
+        options: ['1.1', '1.0']
+        default: '1.1'
       prepare_draft_release:
-        description: Attach the selected verified Wine 1.0 and complete sources to a draft prerelease
+        description: Attach the selected verified Wine version and complete sources to a draft prerelease
         type: boolean
         default: false
 permissions:
   contents: read
 env:
   WINE_VERSION: ${{ inputs.wine_version || '11.22' }}
+  RELEASE_VERSION: ${{ inputs.release_version || '1.1' }}
   WINE_SOURCE_LOCK: ${{ inputs.wine_version == '11.20' && 'compat/wine/source-runtime.lock.json' || 'compat/wine/source-runtime-11.22.lock.json' }}
 jobs:
   build:
@@ -70,20 +76,20 @@ jobs:
             ${{ runner.temp }}/deps-a/receipt.json
           if-no-files-found: error
           retention-days: 14
-      - name: Prepare verified Wine 1.0 release assets
+      - name: Prepare verified Wine release assets
         if: inputs.prepare_draft_release
-        run: python3 -I scripts/prepare-wine-release.py "$RUNNER_TEMP/wine-final-a" "$RUNNER_TEMP/wine-release" --release "wine-${WINE_VERSION}-macgacha-1.0"
+        run: python3 -I scripts/prepare-wine-release.py "$RUNNER_TEMP/wine-final-a" "$RUNNER_TEMP/wine-release" --release "wine-${WINE_VERSION}-macgacha-${RELEASE_VERSION}"
       - name: Attach binary and complete sources to a draft prerelease
         if: inputs.prepare_draft_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="wine-${WINE_VERSION}-macgacha-1.0"
+          tag="wine-${WINE_VERSION}-macgacha-${RELEASE_VERSION}"
           notes=compat/wine/SOURCE-NOTICE.md
           if [[ "$WINE_VERSION" == 11.22 ]]; then notes=compat/wine/SOURCE-NOTICE-11.22.md; fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --prerelease --latest=false --title "MacGacha Wine ${WINE_VERSION} — Version 1.0" --target "$GITHUB_SHA" --notes-file "$notes"
+            gh release create "$tag" --draft --prerelease --latest=false --title "MacGacha Wine ${WINE_VERSION} — Version ${RELEASE_VERSION}" --target "$GITHUB_SHA" --notes-file "$notes"
           fi
           [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]] || {
             echo 'Refusing to change a published release' >&2

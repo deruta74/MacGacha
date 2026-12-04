@@ -17,6 +17,11 @@ class WineReleaseTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('release', ROOT / 'scripts/prepare-wine-release.py')
         release = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(release)
+        # Every qualified release keeps its own archive digest. A later build never replaces an earlier one.
+        self.assertEqual(release.QUALIFIED_RELEASES['wine-11.22-macgacha-1.0'],
+                         '4daf157d0438c014ce3d9175cdf846f36ddc7f2b3514d4180ff3602b31591423')
+        self.assertEqual(release.QUALIFIED_RELEASES['wine-11.22-macgacha-1.1'],
+                         '7f94d744e0337aff77041d844dbc58af50727166fc303dc6b3f8330e7171e21e')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); candidate = root / 'candidate'; candidate.mkdir()
             runtime = candidate / 'wine'; (runtime / 'bin').mkdir(parents=True)

@@ -263,3 +263,21 @@ Release binaries. The local catalog signature and the embedded test public
 key were verified without launching the prepared app. The full test log is
 `/tmp/macgacha-debug-archives-verified.log`, with strict-pool events in
 `/tmp/debug-archives-strict.jsonl`.
+
+## Wine 11.22 version 1.1
+
+Version 1.1 adds the keyboard input fixes to the Wine 11.22 compatibility
+delta: a closed Chinese IME no longer swallows ordinary keys, ANSI `WM_CHAR`
+uses the active layout's language, and a second macOS layout of the same
+language asks the driver for its language. The manual Wine workflow built two
+independent SDK/Wine pairs offline from the same locks, produced identical
+finalized archives, and passed the candidate probe and the IOSurface queue
+check.
+
+Release identity: `wine-11.22-macgacha-1.1`.
+SHA-256: `7f94d744e0337aff77041d844dbc58af50727166fc303dc6b3f8330e7171e21e`.
+The build receipt label stays `11.22-macgacha1-preview1`. Version 1.0 keeps
+its own digest and is never relabeled. Before catalog integration, the
+keyboard changes were tested live in Global Genshin Impact with modules from
+the same source: Russian, Arabic, Chinese and Japanese typing, and both
+Russian macOS layouts.
