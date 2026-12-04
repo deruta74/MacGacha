@@ -66,6 +66,9 @@ import TestSupport
         })
         #expect(recipe.verifiedBuilds.isEmpty && !recipe.isVerified(build: "1.0.0"))
         #expect(recipe.wrapper == .steamShim && !recipe.supportsDirectX12 && !recipe.timeoutFix)
+        #expect(recipe.hidden.map(\.description) == [
+            "PetitPlanet_Data/Plugins/x86_64/vulkan-1.dll", "PetitPlanet_Data/Plugins/x86/vulkan-1.dll",
+        ])
         let settings = LaunchSettings.defaults(for: id)
         let shim = URL(fileURLWithPath: "/shim")
         let value = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: URL(fileURLWithPath: "/game"),
@@ -76,7 +79,7 @@ import TestSupport
         #expect(value.preparation.windowsVersion == .win11 && value.preparation.steamShim == shim)
         #expect(value.copyIfPresent.first?.source.description == "HoYoKProtect.sys")
         #expect(value.copyIfPresent.first?.toSystem32 == "HoYoKProtect.sys")
-        #expect(value.blockedHosts.isEmpty && value.hidden.isEmpty)
+        #expect(value.blockedHosts.isEmpty && value.hidden == recipe.hidden)
         #expect(value.requiredComponents == [.steamShim])
         #expect(value.preparation.starRailFrameRate == nil && !value.preparation.wpfSoftwareRendering)
         #expect(!value.preparation.crypt32Native && value.fpsInjector == nil)
