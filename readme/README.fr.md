@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.4.2](https://github.com/deruta74/MacGacha/releases/tag/v0.4.2) est disponible.** Cette version ajoute P'tite Planète, le bouton **Installer ensuite** pour mettre plusieurs jeux en file d’attente et le pré-téléchargement pour Zenless Zone Zero. Le menu de jeu est plus court. Vous utilisez déjà la version 0.3.1 ou une version ultérieure ? MacGacha se met à jour automatiquement. Vous avez remarqué un problème ? [Signalez-le](#feedback).
+> ✨ **[MacGacha 0.4.3](https://github.com/deruta74/MacGacha/releases/tag/v0.4.3) est disponible.** Honkai Impact 3rd arrive dans la région Mainland China, MacGacha prévient lorsque /etc/hosts redirige les serveurs des jeux, ajoute des polices pour écrire dans d’autres alphabets et corrige le captcha de connexion de P'tite Planète. Vous utilisez déjà la version 0.3.1 ou une version ultérieure ? MacGacha se met à jour automatiquement. Vous avez remarqué un problème ? [Signalez-le](#feedback).
 
 Un lanceur macOS natif pour **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** et **P'tite Planète** sur Apple Silicon. Il installe, met à jour et vérifie les jeux depuis les serveurs officiels de HoYoverse, gère les environnements Wine / DXMT / D3DMetal et lance chaque jeu en un clic.
 
