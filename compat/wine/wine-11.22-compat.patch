@@ -4693,6 +4693,17 @@
              free( fdo->child_pdos );
              IoDetachDevice( fdo->base.hid.NextDeviceObject );
              IoDeleteDevice( device );
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -560,7 +560,7 @@ BOOL WINAPI ImeProcessKey( HIMC himc, UINT vkey, LPARAM lparam, BYTE *state )
+     if (!is_ime_hkl( GetKeyboardLayout( 0 ) )) return FALSE;
+ 
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+-    ret = TRUE; /* TODO: should be ctx->fOpen */
++    ret = ctx->fOpen;
+     switch (LOWORD(vkey))
+     {
+         case VK_SHIFT:
 --- a/dlls/mfreadwrite/reader.c
 +++ b/dlls/mfreadwrite/reader.c
 @@ -89,7 +89,6 @@

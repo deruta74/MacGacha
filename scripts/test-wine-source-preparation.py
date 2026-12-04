@@ -79,5 +79,22 @@ class SourcePreparationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 build.prepare_wine_source(lock, cache, root / 'work', inputs)
 
+    def test_1122_ime_delta_honors_open_status_and_is_bound(self):
+        inputs = ROOT / 'compat/wine'
+        lock = json.loads((inputs / 'source-runtime-11.22.lock.json').read_text())
+        compatibility = lock['compatibility']
+        patch = inputs / compatibility['patch']
+        manifest = inputs / compatibility['resultManifest']
+        self.assertEqual(build.sha(patch), compatibility['sha256'])
+        self.assertEqual(build.sha(manifest), compatibility['resultManifestSha256'])
+
+        expected = json.loads(manifest.read_text())
+        source = 'dlls/imm32/ime.c'
+        self.assertIn(source, expected)
+        text = patch.read_text()
+        section = text.split(f'--- a/{source}\n', 1)[1].split('\n--- a/', 1)[0]
+        self.assertIn('-    ret = TRUE; /* TODO: should be ctx->fOpen */', section)
+        self.assertIn('+    ret = ctx->fOpen;', section)
+
 
 if __name__ == '__main__': unittest.main()

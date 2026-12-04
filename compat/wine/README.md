@@ -39,6 +39,15 @@ evidence only. The probe additionally requires system TLS trust anchors and
 actual decoding of the synthetic two-frame H.264/MP4 fixture. These checks
 do not establish long-session gameplay, every codec or source-license review.
 
+## Wine 11.22 IME input fix
+
+The compatibility delta changes `dlls/imm32/ime.c` so `ImeProcessKey` returns
+`ctx->fOpen` instead of always consuming keys for a Chinese keyboard layout.
+Wine's upstream source marks the old `TRUE` result as a TODO for this check.
+A local binary-equivalent A/B restored ordinary English key messages in
+Petit Planet CN without changing the game or its prefix. Chinese composition
+and the full rebuilt runtime still require live qualification.
+
 ## Retained preview3 donor path
 
 The standalone candidate builds Wine 11.20 from the pinned fork with the
