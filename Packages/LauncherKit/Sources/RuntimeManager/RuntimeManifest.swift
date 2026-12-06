@@ -19,7 +19,7 @@ public enum ComponentKind: String, Codable, Sendable, CaseIterable {
 }
 
 public enum SourceMode: String, Codable, Sendable {
-    case download, importFromGPTK = "import"
+    case download, patchedDownload, importFromGPTK = "import"
 }
 
 public enum ArchiveFormat: String, Codable, Sendable {
@@ -56,6 +56,37 @@ public struct ComponentLicense: Codable, Sendable {
     }
 }
 
+/// A second, independently verified archive applied to a pristine D3DMetal download.
+public struct RuntimePatchArchive: Codable, Sendable {
+    public let url: URL
+    public let size: Int64
+    public let installedSize: Int64
+    public let sha256: Digest
+    public let archive: ArchiveFormat
+    public let helperSha256: Digest
+
+    public init(url: URL, size: Int64, installedSize: Int64, sha256: Digest,
+        archive: ArchiveFormat, helperSha256: Digest) throws {
+        try validateRuntimeURL(url)
+        guard (1...(16 << 30)).contains(size), (0...(64 << 30)).contains(installedSize) else {
+            throw LauncherError.io("Invalid patch archive size")
+        }
+        guard sha256.algorithm == .sha256, helperSha256.algorithm == .sha256 else {
+            throw LauncherError.io("Patch archive digests must use SHA-256")
+        }
+        self.url = url; self.size = size; self.installedSize = installedSize
+        self.sha256 = sha256; self.archive = archive; self.helperSha256 = helperSha256
+    }
+
+    private enum CodingKeys: String, CodingKey { case url, size, installedSize, sha256, archive, helperSha256 }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(url: c.decode(URL.self, forKey: .url), size: c.decode(Int64.self, forKey: .size),
+            installedSize: c.decode(Int64.self, forKey: .installedSize), sha256: c.decode(Digest.self, forKey: .sha256),
+            archive: c.decode(ArchiveFormat.self, forKey: .archive), helperSha256: c.decode(Digest.self, forKey: .helperSha256))
+    }
+}
+
 public struct RuntimeComponent: Codable, Sendable, Identifiable {
     public let id: SafeIdentifier
     public let kind: ComponentKind
@@ -66,6 +97,7 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
     public let installedSize: Int64?
     public let sha256: Digest?
     public let archive: ArchiveFormat?
+    public let patch: RuntimePatchArchive?
     public let license: ComponentLicense
     public let consent: ConsentKind?
     public let rootPath: SafeRelativePath?
@@ -74,7 +106,7 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
 
     public init(id: SafeIdentifier, kind: ComponentKind, version: SafeIdentifier, sourceMode: SourceMode,
         url: URL? = nil, size: Int64? = nil, installedSize: Int64? = nil, sha256: Digest? = nil,
-        archive: ArchiveFormat? = nil, license: ComponentLicense, consent: ConsentKind? = nil,
+        archive: ArchiveFormat? = nil, patch: RuntimePatchArchive? = nil, license: ComponentLicense, consent: ConsentKind? = nil,
         rootPath: SafeRelativePath? = nil, wineBinary: SafeRelativePath? = nil, overlay: [RuntimeOverlay] = []) throws {
         guard id.rawValue == "\(kind.idPrefix)-\(version.rawValue)" else {
             throw LauncherError.io("Runtime component ID must be <kind>-<version>")
@@ -90,10 +122,16 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
         guard sha256.map({ $0.algorithm == .sha256 }) ?? true else {
             throw LauncherError.io("Runtime digest must use SHA-256")
         }
-        if sourceMode == .download {
+        if sourceMode == .download || sourceMode == .patchedDownload {
             guard url != nil, size != nil, installedSize != nil, sha256 != nil, archive != nil else {
                 throw LauncherError.io("Download runtime is missing URL, sizes, SHA-256 or archive format")
             }
+        }
+        guard sourceMode != .patchedDownload || patch != nil else {
+            throw LauncherError.io("Patched runtime is missing its patch archive")
+        }
+        guard patch == nil || (kind == .d3dmetal && sourceMode == .patchedDownload) else {
+            throw LauncherError.io("Patch archive requires patched D3DMetal download")
         }
         guard kind != .d3dmetal || consent == .appleGPTK else {
             throw LauncherError.consentRequired(kind.rawValue)
@@ -113,6 +151,7 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
         self.installedSize = installedSize
         self.sha256 = sha256
         self.archive = archive
+        self.patch = patch
         self.license = license
         guard overlay.count <= 16, kind == .dxmt || overlay.isEmpty,
             kind == .wine || kind == .d3dmetal || wineBinary == nil else {
@@ -124,7 +163,7 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, version, sourceMode, url, size, installedSize, sha256, archive, license, consent, rootPath, wineBinary, overlay
+        case id, kind, version, sourceMode, url, size, installedSize, sha256, archive, patch, license, consent, rootPath, wineBinary, overlay
     }
 
     public init(from decoder: any Decoder) throws {
@@ -133,7 +172,8 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
             version: c.decode(SafeIdentifier.self, forKey: .version), sourceMode: c.decode(SourceMode.self, forKey: .sourceMode),
             url: c.decodeIfPresent(URL.self, forKey: .url), size: c.decodeIfPresent(Int64.self, forKey: .size),
             installedSize: c.decodeIfPresent(Int64.self, forKey: .installedSize), sha256: c.decodeIfPresent(Digest.self, forKey: .sha256),
-            archive: c.decodeIfPresent(ArchiveFormat.self, forKey: .archive), license: c.decode(ComponentLicense.self, forKey: .license),
+            archive: c.decodeIfPresent(ArchiveFormat.self, forKey: .archive),
+            patch: c.decodeIfPresent(RuntimePatchArchive.self, forKey: .patch), license: c.decode(ComponentLicense.self, forKey: .license),
             consent: c.decodeIfPresent(ConsentKind.self, forKey: .consent),
             rootPath: c.decodeIfPresent(SafeRelativePath.self, forKey: .rootPath),
             wineBinary: c.decodeIfPresent(SafeRelativePath.self, forKey: .wineBinary),

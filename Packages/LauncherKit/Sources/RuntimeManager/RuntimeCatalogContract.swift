@@ -23,8 +23,10 @@ struct RuntimeCatalogContract: Sendable {
         }
         for component in catalog.manifest.components {
             guard component.url.map({ $0.scheme?.lowercased() == "https" }) ?? true,
+                component.patch.map({ $0.url.scheme?.lowercased() == "https" }) ?? true,
                 component.license.url.scheme?.lowercased() == "https",
-                baseline.manifest.components.contains(where: { compatibleLayout(component, $0) }) else {
+                baseline.manifest.components.contains(where: { compatibleLayout(component, $0) }),
+                component.patch.map({ $0.helperSha256 == D3DMetalLocalPatch.trustedHelper }) ?? true else {
                 throw catalogError("Unsupported component layout or URL")
             }
         }
@@ -172,7 +174,10 @@ struct RuntimeCatalogContract: Sendable {
     }
 
     private func compatibleLayout(_ component: RuntimeComponent, _ compiled: RuntimeComponent) -> Bool {
-        component.kind == compiled.kind && component.sourceMode == compiled.sourceMode && component.consent == compiled.consent
+        component.kind == compiled.kind
+            && (component.sourceMode == compiled.sourceMode
+                || (component.kind == .d3dmetal && component.sourceMode == .patchedDownload && compiled.sourceMode == .download))
+            && component.consent == compiled.consent
             && component.license.redistributable == compiled.license.redistributable
             && (component.rootPath == nil) == (compiled.rootPath == nil)
             && component.wineBinary == compiled.wineBinary

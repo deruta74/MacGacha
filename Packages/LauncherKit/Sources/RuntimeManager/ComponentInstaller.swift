@@ -141,7 +141,7 @@ fileprivate actor ComponentInstallSession {
                     throw LauncherError.consentRequired(component.id.rawValue)
                 }
                 switch component.sourceMode {
-                case .download:
+                case .download, .patchedDownload:
                     guard candidate == nil, fetcher != nil, extractor != nil else { throw LauncherError.io("Download requires HTTP and archive extraction") }
                 case .importFromGPTK:
                     guard component.kind == .d3dmetal, candidate != nil else { throw LauncherError.io("GPTK import requires a D3DMetal candidate") }
@@ -175,8 +175,14 @@ fileprivate actor ComponentInstallSession {
                 guard let fetcher else { throw LauncherError.io("Missing archive fetcher") }
                 guard let size = component.size, size > 0, let installedSize = component.installedSize,
                     let digest = component.sha256, let url = component.url else { throw LauncherError.io("Invalid download component") }
-                let (required, overflow) = size.addingReportingOverflow(installedSize)
-                guard !overflow else { throw LauncherError.io("Runtime space budget overflow") }
+                let patch = component.patch
+                let amounts = [size, installedSize, patch?.size ?? 0, patch?.installedSize ?? 0,
+                    patch == nil ? 0 : installedSize]
+                let required = try amounts.reduce(Int64.zero) { subtotal, amount in
+                    let (sum, overflow) = subtotal.addingReportingOverflow(amount)
+                    guard !overflow else { throw LauncherError.io("Runtime space budget overflow") }
+                    return sum
+                }
                 // Existing installs already occupy the volume's used space. Never delete them
                 // to meet this check; they stay intact until the directory swap.
                 let available = try disk.availableBytes(at: store.paths.runtimes)
@@ -193,15 +199,23 @@ fileprivate actor ComponentInstallSession {
                     var hasher = StreamingHasher(.sha256); hasher.update(Data(component.id.rawValue.utf8))
                     id = "runtime-" + hasher.finalize().hex
                 }
-                let plan = InstallPlan(id: try SafeIdentifier(id), objects: [object.id: object], files: [
-                    FileTask(path: file, size: size, digest: digest,
-                        extents: [Extent(source: .chunk(id: object.id), fileOffset: 0, length: size, digest: digest)])
-                ])
+                var objects = [object.id: object]
+                var files = [FileTask(path: file, size: size, digest: digest,
+                    extents: [Extent(source: .chunk(id: object.id), fileOffset: 0, length: size, digest: digest)])]
+                if let patch {
+                    let patchObject = ChunkObject(id: "patch", urls: [patch.url], transferSize: patch.size,
+                        transferDigest: patch.sha256, decodedSize: patch.size, decodedDigest: patch.sha256, codec: .identity)
+                    objects[patchObject.id] = patchObject
+                    files.append(FileTask(path: try SafeRelativePath("patch-archive"), size: patch.size,
+                        digest: patch.sha256, extents: [Extent(source: .chunk(id: patchObject.id),
+                            fileOffset: 0, length: patch.size, digest: patch.sha256)]))
+                }
+                let plan = InstallPlan(id: try SafeIdentifier(id), objects: objects, files: files)
                 let root = try fs.directoryURL(at: downloads)
                 let archiveFetcher: ChunkFetcher
                 #if DEBUG
                 archiveFetcher = try debugArchiveDirectory.flatMap {
-                    try DebugRuntimeArchiveClient.fetcher(directory: $0, archiveURL: url)
+                    try DebugRuntimeArchiveClient.fetcher(directory: $0, archiveURLs: [url] + (patch.map { [$0.url] } ?? []))
                 } ?? fetcher
                 #else
                 archiveFetcher = fetcher
@@ -241,6 +255,15 @@ fileprivate actor ComponentInstallSession {
                     let archive = try SafeRelativePath("\(downloads)/archive")
                     try await extractor.extract(archive: archive, archiveFS: fs, archiveURL: archive.resolved(against: store.paths.root),
                         format: format, fs: fs, target: incoming, expandedLimit: installedSize, rootPath: component.rootPath)
+                    if let patch = component.patch {
+                        let patchArchive = try SafeRelativePath("\(downloads)/patch-archive")
+                        let patchFiles = try SafeRelativePath("\(downloads)/patch-files")
+                        try await extractor.extract(archive: patchArchive, archiveFS: fs,
+                            archiveURL: patchArchive.resolved(against: store.paths.root), format: patch.archive,
+                            fs: fs, target: patchFiles, expandedLimit: patch.installedSize, rootPath: nil)
+                        try await D3DMetalLocalPatch.apply(fs: fs, root: store.paths.root, incoming: incoming, patchFiles: patchFiles,
+                            output: try SafeRelativePath("\(downloads)/prepared"), patch: patch)
+                    }
                 }
                 if let binary = component.wineBinary {
                     guard try fs.itemType(at: SafeRelativePath("\(incoming)/\(binary)")) == .regularFile else {

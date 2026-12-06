@@ -44,7 +44,24 @@ import LauncherCore
         let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let service = RuntimeCatalogService(baseline: baseline)
         let catalog = try await service.accept(metadata: Data(contentsOf: root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json")))
-        #expect(catalog.catalog.revision == 5)
+        #expect(catalog.catalog.revision == 6)
         #expect(catalog.recommendedBundle(for: .d3dmetal)?.components.count == 2)
+    }
+    @Test func compiledD3DMetalProfileAcceptsOnlyPinnedSplitHelper() throws {
+        let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf:
+            root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json"))) as? [String: Any])
+        var manifest = try #require(object["manifest"] as? [String: Any])
+        var components = try #require(manifest["components"] as? [[String: Any]])
+        let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: JSONSerialization.data(withJSONObject: object))
+        try RuntimeCatalogContract(baseline).validate(catalog)
+        let index = try #require(components.firstIndex { $0["id"] as? String == "d3dmetal-4.0b3-macgacha-0.1.1" })
+        var component = components[index]
+        var patch = try #require(component["patch"] as? [String: Any])
+        patch["helperSha256"] = ["algorithm": "sha256", "hex": String(repeating: "b", count: 64)]
+        component["patch"] = patch; components[index] = component
+        manifest["components"] = components; object["manifest"] = manifest
+        let untrusted = try JSONDecoder().decode(RuntimeCatalog.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(throws: (any Error).self) { try RuntimeCatalogContract(baseline).validate(untrusted) }
     }
 }

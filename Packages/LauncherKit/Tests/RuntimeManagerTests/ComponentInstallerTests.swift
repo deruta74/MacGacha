@@ -32,6 +32,34 @@ func consentGateBlocksBeforeNetwork() async throws {
 }
 
 @Test
+func splitDownloadRequiresBothArchivesAndRefusesMissingHelper() async throws {
+    let temp = try TempDir(); let cdn = MockCDN()
+    let base = archiveTestData([ArchiveTestEntry("base", body: "pristine")], format: .tarGZ)
+    let patchBytes = archiveTestData([ArchiveTestEntry("other", body: "no helper")], format: .tarGZ)
+    func digest(_ data: Data) -> Digest {
+        var hasher = StreamingHasher(.sha256); hasher.update(data); return hasher.finalize()
+    }
+    let patch = try RuntimePatchArchive(url: URL(string: "https://fixtures.invalid/patch")!,
+        size: Int64(patchBytes.count), installedSize: 1024, sha256: digest(patchBytes), archive: .tarGZ,
+        helperSha256: digest(Data("expected helper".utf8)))
+    let component = try RuntimeComponent(id: SafeIdentifier("d3dmetal-1.0"), kind: .d3dmetal,
+        version: SafeIdentifier("1.0"), sourceMode: .patchedDownload,
+        url: URL(string: "https://fixtures.invalid/archive")!, size: Int64(base.count), installedSize: 1024,
+        sha256: digest(base), archive: .tarGZ, patch: patch,
+        license: ComponentLicense(name: "fixture", url: URL(string: "https://fixtures.invalid/license")!,
+            redistributable: false, termsRevision: "1"), consent: .appleGPTK)
+    let paths = AppPaths(root: temp.url)
+    try await ConsentStore(url: paths.consent, root: temp.url).accept(.appleGPTK, version: "1.0", termsRevision: "1")
+    cdn.serve("archive", data: base); cdn.serve("patch", data: patchBytes)
+    await #expect(throws: LauncherError.io("Patch helper is missing")) {
+        for try await _ in try makeInstaller(root: temp.url, cdn: cdn).install(component) { }
+    }
+    #expect(cdn.requestLog.count == 2)
+    #expect(try RuntimeStore(paths: paths).installed().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: paths.runtimes.appendingPathComponent(".downloads/d3dmetal-1.0").path))
+}
+
+@Test
 func installsTarGzComponentAndCompletesOnlyAfterPublish() async throws {
     let temp = try TempDir(); let fixture = try TempDir(); let cdn = MockCDN()
     try FileManager.default.createDirectory(at: fixture.url.appendingPathComponent("bin"), withIntermediateDirectories: true)

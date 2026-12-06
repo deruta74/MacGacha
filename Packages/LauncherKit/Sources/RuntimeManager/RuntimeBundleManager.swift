@@ -309,7 +309,7 @@ public struct RuntimeBundleManager: Sendable {
             try store.sweepStaging(holding: pins, deleting: { try $0.removeItem(at: $1) })
             for c in components {
                 if try componentRecord(c) == nil {
-                    guard c.sourceMode == .download else {
+                    guard c.sourceMode == .download || c.sourceMode == .patchedDownload else {
                         throw LauncherError.io("Install the base Wine bundle before importing D3DMetal")
                     }
                     for try await event in installer.install(c, lease: lease, pins: pins) {
@@ -349,7 +349,8 @@ public struct RuntimeBundleManager: Sendable {
                 if bundle.backend == .d3dmetal, components.count == 2,
                     let component = components.first(where: { $0.kind == .d3dmetal }) {
                     let root = try RuntimeJSONFile.relativePath(store.installURL(for: component), root: store.paths.root)
-                    graphics = try RuntimeTree(fs: fs, root: root, allowingExternalHardLinks: true, including: D3DMetalGraphics.paths)
+                    graphics = try RuntimeTree(fs: fs, root: root, allowingExternalHardLinks: true,
+                        including: D3DMetalGraphics.paths(for: component))
                     guard try fs.itemType(at: SafeRelativePath("\(winePath)/bin/wine.real")) == .regularFile else {
                         throw LauncherError.io("Wine real loader is missing")
                     }
