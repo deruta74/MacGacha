@@ -156,6 +156,9 @@ public enum LaunchResolver {
         switch settings.backend {
         case .d3dmetal:
             environment["WINEESYNC"] = "1"
+            if definition?.family == .petitPlanet {
+                environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] = "1"
+            }
             if let limit = settings.frameLimit { environment["D3DM_MAX_FPS"] = String(limit) }
         case .dxmt:
             environment["WINEMSYNC"] = "1"

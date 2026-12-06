@@ -19,6 +19,19 @@ private func resolve(_ game: String, settings: LaunchSettings? = nil, components
         componentRoots: components, baseEnvironment: base)
 }
 
+@Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
+func nativeDisplayRoutingOnlyForPetitPlanetOnD3DMetal(backend: RuntimeBackend) throws {
+    for game in GameDefinition.all {
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.backend = backend
+        settings.compatibilityPatches = false
+        let launch = try resolve(game.id, settings: settings,
+            base: ["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING": "inherited"])
+        let expected: String? = game.family == .petitPlanet && backend == .d3dmetal ? "1" : nil
+        #expect(launch.environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] == expected)
+    }
+}
+
 @Test(arguments: [RuntimeBackend.dxmt, .d3dmetal], [false, true])
 func metalHUDEnvironmentIsExplicitForEveryEdition(backend: RuntimeBackend, enabled: Bool) throws {
     for game in GameDefinition.all.map(\.id) {
