@@ -15,7 +15,9 @@ import zipfile
 REPOSITORY = Path(__file__).resolve().parents[1]
 FROZEN_INPUTS = REPOSITORY / 'compat/surround-audio/wine-11.22'
 WINE_LOCK = 'source-runtime-11.22.lock.json'
-ARCHIVE_SCRIPTS = ('build-surround-audio-1122.sh', 'check-surround-audio-1122.py')
+ARCHIVE_SCRIPTS = ('build-surround-audio-1122.sh', 'check-surround-audio-1122.py', 'build-wine.py')
+# The source helper embedded in the pinned ZIP. It must never change.
+BUILD_WINE_SHA256 = '48b0a619a3d851991e402ef25cda4df5b1d43d674e15cde2dc93eaebb1008d09'
 
 NTDLL_SYMBOLS = (
     'NtAllocateVirtualMemory NtClose NtDelayExecution NtFreeVirtualMemory '
@@ -50,6 +52,8 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit('usage: check-surround-audio-1122.py OUTPUT | --check-inputs')
     wine_files = frozen_wine_files()
+    if hashlib.sha256((FROZEN_INPUTS / 'archive-scripts/build-wine.py').read_bytes()).hexdigest() != BUILD_WINE_SHA256:
+        raise ValueError('Frozen build-wine.py checksum mismatch')
     if sys.argv[1] == '--check-inputs':
         print('Frozen Wine patch and result manifest match the source lock')
         return
