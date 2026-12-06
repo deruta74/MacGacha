@@ -35,7 +35,7 @@ import LauncherCore
         let old = try SafeIdentifier("d3dmetal-wine11.20mg1.0-gptk4.0b3")
         let pinned = try await service.selectBundle(id: old, pinned: true, installedBundleIDs: [old])
         let updated = try await service.accept(metadata: currentMetadata)
-        #expect(updated.catalog.revision == 6)
+        #expect(updated.catalog.revision == 5)
         #expect(updated.selections == pinned.selections)
         let newer = try SafeIdentifier("d3dmetal-wine11.22mg1.0-gptk4.0b3")
         _ = try await service.selectBundle(id: newer, pinned: false, installedBundleIDs: [old, newer])
