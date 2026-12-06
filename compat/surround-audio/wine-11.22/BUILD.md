@@ -9,7 +9,8 @@ the per-game Surround preference.
 
 The source is reconstructed from the official Wine 11.22 archive and the frozen
 lock, compatibility patch and result manifest in `wine-runtime/` from commit
-`fc3110e`. The build never reads the moving runtime inputs in `compat/wine/`.
+`fc3110e`. Wine runtime builds moved to the MacGacha/Wine repository. This build keeps its own
+frozen copy of `build-wine.py` in `archive-scripts/` and never reads the live Wine inputs.
 The separate audio patch modifies only the Unix CoreAudio driver. Its two shared spatial
 headers are unchanged from the 11.20 patch. The port retains Wine 11.22's stock
 mixer and late stock output start outside the spatial path, and disposes spatial

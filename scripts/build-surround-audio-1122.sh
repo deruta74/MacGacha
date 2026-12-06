@@ -27,7 +27,7 @@ python3 -I "$repo_root/scripts/check-surround-audio-1122.py" --check-inputs
 python3 -I - "$repo_root" "$runtime_lock" "$cache" "$mode" <<'FETCH'
 import importlib.util, json, pathlib, sys
 root, runtime_lock, cache = map(pathlib.Path, sys.argv[1:4])
-spec = importlib.util.spec_from_file_location('winebuild', root / 'scripts/build-wine.py')
+spec = importlib.util.spec_from_file_location('winebuild', root / 'compat/surround-audio/wine-11.22/archive-scripts/build-wine.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 lock = json.loads(runtime_lock.read_text())
 names = {lock['sourceArchive'], lock['compatibility']['archive']}
@@ -66,7 +66,7 @@ mkdir -p "$work/build"
 python3 -I - "$repo_root" "$runtime_lock" "$cache" "$work" <<'SOURCE'
 import importlib.util, json, pathlib, shutil, sys
 root, runtime_lock, cache, work = map(pathlib.Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location('winebuild', root / 'scripts/build-wine.py')
+spec = importlib.util.spec_from_file_location('winebuild', root / 'compat/surround-audio/wine-11.22/archive-scripts/build-wine.py')
 build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
 lock = json.loads(runtime_lock.read_text())
 source = build.prepare_wine_source(lock, cache, work / 'prepared', inputs=runtime_lock.parent)
@@ -123,7 +123,9 @@ cp "$repo_root/compat/crypt32-fix/toolchain.lock" "$output/build-inputs/compat/c
 cp "$repo_root/compat/steam-shim/toolchain.lock" "$output/build-inputs/compat/steam-shim/"
 # Corresponding source keeps the original standalone scripts and archive layout.
 cp "$inputs/archive-scripts/build-surround-audio-1122.sh" "$inputs/archive-scripts/check-surround-audio-1122.py" "$output/build-inputs/scripts/"
-for script in build-wine.py install-steam-shim-toolchain.py check-steam-shim-toolchain.py; do
+# The pinned ZIP contains this exact frozen copy. Wine runtime builds live in MacGacha/Wine.
+cp "$inputs/archive-scripts/build-wine.py" "$output/build-inputs/scripts/"
+for script in install-steam-shim-toolchain.py check-steam-shim-toolchain.py; do
     cp "$repo_root/scripts/$script" "$output/build-inputs/scripts/"
 done
 cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$output/build-inputs/"

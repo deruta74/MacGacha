@@ -63,7 +63,7 @@ class CatalogPublicationTests(unittest.TestCase):
                 self.assertEqual(sum(call[1] == "upload" for call in calls), int(race))
 
     def test_immutable_release_assets_cannot_be_replaced(self):
-        for name in ["crypt32-fix.yml", "surround-audio.yml", "wine.yml"]:
+        for name in ["crypt32-fix.yml", "surround-audio.yml", "surround-audio-1122.yml"]:
             self.assertNotIn("--clobber", (ROOT / ".github/workflows" / name).read_text())
         channel = (ROOT / ".github/workflows/runtime-catalog.yml").read_text()
         replacements = [line.strip() for line in channel.splitlines() if "--clobber" in line]

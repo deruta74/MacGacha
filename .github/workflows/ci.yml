@@ -39,13 +39,6 @@ jobs:
           python3 -I scripts/test-surround-audio.py
           python3 -I scripts/test-surround-audio.py --wine-1122
 
-      - name: Check Wine packaging contracts
-        run: |
-          python3 -I scripts/test-wine-build.py
-          python3 -I scripts/test-wine-dependencies.py
-          python3 -I scripts/test-wine-dependency-build.py
-          python3 -I scripts/test-finalize-source-wine.py
-
       - name: Validate runtime catalog publication
         run: |
           python3 -I scripts/test-runtime-catalog.py
