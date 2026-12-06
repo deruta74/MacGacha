@@ -9,6 +9,11 @@ public struct RuntimeCatalogFetcher: Sendable {
     public static let url = URL(string: "https://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json")!
     public static let byteLimit = 1 << 20
     public static let signatureURL = URL(string: url.absoluteString + ".sig")!
+    /// If the repository moves to the MacGacha organization, GitHub redirects the
+    /// published URL there. Accept exactly the same channel assets at that path.
+    static let redirectPaths: Set<String> = Set(["deruta74/MacGacha", "MacGacha/MacGacha"].flatMap { repository in
+        ["runtime-catalog.json", "runtime-catalog.json.sig"].map { "/\(repository)/releases/download/runtime-catalog-v1/\($0)" }
+    })
     private let client: any HTTPClient
     private let timeout: Duration
     public init(client: any HTTPClient, timeout: Duration = .seconds(20)) {
@@ -18,7 +23,7 @@ public struct RuntimeCatalogFetcher: Sendable {
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
             url.port == nil || url.port == 443, url.fragment == nil else { return false }
         switch url.host?.lowercased() {
-        case "github.com": return url.path == Self.url.path || url.path == Self.signatureURL.path
+        case "github.com": return redirectPaths.contains(url.path)
         case "release-assets.githubusercontent.com": return true
         default: return false
         }

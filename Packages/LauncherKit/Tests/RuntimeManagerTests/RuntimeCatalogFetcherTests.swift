@@ -21,8 +21,14 @@ import DownloadEngine
     @Test func redirectPolicyRestrictsMetadataOrigin() throws {
         #expect(RuntimeCatalogFetcher.allows(RuntimeCatalogFetcher.url))
         #expect(RuntimeCatalogFetcher.allows(URL(string: "https://release-assets.githubusercontent.com/asset")!))
+        #expect(RuntimeCatalogFetcher.allows(RuntimeCatalogFetcher.signatureURL))
+        for name in ["runtime-catalog.json", "runtime-catalog.json.sig"] {
+            #expect(RuntimeCatalogFetcher.allows(URL(string: "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v1/\(name)")!))
+        }
         for value in ["http://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json",
             "https://github.com/other/repository/releases/download/catalog.json",
+            "https://github.com/MacGacha/Wine/releases/download/runtime-catalog-v1/runtime-catalog.json",
+            "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v2/runtime-catalog.json",
             "https://github.com.evil.example/asset", "https://user@release-assets.githubusercontent.com/asset",
             "https://release-assets.githubusercontent.com:8443/asset"] {
             #expect(!RuntimeCatalogFetcher.allows(URL(string: value)!))
