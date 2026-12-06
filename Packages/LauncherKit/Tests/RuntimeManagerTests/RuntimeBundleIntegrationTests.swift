@@ -9,6 +9,41 @@ import TestSupport
 
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MACGACHA_RUNTIME_FIXTURES"] != nil))
 struct RuntimeBundleIntegrationTests {
+    @Test(.timeLimit(.minutes(10)))
+    func splitReleaseAssemblesWithWineAndCreatesD3D11Device() async throws {
+        guard let path = ProcessInfo.processInfo.environment["MACGACHA_SPLIT_RELEASE_DIR"] else { return }
+        let fixtures = URL(fileURLWithPath: path, isDirectory: true)
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: Data(contentsOf:
+            repository.appendingPathComponent("RuntimeCatalog/runtime-catalog.json")))
+        let bundle = try #require(catalog.manifest.bundles.first {
+            $0.id == catalog.recommendedBundles[.d3dmetal]
+        })
+        let temp = try TempDir(); let paths = AppPaths(root: temp.url)
+        let store = RuntimeStore(paths: paths)
+        let consent = ConsentStore(url: paths.consent, root: paths.root)
+        let graphics = try #require(catalog.manifest.components.first { $0.id.rawValue == "d3dmetal-4.0b3-macgacha-0.1.1" })
+        try await consent.accept(.appleGPTK, version: graphics.version.rawValue, termsRevision: graphics.license.termsRevision)
+        let runner = SystemProcessRunner()
+        let installer = ComponentInstaller(store: store, consent: consent,
+            fetcher: ChunkFetcher(http: RuntimeFixtureHTTP(root: fixtures), retry: RetryPolicy(maxAttempts: 1), sleeper: InstantSleeper()),
+            extractor: ArchiveExtractor(runner: runner), disk: SystemDiskSpaceProbe())
+        let manager = RuntimeBundleManager(manifest: catalog.manifest, store: store, consent: consent, installer: installer, runner: runner)
+        let runtime = try await manager.install(bundle)
+        let version = try await runner.run(runtime.wineBinary, arguments: ["--version"], environment: [:], currentDirectory: nil)
+        #expect(version.exitCode == 0)
+        let prefix = try await PrefixManager(paths: paths, runner: runner).createPrefix(game: "split-probe", bundle: runtime)
+        let environment = ["WINEPREFIX": prefix.path, "WINEDEBUG": "-all",
+            "WINEDLLOVERRIDES": "winemenubuilder.exe=d;mscoree=d;mshtml=d"]
+        let probe = try await runner.run(runtime.wineBinary, arguments: [fixtures.appendingPathComponent("d3d11probe.exe").path],
+            environment: environment, currentDirectory: nil)
+        #expect(probe.exitCode == 0)
+        #expect(String(decoding: probe.stdout, as: UTF8.self).contains("feature_level=0xb000"))
+        _ = try await runner.run(runtime.root.appendingPathComponent("bin/wineserver"), arguments: ["-k"],
+            environment: environment, currentDirectory: nil)
+    }
+
     @Test(.timeLimit(.minutes(10)), arguments: ["dxmt", "d3dmetal"])
     func pinnedBundleCreatesD3D11Device(backend: String) async throws {
         let fixtures = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MACGACHA_RUNTIME_FIXTURES"]))
