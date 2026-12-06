@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 5,
+  "revision": 6,
   "clientContract": "macgacha-runtime-v1",
   "manifest": {
     "schemaVersion": 3,
@@ -354,6 +354,43 @@
           "termsRevision": "LGPL-2.1"
         },
         "wineBinary": "bin/wine"
+      },
+      {
+        "id": "d3dmetal-4.0b3-macgacha-0.1.1",
+        "kind": "d3dmetal",
+        "version": "4.0b3-macgacha-0.1.1",
+        "sourceMode": "patchedDownload",
+        "url": "https://github.com/MacGacha/D3DMetal/releases/download/d3dmetal-v0.1.1/D3DMetal-4.0b3-pristine.tar.xz",
+        "size": 307066524,
+        "installedSize": 2147483648,
+        "sha256": {
+          "algorithm": "sha256",
+          "hex": "1facd71f7cb62141fca639d2af738421d61cbaf6891b810fe6af6d136bac6d59"
+        },
+        "archive": "tar.xz",
+        "rootPath": "wine",
+        "license": {
+          "name": "Apple Game Porting Toolkit",
+          "url": "https://github.com/MacGacha/D3DMetal/releases/download/d3dmetal-v0.1.1/License.rtf",
+          "redistributable": false,
+          "termsRevision": "5abb2d059be217663b00e8fd37e14411d374e11d17e3b744eebd49b8d17118c8"
+        },
+        "wineBinary": "bin/wine",
+        "consent": "appleGPTK",
+        "patch": {
+          "url": "https://github.com/MacGacha/D3DMetal/releases/download/d3dmetal-v0.1.1/D3DMetal-4.0b3-local-patch.tar.gz",
+          "size": 165843,
+          "installedSize": 1048576,
+          "sha256": {
+            "algorithm": "sha256",
+            "hex": "5e3da115229e4e13bd4b2d7d3b01f7ddb62760e6154ada8735b1e2dd12779cd4"
+          },
+          "archive": "tar.gz",
+          "helperSha256": {
+            "algorithm": "sha256",
+            "hex": "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9"
+          }
+        }
       }
     ],
     "bundles": [
@@ -454,6 +491,17 @@
           "d3dmetal-4.0b3"
         ],
         "environment": {}
+      },
+      {
+        "id": "d3dmetal-wine11.22mg1.1-gptk4.0b3-macgacha0.1.1",
+        "displayName": "D3DMetal",
+        "summary": "MacGacha Wine 11.22 · Apple D3DMetal 4.0 beta 3 · local patch",
+        "backend": "d3dmetal",
+        "components": [
+          "wine-11.22-macgacha-1.1",
+          "d3dmetal-4.0b3-macgacha-0.1.1"
+        ],
+        "environment": {}
       }
     ]
   },
@@ -492,6 +540,10 @@
     },
     {
       "bundleID": "d3dmetal-wine11.22mg1.1-gptk4.0b3",
+      "profileID": "d3dmetal-wine11.22mg1.0-gptk4.0b3"
+    },
+    {
+      "bundleID": "d3dmetal-wine11.22mg1.1-gptk4.0b3-macgacha0.1.1",
       "profileID": "d3dmetal-wine11.22mg1.0-gptk4.0b3"
     }
   ],
@@ -561,7 +613,7 @@
   ],
   "recommendedBundles": {
     "dxmt": "dxmt-wine11.22mg1.1-dxmt0.80",
-    "d3dmetal": "d3dmetal-wine11.22mg1.1-gptk4.0b3"
+    "d3dmetal": "d3dmetal-wine11.22mg1.1-gptk4.0b3-macgacha0.1.1"
   },
   "recommendedHelpers": {
     "jadeite": "jadeite-4.1.0",
