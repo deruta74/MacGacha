@@ -21,6 +21,49 @@ import TestSupport
     }
 
     #if DEBUG
+    @Test(.timeLimit(.minutes(10)))
+    func splitReleaseInstallsAndPatchesLocally() async throws {
+        guard let directoryPath = ProcessInfo.processInfo.environment["MACGACHA_SPLIT_RELEASE_DIR"] else { return }
+        let root = try TempDir()
+        let directory = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        let baseName = "D3DMetal-4.0b3-pristine.tar.xz"
+        let patchName = "D3DMetal-4.0b3-local-patch.tar.gz"
+        let base = directory.appendingPathComponent(baseName)
+        let patchArchive = directory.appendingPathComponent(patchName)
+        let baseSize = try #require((try FileManager.default.attributesOfItem(atPath: base.path)[.size] as? NSNumber)?.int64Value)
+        let patchSize = try #require((try FileManager.default.attributesOfItem(atPath: patchArchive.path)[.size] as? NSNumber)?.int64Value)
+        let patch = try RuntimePatchArchive(url: URL(string: "https://fixtures.invalid/\(patchName)")!,
+            size: patchSize, installedSize: 1 << 20,
+            sha256: Digest(algorithm: .sha256, hex: "5e3da115229e4e13bd4b2d7d3b01f7ddb62760e6154ada8735b1e2dd12779cd4"),
+            archive: .tarGZ, helperSha256: D3DMetalLocalPatch.trustedHelper)
+        let component = try RuntimeComponent(id: SafeIdentifier("d3dmetal-4.0b3-macgacha-0.1.2"), kind: .d3dmetal,
+            version: SafeIdentifier("4.0b3-macgacha-0.1.2"), sourceMode: .patchedDownload,
+            url: URL(string: "https://fixtures.invalid/\(baseName)")!, size: baseSize, installedSize: 2 << 30,
+            sha256: Digest(algorithm: .sha256, hex: "792d8d7948b9b9e4fad3c19893d181f42f646a2cc380d95f9a90572d2ef3d0ee"),
+            archive: .tarXZ, patch: patch,
+            license: ComponentLicense(name: "Apple Game Porting Toolkit", url: URL(string: "https://fixtures.invalid/License.rtf")!,
+                redistributable: false, termsRevision: "5abb2d059be217663b00e8fd37e14411d374e11d17e3b744eebd49b8d17118c8"),
+            consent: .appleGPTK, rootPath: SafeRelativePath("wine"), wineBinary: SafeRelativePath("bin/wine"))
+        let paths = AppPaths(root: root.url.appendingPathComponent("app"))
+        let consent = ConsentStore(url: paths.consent, root: paths.root)
+        try await consent.accept(.appleGPTK, version: component.version.rawValue, termsRevision: component.license.termsRevision)
+        let cdn = MockCDN()
+        let store = RuntimeStore(paths: paths)
+        let installer = ComponentInstaller(store: store, consent: consent,
+            fetcher: ChunkFetcher(http: cdn, retry: RetryPolicy(maxAttempts: 1), sleeper: InstantSleeper()),
+            extractor: ArchiveExtractor(runner: SystemProcessRunner()), disk: FixedDiskSpace(bytes: 10 << 30),
+            debugArchiveDirectory: directory)
+        var completed = false
+        for try await event in installer.install(component) { if event == .phase(.completed) { completed = true } }
+        #expect(completed)
+        #expect(cdn.requestLog.isEmpty)
+        let framework = store.installURL(for: component).appendingPathComponent("lib/external/D3DMetal.framework")
+        let verification = try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/codesign"),
+            arguments: ["--verify", "--deep", "--strict", framework.path], environment: [:], currentDirectory: nil)
+        #expect(verification.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: framework.appendingPathComponent("Versions/A/Resources/libD3DMetalSidecar.dylib").path))
+    }
+
     @Test(arguments: ["digest", "size"])
     func mismatchedLocalArchiveFailsWithoutNetworkFallback(mismatch: String) async throws {
         let f = try DebugArchiveFixture()

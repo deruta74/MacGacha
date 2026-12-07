@@ -56,7 +56,9 @@ def latest_previous(candidates):
 
 def compatible_layout(component, compiled):
     return (component["kind"] == compiled["kind"]
-            and component["sourceMode"] == compiled["sourceMode"]
+            and (component["sourceMode"] == compiled["sourceMode"]
+                 or component["kind"] == "d3dmetal" and component["sourceMode"] == "patchedDownload"
+                 and compiled["sourceMode"] == "download")
             and component.get("consent") == compiled.get("consent")
             and component["license"]["redistributable"] == compiled["license"]["redistributable"]
             and (component.get("rootPath") is None) == (compiled.get("rootPath") is None)
@@ -85,13 +87,27 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", version) is not None, "Unsafe version")
         require(component["id"] == PREFIX.get(kind, kind) + "-" + version, "Invalid component identity")
         require(https(component["license"]["url"]), "License URL must be HTTPS")
-        if component["sourceMode"] == "download":
+        if component["sourceMode"] in {"download", "patchedDownload"}:
             digest = component["sha256"]
             require(https(component["url"]) and digest["algorithm"] == "sha256"
                     and re.fullmatch(r"[0-9a-f]{64}", digest["hex"]) is not None, "Download must have HTTPS and SHA256")
             require(component["archive"] in {"zip", "tar.gz", "tar.xz"}, "Unsupported archive format")
             require(type(component["size"]) is int and 0 < component["size"] <= 16 << 30, "Invalid archive size")
             require(type(component["installedSize"]) is int and 0 <= component["installedSize"] <= 64 << 30, "Invalid installed size")
+        patch = component.get("patch")
+        require((patch is not None) == (kind == "d3dmetal" and component["sourceMode"] == "patchedDownload"),
+                "Patch archive requires patched D3DMetal download")
+        if patch is not None:
+            require(https(patch["url"]) and patch["sha256"]["algorithm"] == "sha256"
+                    and re.fullmatch(r"[0-9a-f]{64}", patch["sha256"]["hex"]) is not None,
+                    "Patch archive must have HTTPS and SHA256")
+            require(patch["archive"] in {"zip", "tar.gz", "tar.xz"}, "Unsupported patch archive format")
+            require(type(patch["size"]) is int and 0 < patch["size"] <= 16 << 30
+                    and type(patch["installedSize"]) is int and 0 <= patch["installedSize"] <= 64 << 30,
+                    "Invalid patch archive size")
+            require(patch["helperSha256"] == {"algorithm": "sha256",
+                    "hex": "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9"},
+                    "Unsupported D3DMetal patch helper")
     for identity, bundle in bundles.items():
         profile = bindings[identity]["profileID"]
         require(profile in baseline_bundles, "Unknown compiled compatibility profile")
@@ -160,9 +176,10 @@ def verify_assets(catalog, baseline, previous):
     known = {c["id"]: c for c in (previous["manifest"] if previous else baseline)["components"]}
     opener = urllib.request.build_opener(HTTPSRedirect())
     for component in catalog["manifest"]["components"]:
-        if component["sourceMode"] != "download" or known.get(component["id"]) == component: continue
+        if component["sourceMode"] not in {"download", "patchedDownload"} or known.get(component["id"]) == component: continue
         if component.get("consent"):
             verify_consent_asset(component)
+            if component.get("patch"): verify_consent_asset(component["patch"])
             print("Verified release descriptor", component["id"])
             continue
         digest, count, deadline = hashlib.sha256(), 0, time.monotonic() + 1200

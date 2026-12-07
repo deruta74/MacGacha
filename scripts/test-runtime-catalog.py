@@ -124,6 +124,17 @@ class CatalogPublicationTests(unittest.TestCase):
             mutate(component)
             with self.assertRaises(ValueError): module.validate(candidate, self.baseline)
 
+    def test_split_d3dmetal_patch_must_keep_https_and_compiled_helper(self):
+        source = next(c for c in self.catalog["manifest"]["components"] if c["sourceMode"] == "patchedDownload")
+        for field, value in [
+            ("url", "http://example.com/patch.tar.gz"),
+            ("helperSha256", {"algorithm": "sha256", "hex": "b" * 64}),
+        ]:
+            candidate = copy.deepcopy(self.catalog)
+            component = next(c for c in candidate["manifest"]["components"] if c["id"] == source["id"])
+            component["patch"][field] = value
+            with self.assertRaises(ValueError): module.validate(candidate, self.baseline)
+
     def test_history_cannot_be_dropped_or_binding_changed(self):
         for mutate in [lambda c: c["manifest"]["components"].pop(),
                        lambda c: c["helperBindings"][0].update(profileIDs=[])]:

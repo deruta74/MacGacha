@@ -35,7 +35,7 @@ import LauncherCore
         let old = try SafeIdentifier("d3dmetal-wine11.20mg1.0-gptk4.0b3")
         let pinned = try await service.selectBundle(id: old, pinned: true, installedBundleIDs: [old])
         let updated = try await service.accept(metadata: currentMetadata)
-        #expect(updated.catalog.revision == 5)
+        #expect(updated.catalog.revision == 6)
         #expect(updated.selections == pinned.selections)
         let newer = try SafeIdentifier("d3dmetal-wine11.22mg1.0-gptk4.0b3")
         _ = try await service.selectBundle(id: newer, pinned: false, installedBundleIDs: [old, newer])
@@ -51,7 +51,7 @@ import LauncherCore
         let service = try RuntimeCatalogService(baseline: baseline)
         let snapshot = try await service.accept(metadata: currentMetadata)
         let bundle = try #require(snapshot.recommendedBundle(for: backend))
-        #expect(bundle.components.contains(try SafeIdentifier("wine-11.22-macgacha-1.1")))
+        #expect(bundle.components.contains(try SafeIdentifier("wine-11.22-macgacha-1.2")))
         let profile = try #require(snapshot.profile(for: bundle.id))
         #expect(profile.rawValue == (backend == .d3dmetal ? SurroundAudio.wine1122BundleID : "dxmt-wine11.22mg1.0-dxmt0.80"))
         for kind in [ComponentKind.jadeite, .steamShim, .genshinFps] {

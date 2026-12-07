@@ -41,6 +41,34 @@ func loadsBundledShapeManifest() throws {
 }
 
 @Test
+func splitD3DMetalRequiresCompletePatchDescriptor() throws {
+    let patch: [String: Any] = [
+        "url": "https://github.com/MacGacha/D3DMetal/releases/download/v0.1.0/D3DMetalPatch.tar.gz",
+        "size": 100, "installedSize": 200, "archive": "tar.gz",
+        "sha256": ["algorithm": "sha256", "hex": String(repeating: "a", count: 64)],
+        "helperSha256": ["algorithm": "sha256", "hex": String(repeating: "b", count: 64)]
+    ]
+    let valid = try manifestFixtureData {
+        $0[2]["sourceMode"] = "patchedDownload"
+        $0[2]["patch"] = patch
+    }
+    let component = try #require(JSONDecoder().decode(RuntimeManifest.self, from: valid).components.last)
+    #expect(component.sourceMode == .patchedDownload)
+    #expect(component.patch?.size == 100)
+
+    let missing = try manifestFixtureData {
+        $0[2]["sourceMode"] = "patchedDownload"
+    }
+    #expect(throws: LauncherError.io("Patched runtime is missing its patch archive")) {
+        try JSONDecoder().decode(RuntimeManifest.self, from: missing)
+    }
+    let misplaced = try manifestFixtureData { $0[0]["patch"] = patch }
+    #expect(throws: LauncherError.io("Patch archive requires patched D3DMetal download")) {
+        try JSONDecoder().decode(RuntimeManifest.self, from: misplaced)
+    }
+}
+
+@Test
 func rejectsDownloadWithoutHash() throws {
     let data = try manifestFixtureData { $0[0].removeValue(forKey: "sha256") }
     #expect(throws: LauncherError.io("Download runtime is missing URL, sizes, SHA-256 or archive format")) { try JSONDecoder().decode(RuntimeManifest.self, from: data) }
