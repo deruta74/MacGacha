@@ -43,6 +43,20 @@ import TestSupport
         #expect(runner.calls == 0)
     }
 
+    @Test func successfulPatchWritesRuntimeMarker() async throws {
+        let root = try TempDir()
+        let f = try PatchFixture(root: root.url)
+        let runner = PatchRunner(.produce(root.url.appendingPathComponent("prepared/D3DMetal.framework")))
+        try await f.apply(runner)
+        // Helper plus framework signature verification.
+        #expect(runner.calls == 2)
+        let marker = root.url.appendingPathComponent("incoming/macgacha-d3dmetal-runtime.json")
+        let fields = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: marker))
+        #expect(fields["helperSha256"] == f.digest.hex)
+        #expect(fields["patchArchiveSha256"] == f.digest.hex)
+        #expect(!(try f.pristineMarkerSurvives()))
+    }
+
     @Test func hungHelperTimesOut() async throws {
         let root = try TempDir()
         let f = try PatchFixture(root: root.url)
@@ -97,7 +111,7 @@ private struct PatchFixture {
 }
 
 private final class PatchRunner: ProcessRunner, @unchecked Sendable {
-    enum Behavior { case exit(Int32), hang }
+    enum Behavior { case exit(Int32), produce(URL), hang }
     private let behavior: Behavior
     private let lock = NSLock()
     private var count = 0
@@ -110,6 +124,10 @@ private final class PatchRunner: ProcessRunner, @unchecked Sendable {
         lock.withLock { count += 1 }
         switch behavior {
         case .exit(let code): return ProcessResult(exitCode: code, stdout: Data(), stderr: Data())
+        case .produce(let framework):
+            try FileManager.default.createDirectory(at: framework, withIntermediateDirectories: true)
+            try Data("patched".utf8).write(to: framework.appendingPathComponent("marker"))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
         case .hang:
             // Returns only through cancellation by the timeout group.
             try await Task.sleep(for: .seconds(86_400))

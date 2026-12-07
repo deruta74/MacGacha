@@ -23,7 +23,7 @@ struct RuntimeBundleIntegrationTests {
         let temp = try TempDir(); let paths = AppPaths(root: temp.url)
         let store = RuntimeStore(paths: paths)
         let consent = ConsentStore(url: paths.consent, root: paths.root)
-        let graphics = try #require(catalog.manifest.components.first { $0.id.rawValue == "d3dmetal-4.0b3-macgacha-0.1.1" })
+        let graphics = try #require(catalog.manifest.components.first { $0.id.rawValue == "d3dmetal-4.0b3-macgacha-0.1.2" })
         try await consent.accept(.appleGPTK, version: graphics.version.rawValue, termsRevision: graphics.license.termsRevision)
         let runner = SystemProcessRunner()
         let installer = ComponentInstaller(store: store, consent: consent,

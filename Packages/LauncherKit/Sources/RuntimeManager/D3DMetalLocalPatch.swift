@@ -47,5 +47,20 @@ enum D3DMetalLocalPatch {
         try fs.removeItem(at: framework)
         try fs.moveItem(at: prepared, to: framework, allowingNonRegularSource: true)
         try await RuntimeBundleManager.verifyMetal(fs: fs, root: incoming, runner: runner)
+        // The pinned bin/wine enables its library paths, libd3dshared and FSR
+        // overrides only when this file exists. The split archive drops the old
+        // manifest with stale framework hashes, so record the local patch instead.
+        try fs.writeAtomically(runtimeMarker(patch: patch), to: SafeRelativePath("\(incoming)/\(runtimeMarkerName)"))
+    }
+
+    static let runtimeMarkerName = "macgacha-d3dmetal-runtime.json"
+
+    static func runtimeMarker(patch: RuntimePatchArchive) throws -> Data {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode([
+            "generator": "MacGacha local D3DMetal patch",
+            "patchArchiveSha256": patch.sha256.hex,
+            "helperSha256": patch.helperSha256.hex,
+        ])
     }
 }

@@ -55,7 +55,7 @@ import LauncherCore
         var components = try #require(manifest["components"] as? [[String: Any]])
         let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: JSONSerialization.data(withJSONObject: object))
         try RuntimeCatalogContract(baseline).validate(catalog)
-        let index = try #require(components.firstIndex { $0["id"] as? String == "d3dmetal-4.0b3-macgacha-0.1.1" })
+        let index = try #require(components.firstIndex { $0["id"] as? String == "d3dmetal-4.0b3-macgacha-0.1.2" })
         var component = components[index]
         var patch = try #require(component["patch"] as? [String: Any])
         patch["helperSha256"] = ["algorithm": "sha256", "hex": String(repeating: "b", count: 64)]

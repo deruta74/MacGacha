@@ -39,7 +39,7 @@
 - **游戏菜单新增。** **打开截图** 会打开游戏的截图文件夹。游戏设置中的 **重置 Wine 前缀…** 会在下次启动时重新创建前缀。右键点击程序坞中的 MacGacha 可直接启动已安装的游戏。
 - **游戏快捷方式。** 游戏菜单中的 **创建快捷方式** 会把带图标的游戏添加到“应用程序”。快捷方式通过 MacGacha 启动游戏而不打开启动器窗口，可在程序坞、启动台和聚焦搜索中使用，只有在游戏需要更新、设置或需要你处理时才会打开启动器。由于不打开窗口，游戏时 MacGacha 在后台占用的内存明显更少。游戏关闭后，MacGacha 也会退出。
 - **MacGacha Wine 11.22。** 我们自行从源代码构建 Wine 及其包含的所有库，推荐用于 DXMT 和 D3DMetal（[发布页](https://github.com/deruta74/MacGacha/releases/tag/wine-11.22-macgacha-1.0)附有完整源代码）。它包含 Wine 官方的 crypt32 修复，因此中国大陆服原神和绝区零不再需要我们的独立修复。[Wine 11.20](https://github.com/deruta74/MacGacha/releases/tag/wine-11.20-macgacha-1.0) 仍可用于回退。Wine 和图形层分别下载。D3DMetal 需要接受 Apple 条款或从你自己的 Game Porting Toolkit 导入。
-- **D3DMetal 4.0 beta 3，本地应用补丁。** MacGacha 从[我们的 D3DMetal 发布页](https://github.com/MacGacha/D3DMetal/releases/tag/d3dmetal-v0.1.1)分别下载未修改的 framework 和补丁，验证两个文件，并在接受 Apple 许可后于你的 Mac 上应用补丁并重新签名。旧版本仍可用于回退。
+- **D3DMetal 4.0 beta 3，本地应用补丁。** MacGacha 从[我们的 D3DMetal 发布页](https://github.com/MacGacha/D3DMetal/releases/tag/d3dmetal-v0.1.2)分别下载未修改的 framework 和补丁，验证两个文件，并在接受 Apple 许可后于你的 Mac 上应用补丁并重新签名。旧版本仍可用于回退。
 - **依赖项窗口。** 每个图形层都有“Wine 版本”列表，包含“自动”和所有兼容构建，可一键回退。MacGacha 下载的依赖项列表使用项目密钥签名。
 - **依赖项自动更新。** 默认开启，可在设置中切换。新的推荐版本会在后台安装到当前版本旁，等到没有游戏或下载运行时再切换。手动选择的版本保持不变。游戏使用新版本运行至少两分钟并正常退出后，旧版本才会被移除。如果你自行导入了 D3DMetal，Wine 仍会独立更新，而新版 D3DMetal 则会提供更新选项。切换到新的 Wine 构建会创建全新的 Wine 前缀，因此其中保存的设置（例如《崩坏：星穹铁道》保存的帧率）也会重置。
 - **一键配置。** 游戏需要运行环境时，“设置运行环境…”会根据该游戏的设置准确列出所需组件，并一次安装完成。仅当其中包含 D3DMetal 时，才会要求接受 Apple 条款。仍可在依赖项面板中手动选择版本。

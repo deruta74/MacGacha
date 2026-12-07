@@ -36,10 +36,10 @@ import TestSupport
             size: patchSize, installedSize: 1 << 20,
             sha256: Digest(algorithm: .sha256, hex: "5e3da115229e4e13bd4b2d7d3b01f7ddb62760e6154ada8735b1e2dd12779cd4"),
             archive: .tarGZ, helperSha256: D3DMetalLocalPatch.trustedHelper)
-        let component = try RuntimeComponent(id: SafeIdentifier("d3dmetal-4.0b3-macgacha-0.1.1"), kind: .d3dmetal,
-            version: SafeIdentifier("4.0b3-macgacha-0.1.1"), sourceMode: .patchedDownload,
+        let component = try RuntimeComponent(id: SafeIdentifier("d3dmetal-4.0b3-macgacha-0.1.2"), kind: .d3dmetal,
+            version: SafeIdentifier("4.0b3-macgacha-0.1.2"), sourceMode: .patchedDownload,
             url: URL(string: "https://fixtures.invalid/\(baseName)")!, size: baseSize, installedSize: 2 << 30,
-            sha256: Digest(algorithm: .sha256, hex: "1facd71f7cb62141fca639d2af738421d61cbaf6891b810fe6af6d136bac6d59"),
+            sha256: Digest(algorithm: .sha256, hex: "792d8d7948b9b9e4fad3c19893d181f42f646a2cc380d95f9a90572d2ef3d0ee"),
             archive: .tarXZ, patch: patch,
             license: ComponentLicense(name: "Apple Game Porting Toolkit", url: URL(string: "https://fixtures.invalid/License.rtf")!,
                 redistributable: false, termsRevision: "5abb2d059be217663b00e8fd37e14411d374e11d17e3b744eebd49b8d17118c8"),
