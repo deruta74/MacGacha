@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **Вийшла [MacGacha 0.4.3](https://github.com/deruta74/MacGacha/releases/tag/v0.4.3)**. У цьому випуску Honkai Impact 3rd з’явився в регіоні Mainland China, MacGacha попереджає, якщо /etc/hosts перенаправляє сервери ігор, додано шрифти для введення іншими абетками й виправлено капчу під час входу в Petit Planet. Уже користуєтеся версією 0.3.1 або новішою? MacGacha оновиться сама. Щось помітили? [Повідомте нам](#feedback).
+> ✨ **Вийшла [MacGacha 0.4.4](https://github.com/deruta74/MacGacha/releases/tag/v0.4.4)**. У цьому випуску D3DMetal встановлюється по-новому, з локальним патчем MacGacha, Petit Planet запускається не лише на головному дисплеї, а Wine 11.22 отримав оновлення. Уже користуєтеся версією 0.3.1 або новішою? MacGacha оновиться сама. Щось помітили? [Повідомте нам](#feedback).
 
 Нативний лаунчер **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** і **Petit Planet** для macOS на Apple Silicon. Він установлює, оновлює та перевіряє ігри з офіційних серверів HoYoverse, керує середовищами Wine / DXMT / D3DMetal і запускає кожну гру одним натисканням.
 
