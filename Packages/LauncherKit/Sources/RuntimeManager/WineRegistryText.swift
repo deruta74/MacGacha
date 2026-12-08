@@ -11,6 +11,11 @@ struct WineRegistryValue: Equatable, Sendable {
 enum WineRegistryText {
     enum ParseError: Error {
         case invalidHeader
+        case canonicallyEquivalentKeyPath
+    }
+
+    enum ImportError: Error {
+        case unrepresentableKeyPath
     }
 
     private typealias Scalars = Substring.UnicodeScalarView
@@ -22,12 +27,20 @@ enum WineRegistryText {
             throw ParseError.invalidHeader
         }
         var result: [String: [WineRegistryValue]] = [:]
+        var seenKeys: Set<String> = []
         var key: String?
         while var line = nextLine(&lines) {
             skipSpaces(&line)
             if line.first == "[" {
                 line.removeFirst()
                 key = readName(&line, endingAt: "]")
+                if let key {
+                    // Swift equates canonical spellings that Wine stores as distinct keys.
+                    let seen = seenKeys.insert(key)
+                    guard seen.inserted || seen.memberAfterInsert.unicodeScalars.elementsEqual(key.unicodeScalars) else {
+                        throw ParseError.canonicallyEquivalentKeyPath
+                    }
+                }
             } else if let key, let value = readValue(&line, lines: &lines, limit: maxValueBytes) {
                 result[key, default: []].append(value)
             }
@@ -35,13 +48,15 @@ enum WineRegistryText {
         return result
     }
 
-    static func importFile(_ values: [String: [WineRegistryValue]]) -> Data {
+    static func importFile(_ values: [String: [WineRegistryValue]]) throws -> Data {
         var file = Data([0xff, 0xfe])
         file.append(utf16LE("Windows Registry Editor Version 5.00\r\n\r\n".utf16))
         for key in values.keys.sorted() {
             // Regedit has no escape syntax for a NUL or physical line break in a key header.
-            guard !key.unicodeScalars.contains(where: { $0 == "\0" || $0 == "\r" || $0 == "\n" }),
-                  let entries = values[key], !entries.isEmpty else { continue }
+            guard !key.unicodeScalars.contains(where: { $0 == "\0" || CharacterSet.newlines.contains($0) }) else {
+                throw ImportError.unrepresentableKeyPath
+            }
+            guard let entries = values[key], !entries.isEmpty else { continue }
             let path = key.isEmpty ? "HKEY_CURRENT_USER" : "HKEY_CURRENT_USER\\\(key)"
             file.append(utf16LE("[\(path)]\r\n".utf16))
             for value in entries where !value.name.unicodeScalars.contains("\0") {
@@ -104,8 +119,19 @@ enum WineRegistryText {
                   consume("):", in: &line) else { return nil }
             type = code
         }
-        guard let data = readHexBytes(&line, lines: &lines, limit: limit),
-              type != 4 || data.count == 4 else { return nil }
+        guard var data = readHexBytes(&line, lines: &lines, limit: limit) else { return nil }
+        switch type {
+        case 1, 2, 7:
+            guard data.count.isMultiple(of: 2) else { return nil }
+            // Match the UTF-16 terminator Regedit adds on import without exceeding the byte budget.
+            if !data.suffix(2).elementsEqual([0, 0]) {
+                guard limit - data.count >= 2 else { return nil }
+                data.append(contentsOf: [0, 0])
+            }
+        case 4:
+            guard data.count == 4 else { return nil }
+        default: break
+        }
         return WineRegistryValue(name: name, type: type, data: data)
     }
 

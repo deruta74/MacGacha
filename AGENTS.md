@@ -60,7 +60,7 @@ App data lives in `~/Library/Application Support/MacGacha/`: `Games/`, `Runtimes
 
 The opt-in Sophon test `MACGACHA_LIVE_HI3=1` checks Windows delivery for all five Global Honkai Impact 3rd servers and for the separate Mainland China edition by publisher game ID. It validates both full manifests per edition, the absence of separate voice categories and the chunk-update configuration. The Global probe also checks distinct `pkg_area_name` digests. Optional `MACGACHA_HI3_ADOPT_EVIDENCE` reads the bounded Europe & Americas area marker from an existing installation. On 2026-11-25 all five servers installed, launched 9.1.0 to the in-game resource download and uninstalled on Wine 11.22 D3DMetal, and Europe & Americas also on DXMT. Gameplay was verified on Europe & Americas D3DMetal.
 
-`RuntimeManager/WineRegistryText` decodes Wine `user.reg` text with a caller-supplied per-value byte limit and writes UTF-16LE REGEDIT5 data. It does not read or modify prefixes. Registry format tests use only synthetic data.
+`RuntimeManager/WineRegistryText` decodes Wine `user.reg` text with a caller-supplied per-value byte limit that includes UTF-16 string terminators. It rejects distinct key paths that Swift would merge as canonically equivalent. Its UTF-16LE REGEDIT5 writer throws on key paths containing line breaks or NUL. It does not read or modify prefixes. Registry format tests use only synthetic data.
 
 ## Build and test
 

@@ -40,6 +40,42 @@ import Testing
         #expect(parsed == [key: [value("布😀", 1, [65, 0, 10, 0, 13, 0, 9, 0, 0, 0, 61, 216, 66, 222, 0, 0])]])
     }
 
+    @Test(arguments: [true, false])
+    func rejectsCanonicallyEquivalentSectionPaths(firstSectionHasValue: Bool) {
+        let text = [
+            header,
+            "[Software\\\\é]",
+            firstSectionHasValue ? "@=hex:01" : "",
+            "[Software\\\\e\u{301}]",
+            "@=hex:02",
+        ].joined(separator: "\n")
+        #expect(throws: WineRegistryText.ParseError.canonicallyEquivalentKeyPath) {
+            _ = try WineRegistryText.parse(text, maxValueBytes: 16)
+        }
+    }
+
+    @Test(arguments: [UInt32(1), 2, 7])
+    func normalizesHexStringsWithinTheByteLimit(type: UInt32) throws {
+        let text = [
+            header,
+            "[Software]",
+            "\"unterminated\"=hex(\(type)):41,00",
+            "\"terminated\"=hex(\(type)):41,00,00,00",
+            "\"odd\"=hex(\(type)):41,00,01",
+            "\"empty\"=hex(\(type)):",
+            #""binary"=hex:41,00,01"#,
+        ].joined(separator: "\n")
+        let empty = value("empty", type, [0, 0])
+        let binary = value("binary", 3, [65, 0, 1])
+        #expect(try WineRegistryText.parse(text, maxValueBytes: 4) == ["Software": [
+            value("unterminated", type, [65, 0, 0, 0]),
+            value("terminated", type, [65, 0, 0, 0]),
+            empty,
+            binary,
+        ]])
+        #expect(try WineRegistryText.parse(text, maxValueBytes: 3) == ["Software": [empty, binary]])
+    }
+
     @Test func skipsOversizedValuesOnly() throws {
         let parsed = try WineRegistryText.parse([
             header,
@@ -69,7 +105,7 @@ import Testing
             #""name\"with\\escapes"=hex(2a):"# + Array(repeating: "ab", count: 80).joined(separator: ","),
             #"@="def""#,
         ].joined(separator: "\n"), maxValueBytes: 128)
-        let file = WineRegistryText.importFile(parsed)
+        let file = try WineRegistryText.importFile(parsed)
         #expect(Array(file.prefix(2)) == [0xff, 0xfe])
         let decoded = try #require(String(data: file.dropFirst(2), encoding: .utf16LittleEndian))
         #expect(decoded.hasPrefix("Windows Registry Editor Version 5.00\r\n\r\n"))
@@ -108,15 +144,23 @@ import Testing
     }
 
     @Test func importFileKeepsNamesFromInjectingRegistryLines() throws {
-        let file = WineRegistryText.importFile([
+        let file = try WineRegistryText.importFile([
             "Software": [value("keep", 3, [1]), value("unsafe\r\n[HKEY_CURRENT_USER\\Injected]", 3, [2])],
-            "Software\n[HKEY_CURRENT_USER\\Injected]": [value("x", 3, [3])],
         ])
         let text = try #require(String(data: file.dropFirst(2), encoding: .utf16LittleEndian))
         #expect(text.contains("\"keep\"=hex(3):01\r\n"))
         #expect(text.contains(#""unsafe\r\n[HKEY_CURRENT_USER\\Injected]"=hex(3):02"#))
         #expect(!text.contains("\n[HKEY_CURRENT_USER\\Injected]"))
-        #expect(!text.contains("\"x\"="))
+    }
+
+    @Test(arguments: ["\n", "\r", "\r\n", "\u{2028}", "\0"])
+    func importFileRejectsUnrepresentableKeyPaths(separator: String) {
+        #expect(throws: WineRegistryText.ImportError.unrepresentableKeyPath) {
+            _ = try WineRegistryText.importFile([
+                "Software": [value("keep", 3, [1])],
+                "Software\(separator)[HKEY_CURRENT_USER\\Injected]": [value("x", 3, [3])],
+            ])
+        }
     }
 
     @Test func parsesWineMultiStringAndBracketedKey() throws {
