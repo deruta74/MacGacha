@@ -153,7 +153,7 @@ import Testing
         #expect(!text.contains("\n[HKEY_CURRENT_USER\\Injected]"))
     }
 
-    @Test(arguments: ["\n", "\r", "\r\n", "\u{2028}", "\0"])
+    @Test(arguments: ["\n", "\r", "\r\n", "\0"])
     func importFileRejectsUnrepresentableKeyPaths(separator: String) {
         #expect(throws: WineRegistryText.ImportError.unrepresentableKeyPath) {
             _ = try WineRegistryText.importFile([
@@ -161,6 +161,18 @@ import Testing
                 "Software\(separator)[HKEY_CURRENT_USER\\Injected]": [value("x", 3, [3])],
             ])
         }
+    }
+
+    @Test(arguments: ["\u{2028}", "\u{2029}", "\u{0085}"])
+    func importFilePreservesUnicodeSeparatorsInKeyPaths(separator: String) throws {
+        let parsed = try WineRegistryText.parse([
+            header,
+            "[Software\\\\before\(separator)after]",
+            "@=hex:01",
+        ].joined(separator: "\n"), maxValueBytes: 16)
+        let file = try WineRegistryText.importFile(parsed)
+        let decoded = try #require(String(data: file.dropFirst(2), encoding: .utf16LittleEndian))
+        #expect(decoded.contains("[HKEY_CURRENT_USER\\Software\\before\(separator)after]\r\n@=hex(3):01\r\n"))
     }
 
     @Test func parsesWineMultiStringAndBracketedKey() throws {

@@ -52,8 +52,8 @@ enum WineRegistryText {
         var file = Data([0xff, 0xfe])
         file.append(utf16LE("Windows Registry Editor Version 5.00\r\n\r\n".utf16))
         for key in values.keys.sorted() {
-            // Regedit has no escape syntax for a NUL or physical line break in a key header.
-            guard !key.unicodeScalars.contains(where: { $0 == "\0" || CharacterSet.newlines.contains($0) }) else {
+            // Regedit treats only CR and LF as line breaks and has no key-header escape for NUL.
+            guard !key.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) else {
                 throw ImportError.unrepresentableKeyPath
             }
             guard let entries = values[key], !entries.isEmpty else { continue }
