@@ -122,11 +122,25 @@ import TestSupport
         await #expect(throws: (any Error).self) { try await task.value }
         #expect(!client.requested.contains(RuntimeCatalogFetcher.url))
     }
-    @Test func primaryOlderRevisionIsReturnedUnchanged() async throws {
-        // Revision regression is rejected by RuntimeCatalogService (immutableIDsAndRevisionRollbackAreRejected), not here.
-        let (body, sig) = try signed("{\"revision\":1}")
+    @Test func primaryOlderThanCachedRevisionFallsBack() async throws {
+        // A stale but validly signed site must not hide newer revisions published on GitHub.
+        let (body, sig) = try signed("{\"revision\":3}")
         let client = routes(primary: (.ok(body), .ok(sig)), github: try githubPair())
-        #expect(try await RuntimeCatalogFetcher(client: client).fetchSigned(verifier: verifier).body == body)
+        let result = try await RuntimeCatalogFetcher(client: client).fetchSigned(verifier: verifier, minimumRevision: 6)
+        #expect(result.body == Data("github".utf8))
+    }
+    @Test func primaryAtOrAboveCachedRevisionIsUsed() async throws {
+        for revision in [6, 7] {
+            let (body, sig) = try signed("{\"revision\":\(revision)}")
+            let client = routes(primary: (.ok(body), .ok(sig)), github: try githubPair())
+            #expect(try await RuntimeCatalogFetcher(client: client).fetchSigned(verifier: verifier, minimumRevision: 6).body == body)
+            #expect(!client.requested.contains(RuntimeCatalogFetcher.url))
+        }
+    }
+    @Test func primaryWithoutReadableRevisionFallsBackWhenCacheExists() async throws {
+        let (body, sig) = try signed("{}")
+        let client = routes(primary: (.ok(body), .ok(sig)), github: try githubPair())
+        #expect(try await RuntimeCatalogFetcher(client: client).fetchSigned(verifier: verifier, minimumRevision: 1).body == Data("github".utf8))
     }
 }
 

@@ -46,11 +46,18 @@ public struct RuntimeCatalogFetcher: Sendable {
         }
     }
     /// Tries the domain first and the GitHub channel when the domain fails in any way, including a signature
-    /// the verifier rejects. The GitHub result is returned unverified: the catalog service verifies it as before.
-    public func fetchSigned(verifier: RuntimeCatalogSignatureVerifier?) async throws -> RuntimeSignedCatalog {
+    /// the verifier rejects or a revision below `minimumRevision` (the cached one), so a stale site cannot
+    /// hide newer revisions. The GitHub result is returned unverified: the catalog service verifies it as before.
+    public func fetchSigned(verifier: RuntimeCatalogSignatureVerifier?, minimumRevision: UInt64? = nil) async throws -> RuntimeSignedCatalog {
         do {
             let primary = try await readPair(body: Self.primaryURL, signature: Self.primarySignatureURL)
             try verifier?.verify(body: primary.body, signature: primary.signature)
+            if let minimumRevision {
+                struct Revision: Decodable { let revision: UInt64 }
+                guard try JSONDecoder().decode(Revision.self, from: primary.body).revision >= minimumRevision else {
+                    throw LauncherError.transport("Runtime catalog site is behind")
+                }
+            }
             return primary
         } catch {
             try Task.checkCancellation()
