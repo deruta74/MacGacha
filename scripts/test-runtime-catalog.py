@@ -63,11 +63,11 @@ class CatalogPublicationTests(unittest.TestCase):
                 self.assertEqual(sum(call[1] == "upload" for call in calls), int(race))
 
     def test_immutable_release_assets_cannot_be_replaced(self):
-        for name in ["crypt32-fix.yml", "surround-audio.yml", "surround-audio-1122.yml"]:
-            self.assertNotIn("--clobber", (ROOT / ".github/workflows" / name).read_text())
-        channel = (ROOT / ".github/workflows/runtime-catalog.yml").read_text()
-        replacements = [line.strip() for line in channel.splitlines() if "--clobber" in line]
-        self.assertEqual(replacements, ["gh release upload runtime-catalog-v1 RuntimeCatalog/runtime-catalog.json RuntimeCatalog/runtime-catalog.json.sig --clobber"])
+        # The catalog channel is published from MacGacha/runtime-catalog. No workflow here replaces assets.
+        self.assertFalse((ROOT / ".github/workflows/runtime-catalog.yml").exists())
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            commands = [line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
+            self.assertFalse(any("--clobber" in line for line in commands), path.name)
 
     def test_workflow_actions_are_immutable(self):
         for path in (ROOT / ".github/workflows").glob("*.yml"):
