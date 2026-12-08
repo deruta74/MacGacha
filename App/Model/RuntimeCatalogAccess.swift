@@ -50,7 +50,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         }
         else {
             let owned = CatalogHTTPClient(); ownedHTTP = owned
-            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned() }
+            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned(verifier: signatureVerifier) }
         }
     }
     deinit { construction?.cancel(); refreshing?.cancel() }

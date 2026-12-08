@@ -6,6 +6,10 @@ import DownloadEngine
 
 /// Metadata only. Archive downloads still use the existing verified installer.
 public struct RuntimeCatalogFetcher: Sendable {
+    /// Primary source, served from MacGacha/runtime-catalog. The signature makes the host untrusted.
+    public static let primaryURL = URL(string: "https://macgacha.lo7ted.com/runtime-catalog/v1/runtime-catalog.json")!
+    public static let primarySignatureURL = URL(string: primaryURL.absoluteString + ".sig")!
+    /// GitHub release channel, mirrored by the catalog repository for older app versions and used here as the fallback.
     public static let url = URL(string: "https://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json")!
     public static let byteLimit = 1 << 20
     public static let signatureURL = URL(string: url.absoluteString + ".sig")!
@@ -25,6 +29,7 @@ public struct RuntimeCatalogFetcher: Sendable {
         switch url.host?.lowercased() {
         case "github.com": return redirectPaths.contains(url.path)
         case "release-assets.githubusercontent.com": return true
+        case "macgacha.lo7ted.com": return url.query == nil && [primaryURL.path, primarySignatureURL.path].contains(url.path)
         default: return false
         }
     }
@@ -40,12 +45,25 @@ public struct RuntimeCatalogFetcher: Sendable {
             return result
         }
     }
-    public func fetchSigned() async throws -> RuntimeSignedCatalog {
+    /// Tries the domain first and the GitHub channel when the domain fails in any way, including a signature
+    /// the verifier rejects. The GitHub result is returned unverified: the catalog service verifies it as before.
+    public func fetchSigned(verifier: RuntimeCatalogSignatureVerifier?) async throws -> RuntimeSignedCatalog {
+        do {
+            let primary = try await readPair(body: Self.primaryURL, signature: Self.primarySignatureURL)
+            try verifier?.verify(body: primary.body, signature: primary.signature)
+            return primary
+        } catch {
+            try Task.checkCancellation()
+            if error is CancellationError || (error as? LauncherError) == .cancelled { throw error }
+        }
+        return try await readPair(body: Self.url, signature: Self.signatureURL)
+    }
+    private func readPair(body: URL, signature: URL) async throws -> RuntimeSignedCatalog {
         try await withThrowingTaskGroup(of: RuntimeSignedCatalog.self) { group in
             group.addTask {
-                let body = try await read(url: Self.url, limit: Self.byteLimit)
-                let signature = try await read(url: Self.signatureURL, limit: 1024)
-                return try RuntimeSignedCatalog(body: body, signature: RuntimeCatalogSignatureVerifier.decodeDetached(signature))
+                let data = try await read(url: body, limit: Self.byteLimit)
+                let detached = try await read(url: signature, limit: 1024)
+                return try RuntimeSignedCatalog(body: data, signature: RuntimeCatalogSignatureVerifier.decodeDetached(detached))
             }
             group.addTask { try await Task.sleep(for: timeout); throw LauncherError.transport("Runtime catalog request timed out") }
             defer { group.cancelAll() }
