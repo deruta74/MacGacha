@@ -18,7 +18,8 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
     private let services: any RuntimeServices
     private let baseline: RuntimeManifest?
     private let catalogStore: RuntimeCatalogStore?
-    private let fetch: @Sendable () async throws -> RuntimeSignedCatalog
+    /// Takes the cached revision, if any, so the primary source can be skipped when it is behind.
+    private let fetch: @Sendable (UInt64?) async throws -> RuntimeSignedCatalog
     private let signatureVerifier: RuntimeCatalogSignatureVerifier?
     private let now: @Sendable () -> Date
     private let unavailableOptionalHelpers: Set<ComponentKind>
@@ -35,10 +36,10 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         self.paths = paths; self.services = services; self.baseline = baseline; self.now = now; self.catalogStore = store
         self.signatureVerifier = signatureVerifier
         unavailableOptionalHelpers = SurroundAudio.isSupported(on: operatingSystemVersion) ? [] : [.surroundAudio]
-        if let fetch { self.fetch = { RuntimeSignedCatalog(body: try await fetch(), signature: Data()) }; ownedHTTP = nil }
+        if let fetch { self.fetch = { _ in RuntimeSignedCatalog(body: try await fetch(), signature: Data()) }; ownedHTTP = nil }
         else if let url = Self.debugCatalogURL(arguments: arguments) {
             ownedHTTP = nil
-            self.fetch = {
+            self.fetch = { _ in
                 try await BlockingIO.run {
                     let fs = try ContainedFileSystem(root: url.deletingLastPathComponent())
                     let body = try fs.readFile(at: SafeRelativePath(url.lastPathComponent), maxBytes: RuntimeCatalogFetcher.byteLimit)
@@ -50,7 +51,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         }
         else {
             let owned = CatalogHTTPClient(); ownedHTTP = owned
-            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned() }
+            self.fetch = { try await RuntimeCatalogFetcher(client: owned.client).fetchSigned(verifier: signatureVerifier, minimumRevision: $0) }
         }
     }
     deinit { construction?.cancel(); refreshing?.cancel() }
@@ -101,7 +102,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 return age.isFinite && age >= 0 && age < 24 * 60 * 60
             }
             if !force && recent == true, let current { return current }
-            let metadata = try await fetch()
+            let metadata = try await fetch(current?.catalog.revision)
             try Task.checkCancellation()
             let result = try await service.accept(metadata: metadata.body, signature: metadata.signature)
             try await BlockingIO.run {
