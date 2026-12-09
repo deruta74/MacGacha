@@ -12,10 +12,13 @@ public struct HiddenFiles: Sendable {
     private let fileOps: any FileOps
     private let hooks: LaunchFileHooks
     private let externalRecoveryNeeded: @Sendable (FileSystemIdentity, FileSystemIdentity) -> Bool
+    private let keepsFileIdentity: @Sendable (URL) throws -> Bool
     public init() { self.init(fileOps: SystemFileOps(), hooks: .none) }
     package init(fileOps: any FileOps = SystemFileOps(), hooks: LaunchFileHooks = .none,
-        externalRecoveryNeeded: @escaping @Sendable (FileSystemIdentity, FileSystemIdentity) -> Bool = { $0.volume != $1.volume }) {
+        externalRecoveryNeeded: @escaping @Sendable (FileSystemIdentity, FileSystemIdentity) -> Bool = { $0.volume != $1.volume },
+        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = VolumeCapabilities.keepsFileIdentityAcrossRenames(at:)) {
         self.fileOps = fileOps; self.hooks = hooks; self.externalRecoveryNeeded = externalRecoveryNeeded
+        self.keepsFileIdentity = keepsFileIdentity
     }
     public func hide(_ paths: [SafeRelativePath], session: inout LaunchSession, journal: LaunchJournal) throws {
         try session.validate()
@@ -69,7 +72,7 @@ public struct HiddenFiles: Sendable {
         session = persisted
         do {
             let fs = try installFileSystem(session).pinRoot()
-            let appFS = try ContainedFileSystem(root: journal.paths.root, fileOps: fileOps).pinRoot()
+            let appFS = try ContainedFileSystem(root: journal.paths.root, fileOps: fileOps).identifyingByContent(fs.identifiesByContent).pinRoot()
             session.state = .restoring
             hooks.reach(.beforeRestoreStateWrite)
             try journal.write(session)
@@ -135,7 +138,8 @@ public struct HiddenFiles: Sendable {
         let parentURL = session.installRoot.deletingLastPathComponent()
         let relative = try SafeRelativePath(".macgacha-recovery/\(session.game)/\(session.sessionID.uuidString)")
         if let location = session.recoveryLocation {
-            let parent = try ContainedFileSystem(root: parentURL, fileOps: fileOps, expectedRootIdentity: location.parentIdentity).pinRoot()
+            let parent = try ContainedFileSystem(root: parentURL, fileOps: fileOps, expectedRootIdentity: location.parentIdentity)
+                .identifyingByContent(fs.identifiesByContent).pinRoot()
             try validateRecoveryDirectories(parent, relative: relative)
             guard let recovery = try parent.pinDirectoryIfPresent(at: relative), try recovery.rootIdentity() == location.identity else {
                 throw LauncherError.io("Recovery directory was replaced")
@@ -168,7 +172,7 @@ public struct HiddenFiles: Sendable {
                 throw LauncherError.io("Existing recovery intent needs attention")
             }
         }
-        let parent = try ContainedFileSystem(root: parentURL, fileOps: fileOps).pinRoot()
+        let parent = try ContainedFileSystem(root: parentURL, fileOps: fileOps).identifyingByContent(fs.identifiesByContent).pinRoot()
         guard try parent.rootIdentity().volume == fs.rootIdentity().volume else {
             throw LauncherError.io("No recovery area outside the installation on its volume")
         }
@@ -196,7 +200,12 @@ public struct HiddenFiles: Sendable {
     }
 
     private func installFileSystem(_ session: LaunchSession) throws -> ContainedFileSystem {
-        try ContainedFileSystem(root: session.installRoot, fileOps: fileOps, expectedRootIdentity: session.installIdentity)
+        // SMB shares renumber a file on rename. There, the hide fingerprint (size and
+        // SHA-256) plus mtime identifies a file instead of its inode. If the volume
+        // cannot be inspected, keep inode identity: a mismatch stays pending.
+        let byContent = (try? keepsFileIdentity(session.installRoot)) == false
+        return try ContainedFileSystem(root: session.installRoot, fileOps: fileOps, expectedRootIdentity: session.installIdentity)
+            .identifyingByContent(byContent)
     }
 
     private func restoreEntry(_ entry: HideEntry, session: LaunchSession, fs: ContainedFileSystem,
@@ -274,12 +283,12 @@ public struct HiddenFiles: Sendable {
             if intent.quarantineRequired == true {
                 try markChanged(intent, session: session, fs: fs, recoveryFS: recoveryFS, journal: journal, note: &note)
             }
-            throw ChangedSource(locations: [try recoveryPath(entry.path, session: session, journal: journal).resolved(against: recoveryBase(session, journal: journal))])
+            throw ChangedSource(locations: [try changedLocation(intent, session: session, recoveryFS: recoveryFS, journal: journal)])
         }
         let hidden = try session.hiddenPath(entry)
         if try fs.itemType(at: hidden, allowingLeafSymlink: true) != nil {
             try fs.withClaimedFile(at: hidden) { claim in
-                guard claim.stamp == intent.stamp, claim.sha256 == intent.actual.sha256 else {
+                guard claim.stamp.matches(intent.stamp), claim.sha256 == intent.actual.sha256 else {
                     throw LauncherError.io("Prepared move source changed")
                 }
             }
@@ -300,7 +309,11 @@ public struct HiddenFiles: Sendable {
                 return try claim.verifiesPublication(at: destination, in: targetFS)
             }
         } catch LauncherError.cancelled { throw LauncherError.cancelled }
-        catch { try markChanged(intent, session: session, fs: fs, recoveryFS: recoveryFS, journal: journal, note: &note); return }
+        catch {
+            // A content-identity read failure proves nothing about ownership; retry later.
+            if targetFS.identifiesByContent || intent.stamp.byContent == true { throw error }
+            try markChanged(intent, session: session, fs: fs, recoveryFS: recoveryFS, journal: journal, note: &note); return
+        }
         guard verified else {
             try markChanged(intent, session: session, fs: fs, recoveryFS: recoveryFS, journal: journal, note: &note)
             return
@@ -314,11 +327,13 @@ public struct HiddenFiles: Sendable {
         guard let index = note.intents?.firstIndex(where: { $0.entry.path == intent.entry.path }) else { throw LauncherError.io("Move intent missing") }
         let destination = intent.original ? intent.entry.path : try recoveryPath(intent.entry.path, session: session, journal: journal)
         let sourceFS = intent.original ? fs : recoveryFS
-        guard quarantine else {
+        // Without stable inodes, matching metadata cannot prove that a file whose
+        // content differs is ours. Leave it where it is and report it for review.
+        guard quarantine, !sourceFS.identifiesByContent, intent.stamp.byContent != true else {
             note.intents?[index].reviewRequired = true
             note.intents?[index].quarantineRequired = false
             try writeNote(note, session: session, journal: journal)
-            throw ChangedSource(locations: [destination.resolved(against: recoveryBase(session, journal: journal))])
+            throw ChangedSource(locations: [try changedLocation(intent, session: session, recoveryFS: recoveryFS, journal: journal)])
         }
         let unverified = try SafeRelativePath(recoveryPath(intent.entry.path, session: session, journal: journal).description + ".unverified")
         var operation: QuarantineIntent
@@ -422,6 +437,18 @@ public struct HiddenFiles: Sendable {
         note.intents?[index].quarantine = operation
         try writeNote(note, session: session, journal: journal)
         throw ChangedSource(locations: [operation.destination.resolved(against: recoveryBase(session, journal: journal))])
+    }
+
+    private func changedLocation(_ intent: MoveIntent, session: LaunchSession, recoveryFS: ContainedFileSystem,
+        journal: LaunchJournal) throws -> URL {
+        let recovered = try recoveryPath(intent.entry.path, session: session, journal: journal)
+        // An older build may already have moved the file into quarantine.
+        let unverified = try SafeRelativePath(recovered.description + ".unverified")
+        if intent.quarantine != nil, try recoveryFS.itemType(at: unverified, allowingLeafSymlink: true) != nil {
+            return unverified.resolved(against: recoveryBase(session, journal: journal))
+        }
+        return intent.original ? intent.entry.path.resolved(against: session.installRoot)
+            : recovered.resolved(against: recoveryBase(session, journal: journal))
     }
 
     private func writeNote(_ note: RecoveryNote, session: LaunchSession, journal: LaunchJournal) throws {

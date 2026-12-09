@@ -44,15 +44,6 @@ struct AppModelLaunchTests {
         #expect(LaunchDiagnosticText.explanation(runtime) == String(localized: "The selected runtime is unavailable. Check Dependencies."))
     }
 
-    @Test func networkShareFailureExplainsHowToPlay() {
-        let line = String(localized: "Games can't start from a network share yet. Move the game to this Mac or an external drive to play.")
-        let failure = LaunchFailureInfo(stage: .preflight, message: "Launch failed during preflight.", hasLog: false, unverifiedBuild: false,
-            cause: .unsupportedVolume, diagnosis: LaunchDiagnosis(reason: .location, previous: nil, attempted: nil))
-        #expect(failure.footerLine(gameName: "Petit Planet", locationHint: "Drive name unavailable") == line)
-        #expect(LaunchDiagnosticText.explanation(failure) == line)
-        #expect(LauncherError.launchVolumeUnsupported.userMessage == line)
-    }
-
     @Test func footerKeepsSpecificLockAndBusyMessages() {
         let running = "Honkai Impact 3rd is running"
         let recovery = "Launch recovery is in progress"
