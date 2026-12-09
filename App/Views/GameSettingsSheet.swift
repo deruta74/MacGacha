@@ -16,6 +16,7 @@ struct GameSettingsSheet: View {
     @State private var confirmingPrefixReset = false
     @State private var confirmingGameDataCopy = false
     @State private var gameDataCopyResult: String?
+    @State private var hasOlderGameDataPrefix = false
 
     private var settings: Binding<LaunchSettings> {
         Binding(
@@ -252,6 +253,8 @@ struct GameSettingsSheet: View {
                         } else {
                             VStack(alignment: .trailing) {
                                 Button(model.gameDataCopyTitle) { confirmingGameDataCopy = true }
+                                    .disabled(!hasOlderGameDataPrefix)
+                                    .help(hasOlderGameDataPrefix ? "" : model.gameDataCopyNoOlderPrefix)
                                 Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
                             }
                             .disabled(model.prefixResetBlocker(for: game.id) != nil)
@@ -268,6 +271,11 @@ struct GameSettingsSheet: View {
             }
             .formStyle(.grouped)
             .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
+            // A reset removes prefixes, so the check repeats when a reservation ends.
+            .task(id: model.prefixResetGame) {
+                guard model.prefixResetGame == nil else { return }
+                hasOlderGameDataPrefix = await model.hasOlderGameDataPrefix(game.id)
+            }
             .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset) {
                 Button("Reset", role: .destructive) {
                     Task {

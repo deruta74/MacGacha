@@ -58,6 +58,24 @@ import TestSupport
         ])
     }
 
+    @Test func prefixCountReadsWithoutRemovingMarkersOrTakingTheSession() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet") == 0)
+        for name in ["petit-planet-dxmt", "petit-planet-d3dmetal-wine-12", "petit-planet-cn-dxmt", "genshin-dxmt"] {
+            try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
+        }
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/petit-planet-dxmt-empty"))
+        let marker = try SafeRelativePath("Prefixes/petit-planet-dxmt/\(GameDataTransfer.markerName)")
+        try fs.writeAtomically(Data("marker".utf8), to: marker)
+        let lock = try InstallLock(fs: fs, path: SafeRelativePath("Games/petit-planet/.session.lock"))
+        defer { withExtendedLifetime(lock) {} }
+
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet") == 2)
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet-cn") == 1)
+        #expect(try fs.itemType(at: marker) == .regularFile)
+    }
+
     @Test(arguments: ["launch-session.json", "move-journal.json", ".session.lock"])
     func requestRefusesWithJournalOrHeldSession(file: String) async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)

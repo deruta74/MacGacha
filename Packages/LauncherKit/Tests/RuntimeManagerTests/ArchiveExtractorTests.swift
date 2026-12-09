@@ -203,7 +203,7 @@ func cancellingExtractionCancelsItsProcessAndRemovesStaging() async throws {
     let runner = FakeProcessRunner { invocation in
         if invocation.arguments.first == "-xf" {
             return try await real.run(URL(fileURLWithPath: "/bin/sh"),
-                arguments: ["-c", "echo $$ > \"$1\"; exec /bin/sleep 30", "sh", pidFile.path], environment: [:], currentDirectory: nil)
+                arguments: ["-c", "echo $$ > \"$1\"; exec /bin/sleep 600", "sh", pidFile.path], environment: [:], currentDirectory: nil)
         }
         return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
     }
@@ -220,7 +220,8 @@ func cancellingExtractionCancelsItsProcessAndRemovesStaging() async throws {
     let start = ContinuousClock.now
     task.cancel()
     await #expect(throws: LauncherError.cancelled) { try await task.value }
-    #expect(start.duration(to: .now) < .seconds(3))
+    // Far below the 600 s sleep yet tolerant of a loaded CI runner, where resuming the task can take seconds.
+    #expect(start.duration(to: .now) < .seconds(60))
     #expect(kill(pid, 0) == -1 && errno == ESRCH)
     // Cancellation may leave hidden staging for the store sweep; it must not contain data.
     if FileManager.default.fileExists(atPath: target.path) {

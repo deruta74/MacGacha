@@ -24392,84 +24392,84 @@
         }
       }
     },
-    "No game uses it anymore. It may still hold game settings and album entries, which MacGacha copies to the current prefix when you play. Game files and saved logins are in the game folder and stay." : {
+    "No game uses it anymore. It may still hold game settings and album entries. MacGacha copies whatever is missing into a new prefix the first time you play, and again when you choose Copy Game Data from Older Prefixes in the game settings. Game files and saved logins are in the game folder and stay." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kein Spiel verwendet dieses Präfix mehr. Es kann noch Spieleinstellungen und Fotoalbumeinträge enthalten, die MacGacha beim Spielstart in das aktuelle Präfix kopiert. Spieldateien und gespeicherte Anmeldedaten bleiben im Spielordner."
+            "value" : "Kein Spiel verwendet dieses Präfix mehr. Es kann noch Spieleinstellungen und Fotoalbumeinträge enthalten. MacGacha kopiert Fehlendes beim ersten Spielstart in ein neues Präfix und erneut, wenn du in den Spieleinstellungen „Spieldaten aus älteren Präfixen kopieren“ wählst. Spieldateien und gespeicherte Anmeldedaten bleiben im Spielordner."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ningún juego usa ya este prefijo. Puede que aún contenga ajustes del juego y entradas del álbum de fotos que MacGacha copiará al prefijo actual cuando juegues. Los archivos del juego y los datos de inicio de sesión guardados permanecen en la carpeta del juego."
+            "value" : "Ningún juego usa ya este prefijo. Puede que aún contenga ajustes del juego y entradas del álbum de fotos. MacGacha copia lo que falte a un prefijo nuevo la primera vez que juegas, y de nuevo cuando eliges Copiar datos del juego desde prefijos anteriores en los ajustes del juego. Los archivos del juego y los datos de inicio de sesión guardados permanecen en la carpeta del juego."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun jeu n’utilise plus ce préfixe. Il peut encore contenir des réglages et des entrées de l’album photo que MacGacha copiera dans le préfixe actuel au démarrage du jeu. Les fichiers du jeu et les identifiants enregistrés restent dans le dossier du jeu."
+            "value" : "Aucun jeu n’utilise plus ce préfixe. Il peut encore contenir des réglages et des entrées de l’album photo. MacGacha copie ce qui manque dans un nouveau préfixe au premier lancement du jeu, puis à nouveau si vous choisissez Copier les données du jeu depuis d’anciens préfixes dans les réglages du jeu. Les fichiers du jeu et les identifiants enregistrés restent dans le dossier du jeu."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prefiks ini tidak lagi digunakan oleh gim mana pun. Prefiks ini mungkin masih menyimpan pengaturan gim dan entri album foto yang akan disalin MacGacha ke prefiks saat ini saat kamu bermain. Berkas gim dan data login tersimpan tetap berada di folder gim."
+            "value" : "Prefiks ini tidak lagi digunakan oleh gim mana pun. Prefiks ini mungkin masih menyimpan pengaturan gim dan entri album foto. MacGacha menyalin data yang belum ada ke prefiks baru saat kamu pertama kali bermain, dan sekali lagi saat kamu memilih Salin Data Gim dari Prefiks Lama di pengaturan gim. Berkas gim dan data login tersimpan tetap berada di folder gim."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このプレフィックスは現在どのゲームにも使われていません。ゲーム設定やアルバム項目が残っている場合、MacGacha はゲーム開始時にそれらを現在のプレフィックスにコピーします。ゲームファイルと保存済みのログイン情報はゲームフォルダに残ります。"
+            "value" : "このプレフィックスは現在どのゲームにも使われていません。ゲーム設定やアルバム項目が残っている場合があります。MacGacha は新しいプレフィックスで初めてゲームを開始するときと、ゲーム設定で「古いプレフィックスからゲームデータをコピー」を選んだときに、足りないデータをコピーします。ゲームファイルと保存済みのログイン情報はゲームフォルダに残ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 프리픽스를 사용하는 게임은 더 이상 없습니다. 게임 설정과 사진 앨범 항목이 남아 있을 수 있으며, 게임을 시작하면 MacGacha가 이를 현재 프리픽스로 복사합니다. 게임 파일과 저장된 로그인 정보는 게임 폴더에 그대로 남습니다."
+            "value" : "이 프리픽스를 사용하는 게임은 더 이상 없습니다. 게임 설정과 사진 앨범 항목이 남아 있을 수 있습니다. MacGacha는 새 프리픽스에서 처음 게임을 시작할 때와 게임 설정에서 '이전 프리픽스에서 게임 데이터 복사'를 선택할 때 빠진 데이터를 복사합니다. 게임 파일과 저장된 로그인 정보는 게임 폴더에 그대로 남습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum jogo usa mais este prefixo. Ele ainda pode conter configurações do jogo e itens do álbum de fotos, que o MacGacha copiará para o prefixo atual quando você jogar. Os arquivos do jogo e os dados de login salvos permanecem na pasta do jogo."
+            "value" : "Nenhum jogo usa mais este prefixo. Ele ainda pode conter configurações do jogo e itens do álbum de fotos. O MacGacha copia o que estiver faltando para um novo prefixo na primeira vez que você jogar, e de novo quando você escolher Copiar dados do jogo de prefixos anteriores nas configurações do jogo. Os arquivos do jogo e os dados de login salvos permanecem na pasta do jogo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Этот префикс больше не используется ни одной игрой. В нём могут остаться настройки игры и записи фотоальбома, которые MacGacha скопирует в текущий префикс при запуске игры. Файлы игры и сохранённые данные для входа останутся в папке игры."
+            "value" : "Этот префикс больше не используется ни одной игрой. В нём могут остаться настройки игры и записи фотоальбома. MacGacha копирует недостающие данные в новый префикс при первом запуске игры и ещё раз, если выбрать «Скопировать данные игры из старых префиксов» в настройках игры. Файлы игры и сохранённые данные для входа останутся в папке игры."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่มีเกมใดใช้พรีฟิกซ์นี้แล้ว พรีฟิกซ์นี้อาจยังเก็บการตั้งค่าเกมและรายการในอัลบั้มภาพ ซึ่ง MacGacha จะคัดลอกไปยังพรีฟิกซ์ปัจจุบันเมื่อคุณเข้าเกม ไฟล์เกมและข้อมูลการเข้าสู่ระบบที่บันทึกไว้จะยังอยู่ในโฟลเดอร์เกม"
+            "value" : "ไม่มีเกมใดใช้พรีฟิกซ์นี้แล้ว พรีฟิกซ์นี้อาจยังเก็บการตั้งค่าเกมและรายการในอัลบั้มภาพ MacGacha จะคัดลอกข้อมูลที่ยังขาดไปยังพรีฟิกซ์ใหม่เมื่อคุณเข้าเกมครั้งแรก และคัดลอกอีกครั้งเมื่อคุณเลือก \"คัดลอกข้อมูลเกมจากพรีฟิกซ์เก่า\" ในการตั้งค่าเกม ไฟล์เกมและข้อมูลการเข้าสู่ระบบที่บันทึกไว้จะยังอยู่ในโฟลเดอร์เกม"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Цей префікс більше не використовується жодною грою. У ньому ще можуть бути налаштування гри й записи фотоальбому, які MacGacha скопіює до поточного префікса під час запуску гри. Файли гри та збережені дані для входу залишаться в теці гри."
+            "value" : "Цей префікс більше не використовується жодною грою. У ньому ще можуть бути налаштування гри й записи фотоальбому. MacGacha копіює відсутні дані до нового префікса під час першого запуску гри та ще раз, якщо вибрати «Скопіювати дані гри зі старіших префіксів» у налаштуваннях гри. Файли гри та збережені дані для входу залишаться в теці гри."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không còn trò chơi nào dùng prefix này. Prefix có thể vẫn chứa thiết lập trò chơi và các mục trong album ảnh mà MacGacha sẽ sao chép vào prefix hiện tại khi bạn chơi. Tệp trò chơi và thông tin đăng nhập đã lưu vẫn nằm trong thư mục trò chơi."
+            "value" : "Không còn trò chơi nào dùng prefix này. Prefix có thể vẫn chứa thiết lập trò chơi và các mục trong album ảnh. MacGacha sao chép những gì còn thiếu sang prefix mới khi bạn chơi lần đầu, và sao chép lại khi bạn chọn Sao chép dữ liệu trò chơi từ các prefix cũ trong thiết lập trò chơi. Tệp trò chơi và thông tin đăng nhập đã lưu vẫn nằm trong thư mục trò chơi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已没有游戏使用此前缀。其中可能还保留着游戏设置和相册条目，MacGacha 会在开始游戏时将它们复制到当前前缀。游戏文件和保存的登录信息仍保留在游戏文件夹中。"
+            "value" : "已没有游戏使用此前缀。其中可能还保留着游戏设置和相册条目。MacGacha 会在新前缀中首次开始游戏时，以及在游戏设置中选择“从旧前缀复制游戏数据”时，复制缺少的数据。游戏文件和保存的登录信息仍保留在游戏文件夹中。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已沒有遊戲使用此前綴。其中可能還保留著遊戲設定和相簿項目，MacGacha 會在開始遊戲時將它們複製到目前的前綴。遊戲檔案與已儲存的登入資訊仍保留在遊戲資料夾中。"
+            "value" : "已沒有遊戲使用此前綴。其中可能還保留著遊戲設定和相簿項目。MacGacha 會在新前綴中首次開始遊戲時，以及在遊戲設定中選擇「從舊前綴複製遊戲資料」時，複製缺少的資料。遊戲檔案與已儲存的登入資訊仍保留在遊戲資料夾中。"
           }
         }
       }
