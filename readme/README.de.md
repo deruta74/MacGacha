@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.4.4](https://github.com/deruta74/MacGacha/releases/tag/v0.4.4) ist da.** D3DMetal wird jetzt auf neue Weise mit einem lokalen MacGacha-Patch installiert, Petit Planet startet auch auf einem anderen als dem Hauptbildschirm, und Wine 11.22 erhält ein Update. Du nutzt bereits Version 0.3.1 oder neuer? MacGacha aktualisiert sich selbst. Etwas entdeckt? Bitte [melde es](#feedback).
+> ✨ **[MacGacha 0.4.5](https://github.com/deruta74/MacGacha/releases/tag/v0.4.5) ist da.** Spieleinstellungen und die Fotoalbum-Bilder von Petit Planet werden jetzt in ein neues Wine-Präfix übernommen, und Abhängigkeitsupdates kommen zuerst von der MacGacha-Website. Du nutzt bereits Version 0.3.1 oder neuer? MacGacha aktualisiert sich selbst. Etwas entdeckt? Bitte [melde es](#feedback).
 
 Ein nativer macOS-Launcher für **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** und **Petit Planet** auf Apple Silicon. Er installiert, aktualisiert und überprüft die Spiele über die offiziellen Server von HoYoverse, verwaltet Wine / DXMT / D3DMetal und startet jedes Spiel mit einem Klick.
 
