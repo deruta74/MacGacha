@@ -41,10 +41,41 @@ public struct SystemFileOps: FileOps {
 
     public func rename(from source: String, in sourceDirectory: Int32, to destination: String,
         in destinationDirectory: Int32, exclusive: Bool) throws {
-        let result = exclusive
-            ? renameatx_np(sourceDirectory, source, destinationDirectory, destination, UInt32(RENAME_EXCL))
-            : renameat(sourceDirectory, source, destinationDirectory, destination)
-        guard result == 0 else { throw LauncherError.fileSystemFailure("Cannot rename file (errno \(errno))") }
+        try Self.rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive,
+            exclusiveRename: { renameatx_np($0, $1, $2, $3, UInt32(RENAME_EXCL)) },
+            plainRename: { renameat($0, $1, $2, $3) },
+            destinationExists: { directory, name in
+                var info = stat()
+                if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+                guard errno == ENOENT else { throw LauncherError.fileSystemFailure("Cannot inspect rename destination (errno \(errno))") }
+                return false
+            })
+    }
+
+    /// Volumes without RENAME_EXCL (SMB, for example) report ENOTSUP. Callers have already
+    /// checked that the destination is absent; the fallback checks again immediately before
+    /// a plain rename and refuses an existing name, including a symlink, with EEXIST.
+    /// A writer racing into that gap is outside the threat model, as for prefixes.
+    package static func rename(from source: String, in sourceDirectory: Int32, to destination: String,
+        in destinationDirectory: Int32, exclusive: Bool,
+        exclusiveRename: (Int32, String, Int32, String) -> Int32,
+        plainRename: (Int32, String, Int32, String) -> Int32,
+        destinationExists: (Int32, String) throws -> Bool) throws {
+        if !exclusive {
+            guard plainRename(sourceDirectory, source, destinationDirectory, destination) == 0 else {
+                throw LauncherError.fileSystemFailure("Cannot rename file (errno \(errno))")
+            }
+            return
+        }
+        if exclusiveRename(sourceDirectory, source, destinationDirectory, destination) == 0 { return }
+        let error = errno
+        guard error == ENOTSUP else { throw LauncherError.fileSystemFailure("Cannot rename file (errno \(error))", code: error) }
+        guard try !destinationExists(destinationDirectory, destination) else {
+            throw LauncherError.fileSystemFailure("Cannot rename file (errno \(EEXIST))", code: EEXIST)
+        }
+        guard plainRename(sourceDirectory, source, destinationDirectory, destination) == 0 else {
+            throw LauncherError.fileSystemFailure("Cannot rename file (errno \(errno))")
+        }
     }
 
     public func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
