@@ -88,6 +88,34 @@ import Testing
         #expect(calls.names == ["plain"])
     }
 
+    /// The real absence probe with a forced ENOTSUP, on a local directory.
+    @Test func fallbackRefusesExistingEntriesIncludingDanglingSymlinksAndKeepsQuotaErrors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("volume-fallback-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("source".utf8).write(to: root.appendingPathComponent("source"))
+        try Data("kept".utf8).write(to: root.appendingPathComponent("file"))
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("dangling").path, withDestinationPath: "missing")
+        let directory = open(root.path, O_RDONLY | O_DIRECTORY)
+        #expect(directory >= 0)
+        defer { close(directory) }
+        func move(to name: String, plain: @escaping (Int32, String, Int32, String) -> Int32 = { renameat($0, $1, $2, $3) }) throws {
+            try SystemFileOps.rename(from: "source", in: directory, to: name, in: directory, exclusive: true,
+                exclusiveRename: { _, _, _, _ in failing(ENOTSUP) }, plainRename: plain,
+                destinationExists: SystemFileOps.entryExists)
+        }
+        for name in ["file", "dangling"] {
+            #expect(throws: LauncherError.io("Cannot rename file (errno \(EEXIST))")) { try move(to: name) }
+        }
+        #expect(try Data(contentsOf: root.appendingPathComponent("file")) == Data("kept".utf8))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent("dangling").path) == "missing")
+        #expect(throws: LauncherError.insufficientSpace(required: 1, available: 0)) {
+            try move(to: "new", plain: { _, _, _, _ in failing(EDQUOT) })
+        }
+        try move(to: "new")
+        #expect(try Data(contentsOf: root.appendingPathComponent("new")) == Data("source".utf8))
+    }
+
     /// Opt-in check against a real network volume, for example
     /// `MACGACHA_SMB_ROOT=/Volumes/Share/empty-folder`. It creates and removes only its own files.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SMB_ROOT"] != nil))
