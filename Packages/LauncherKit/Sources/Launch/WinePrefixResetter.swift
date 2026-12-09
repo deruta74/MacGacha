@@ -70,7 +70,8 @@ public struct WinePrefixResetter: WinePrefixResetting {
             // Only the count is returned, so excluding the newest registry needs no sort.
             return max(0, registries - 1)
         }
-        log.post(.info, "gameData", "requested", metadata: ["count": String(count)])
+        log.post(.info, "gameData", "requested",
+            metadata: ["outcome": "requested", "sources": String(count), "values": "0", "albumEntries": "0"])
         return count
     }
 }

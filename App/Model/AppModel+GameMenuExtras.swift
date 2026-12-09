@@ -76,17 +76,25 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func resetWinePrefix(_ id: String) async throws {
-        if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
-        prefixResetGame = id
-        defer { prefixResetGame = nil; scheduleDependencyAutoUpdates() }
-        try await prefixResetter.reset(game: id)
+        try await withPrefixReservation(id) {
+            try await prefixResetter.reset(game: id)
+        }
     }
 
     func requestGameDataCopy(_ id: String) async throws -> Bool {
+        try await withPrefixReservation(id) {
+            try await prefixResetter.requestGameDataCopy(game: id) > 0
+        }
+    }
+
+    private func withPrefixReservation<Result>(_ id: String, _ operation: @MainActor () async throws -> Result) async throws -> Result {
         if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
         prefixResetGame = id
-        defer { prefixResetGame = nil; scheduleDependencyAutoUpdates() }
-        return try await prefixResetter.requestGameDataCopy(game: id) > 0
+        defer {
+            prefixResetGame = nil
+            scheduleDependencyAutoUpdates()
+        }
+        return try await operation()
     }
 
     var dockGames: [DockGame] {

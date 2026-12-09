@@ -33,7 +33,8 @@ import TestSupport
 
     @Test func requestReportsOlderPrefixCount() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
-        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        let log = EventLog(directory: paths.logs)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector(), log: log)
         #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 0)
         for name in ["petit-planet-dxmt", "petit-planet-d3dmetal", "petit-planet-dxmt-wine-12", "petit-planet-cn-dxmt"] {
             try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
@@ -46,6 +47,15 @@ import TestSupport
 
         #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 2)
         #expect(try fs.itemType(at: cnMarker) == .regularFile)
+
+        await log.flush()
+        let data = try Data(contentsOf: paths.logs.appendingPathComponent("macgacha.log"))
+        let events = try data.split(separator: 0x0A).map { try JSONDecoder().decode(EventLog.Record.self, from: $0) }
+        #expect(events.map(\.category) == ["gameData", "gameData"])
+        #expect(events.map(\.metadata) == [
+            ["outcome": "requested", "sources": "0", "values": "0", "albumEntries": "0"],
+            ["outcome": "requested", "sources": "2", "values": "0", "albumEntries": "0"],
+        ])
     }
 
     @Test(arguments: ["launch-session.json", "move-journal.json", ".session.lock"])
