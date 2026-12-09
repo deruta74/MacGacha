@@ -14,14 +14,10 @@ public enum LaunchFailureCause: String, Sendable, Equatable {
     case antiCheatOffline
     /// The session had a startup driver failure and preflight found a shared or game-family publisher hostname in the hosts file.
     case hostsFileRedirect
-    /// The game folder is on a volume that changes inodes on rename (SMB), so
-    /// launch-time hiding could not restore its files.
-    case unsupportedVolume
 
     var diagnosisReason: LaunchFailureReason {
         switch self {
         case .antiCheatOffline, .hostsFileRedirect: .network
-        case .unsupportedVolume: .location
         }
     }
 }

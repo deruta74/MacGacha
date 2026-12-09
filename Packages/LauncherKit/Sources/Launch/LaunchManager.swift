@@ -362,13 +362,6 @@ public actor LaunchManager {
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                 runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
-            // Hidden files are restored by inode. Refuse before anything is hidden on a
-            // volume that changes inodes on rename, so no game file can stay hidden.
-            // Launches with compatibility patches off hide nothing and stay allowed.
-            if !previewChoice.hidden.isEmpty {
-                let keepsFileIdentity = keepsFileIdentity
-                guard try await BlockingIO.run({ try keepsFileIdentity(installRoot) }) else { throw LauncherError.launchVolumeUnsupported }
-            }
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
                 let lock = try SessionLock.acquire(paths: paths, game: game.id)
@@ -459,7 +452,7 @@ public actor LaunchManager {
             if prepared.wpfSoftwareRenderingFailed {
                 event("Could not configure WPF software rendering", game: game.id, level: .warning)
             }
-            let original = context.session, log = context.log, hideHooks = hideHooks, beforeJournalRead = beforeJournalRead
+            let original = context.session, log = context.log, hideHooks = hideHooks, keepsFileIdentity = keepsFileIdentity, beforeJournalRead = beforeJournalRead
             let (hiddenSnapshot, hideResult) = try await BlockingIO.run {
                 var snapshot = original
                 try LaunchCopies.copyIfPresent(preview.copyIfPresent, installRoot: installRoot,
@@ -468,7 +461,7 @@ public actor LaunchManager {
                     try LaunchCopies.copyRequired([(copy.source, copy.toSystem32)], componentRoot: copy.root,
                         system32: prefix.appendingPathComponent("drive_c/windows/system32"), log: log)
                 }
-                let result = Result { try HiddenFiles(hooks: hideHooks).hide(preview.hidden, session: &snapshot,
+                let result = Result { try HiddenFiles(hooks: hideHooks, keepsFileIdentity: keepsFileIdentity).hide(preview.hidden, session: &snapshot,
                     journal: LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)) }
                 return (snapshot, result)
             }
@@ -844,14 +837,14 @@ public actor LaunchManager {
         context.restoreEntryCount = max(context.restoreEntryCount, context.session.hides.count)
         note(context, "stage restore")
         context.continuation?.yield(.stage(.restore))
-        let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead, hideHooks = hideHooks
+        let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead, hideHooks = hideHooks, keepsFileIdentity = keepsFileIdentity
         if context.finalization == nil {
             let original = context.session
             do {
                 let (session, outcome) = try await BlockingIO.run {
                     var snapshot = original
                     let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
-                    let outcome = try HiddenFiles(hooks: hideHooks).restore(session: &snapshot, journal: journal, retainResolvedJournal: true)
+                    let outcome = try HiddenFiles(hooks: hideHooks, keepsFileIdentity: keepsFileIdentity).restore(session: &snapshot, journal: journal, retainResolvedJournal: true)
                     return (snapshot, outcome)
                 }
                 context.session = session
@@ -1088,9 +1081,8 @@ public actor LaunchManager {
     }
     private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil,
         hostsFileRedirects: HostsFileRedirects? = nil) -> LaunchFailure {
-        let volumeCause: LaunchFailureCause? = (error as? LauncherError) == .launchVolumeUnsupported ? .unsupportedVolume : nil
-        return LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
-            unverifiedBuild: unverified, cause: cause ?? volumeCause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+        LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
+            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
     }
     private static func name(_ game: String) -> String {
         guard let definition = GameDefinition.find(game) else { return "A game" }

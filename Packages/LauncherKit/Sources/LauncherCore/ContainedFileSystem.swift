@@ -16,9 +16,14 @@ public struct ContainedFileSystem: Sendable, Hashable {
     private let expectedRootIdentity: FileSystemIdentity?
     private let identityProvider: any FileSystemIdentityProvider
     package private(set) var fileOps: any FileOps
+    /// Some network volumes (SMB) derive inode numbers from the pathname, so a rename
+    /// changes them. Claims then identify a file by size, mtime and content instead.
+    package private(set) var identifiesByContent = false
 
     /// Preserve the root pin and expected identity when layering I/O policy.
     package func replacingFileOps(_ value: any FileOps) -> Self { var copy = self; copy.fileOps = SpaceAwareFileOps(base: value); return copy }
+    package func identifyingByContent(_ value: Bool) -> Self { var copy = self; copy.identifiesByContent = value; return copy }
+    package func claimStamp(_ info: stat) -> ClaimStamp { ClaimStamp(info, byContent: identifiesByContent) }
     private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
     // Scope smaller listing budgets to one test and the operations it calls.
     @TaskLocal package static var listingLimitForTesting: Int = 100_000
@@ -167,6 +172,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
     /// later operations can be redirected by replacing the descendant's pathname.
     package func pinDirectoryIfPresent(at path: SafeRelativePath) throws -> Self? {
         var child = try Self(root: path.resolved(against: root), fileOps: fileOps, identityProvider: identityProvider)
+        child.identifiesByContent = identifiesByContent
         guard let fd = try directory(path.components, create: false) else { return nil }
         child.pinnedRoot = RootDescriptor(fd)
         return child
@@ -1184,8 +1190,8 @@ extension ContainedFileSystem {
         defer { close(fd) }
         var initial = stat()
         guard fstat(fd, &initial) == 0, initial.st_size <= maximumBytes else { throw LauncherError.io("Claim exceeds read limit") }
-        let verified = try Self.hashClaimDescriptor(fd)
-        guard let named = try entry(source.components.last!, parent: parent), ClaimStamp(named) == verified.stamp else {
+        let verified = try Self.hashClaimDescriptor(fd, byContent: identifiesByContent)
+        guard let named = try entry(source.components.last!, parent: parent), claimStamp(named) == verified.stamp else {
             throw LauncherError.io("Claim name changed during verification")
         }
         guard permitHardLinks || verified.stamp.links == 1 else { throw LauncherError.io("Claim source is hard-linked") }
@@ -1204,13 +1210,30 @@ extension ContainedFileSystem {
         package let ctimeNanos: Int64
         package let links: UInt64
         package let kind: UInt32
-        fileprivate init(_ value: stat) {
-            device = Int64(value.st_dev); inode = UInt64(value.st_ino); size = value.st_size
+        /// Set on volumes whose inode numbers follow the pathname. The inode is then
+        /// zero and identity is the device, type, size and mtime; callers that resolve
+        /// ownership also compare the SHA-256 of the claimed content.
+        package let byContent: Bool?
+        fileprivate init(_ value: stat, byContent: Bool) {
+            self.byContent = byContent ? true : nil
+            device = Int64(value.st_dev); inode = byContent ? 0 : UInt64(value.st_ino); size = value.st_size
             mtimeSeconds = Int64(value.st_mtimespec.tv_sec); mtimeNanos = Int64(value.st_mtimespec.tv_nsec)
             ctimeSeconds = Int64(value.st_ctimespec.tv_sec); ctimeNanos = Int64(value.st_ctimespec.tv_nsec)
             links = UInt64(value.st_nlink); kind = UInt32(value.st_mode & S_IFMT)
         }
-        package func sameObject(as other: Self) -> Bool { device == other.device && inode == other.inode && kind == other.kind }
+        package func sameObject(as other: Self) -> Bool {
+            guard device == other.device, kind == other.kind else { return false }
+            if byContent == true || other.byContent == true {
+                return size == other.size && mtimeSeconds == other.mtimeSeconds && mtimeNanos == other.mtimeNanos
+            }
+            return inode == other.inode
+        }
+        /// Exact equality for inode stamps. A content stamp (or a legacy inode stamp
+        /// compared against one) matches on identity, size, mtime and link count.
+        package func matches(_ other: Self) -> Bool {
+            if byContent == true || other.byContent == true { return sameContentMetadata(as: other) && links == other.links }
+            return self == other
+        }
         package func sameContentMetadata(as other: Self) -> Bool {
             sameObject(as: other) && size == other.size && mtimeSeconds == other.mtimeSeconds && mtimeNanos == other.mtimeNanos
         }
@@ -1235,9 +1258,9 @@ extension ContainedFileSystem {
             guard let target = try targetFS.directory(parents, create: false) else { throw LauncherError.io("Move destination missing") }
             defer { close(target) }
             var current = stat()
-            guard fstat(descriptor, &current) == 0, ClaimStamp(current) == stamp,
+            guard fstat(descriptor, &current) == 0, fileSystem.claimStamp(current) == stamp,
                 let named = try fileSystem.entry(source.components.last!, parent: parent),
-                ClaimStamp(named) == stamp else { throw LauncherError.io("Claim source changed before rename") }
+                fileSystem.claimStamp(named) == stamp else { throw LauncherError.io("Claim source changed before rename") }
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             try fileSystem.fileOps.rename(from: source.components.last!, in: parent,
                 to: destination.components.last!, in: target, exclusive: true)
@@ -1255,24 +1278,42 @@ extension ContainedFileSystem {
             guard let target = try targetFS.directory(Array(destination.components.dropLast()), create: false) else { return false }
             defer { close(target) }
             guard let named = try targetFS.entry(destination.components.last!, parent: target),
-                stamp.sameObject(as: ClaimStamp(named)) else { return false }
+                stamp.sameObject(as: targetFS.claimStamp(named)) else { return false }
             var current = stat()
-            guard fstat(descriptor, &current) == 0, stamp.sameContentMetadata(as: ClaimStamp(current)),
+            guard fstat(descriptor, &current) == 0, stamp.sameContentMetadata(as: fileSystem.claimStamp(current)),
                 current.st_nlink == 1 else { return false }
             let verified: (stamp: ClaimStamp, sha256: Digest)
             do { verified = try reverify() }
             catch LauncherError.cancelled { throw LauncherError.cancelled }
-            catch { return false }
+            catch {
+                // Without stable inodes a failed reread proves nothing; keep it retryable.
+                if stamp.byContent == true || targetFS.identifiesByContent { throw error }
+                return false
+            }
             guard verified.sha256 == sha256, stamp.sameContentMetadata(as: verified.stamp), verified.stamp.links == 1,
-                fstat(descriptor, &current) == 0, verified.stamp.sameContentMetadata(as: ClaimStamp(current)), current.st_nlink == 1,
+                fstat(descriptor, &current) == 0, verified.stamp.sameContentMetadata(as: fileSystem.claimStamp(current)), current.st_nlink == 1,
                 let finalName = try targetFS.entry(destination.components.last!, parent: target),
-                stamp.sameObject(as: ClaimStamp(finalName)) else { return false }
+                stamp.sameObject(as: targetFS.claimStamp(finalName)) else { return false }
+            // Without stable inodes the open descriptor cannot prove what the name
+            // now holds. Hash the file the destination name opens as well. Only a
+            // definite mismatch returns false; I/O failures throw so a retry rechecks.
+            if stamp.byContent == true || targetFS.identifiesByContent {
+                let fd = openat(target, destination.components.last!, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+                guard fd >= 0 else { throw targetFS.accessError(destination.description) }
+                defer { close(fd) }
+                let named = try ContainedFileSystem.hashClaimDescriptor(fd, byContent: true)
+                guard named.sha256 == sha256, stamp.sameContentMetadata(as: named.stamp), named.stamp.links == 1 else { return false }
+                guard let after = try targetFS.entry(destination.components.last!, parent: target),
+                    named.stamp.matches(targetFS.claimStamp(after)) else {
+                    throw LauncherError.io("Restored file changed during verification")
+                }
+            }
             return true
         }
 
         /// Rehash the same descriptor, with before/after metadata stability.
         package func reverify() throws -> (stamp: ClaimStamp, sha256: Digest) {
-            try ContainedFileSystem.hashClaimDescriptor(descriptor)
+            try ContainedFileSystem.hashClaimDescriptor(descriptor, byContent: fileSystem.identifiesByContent)
         }
     }
 
@@ -1280,7 +1321,7 @@ extension ContainedFileSystem {
     package func entryStamp(at path: SafeRelativePath) throws -> ClaimStamp? {
         guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return nil }
         defer { close(parent) }
-        return try entry(path.components.last!, parent: parent).map(ClaimStamp.init)
+        return try entry(path.components.last!, parent: parent).map(claimStamp)
     }
 
     /// Move only the recorded inode. The caller durably records this intent
@@ -1298,24 +1339,24 @@ extension ContainedFileSystem {
         guard let target = try targetFS.directory(parents, create: false) else { throw LauncherError.io("Quarantine destination missing") }
         defer { close(target) }
         guard let item = try entry(source.components.last!, parent: parent), item.st_mode & S_IFMT != S_IFDIR,
-            expected.sameObject(as: ClaimStamp(item)) else { return false }
+            expected.sameObject(as: claimStamp(item)) else { return false }
         try fileOps.rename(from: source.components.last!, in: parent, to: destination.components.last!, in: target, exclusive: true)
         afterRename()
         guard let moved = try targetFS.entry(destination.components.last!, parent: target) else {
             throw LauncherError.io("Quarantine destination changed after rename")
         }
-        try didMove(ClaimStamp(moved))
+        try didMove(targetFS.claimStamp(moved))
         try synchronize(parent)
         try targetFS.synchronize(target)
         return true
     }
 
-    private static func hashClaimDescriptor(_ fd: Int32) throws -> (stamp: ClaimStamp, sha256: Digest) {
+    private static func hashClaimDescriptor(_ fd: Int32, byContent: Bool) throws -> (stamp: ClaimStamp, sha256: Digest) {
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0, info.st_nlink > 0 else {
             throw LauncherError.io("Claim source must be a linked regular file")
         }
-        let before = ClaimStamp(info)
+        let before = ClaimStamp(info, byContent: byContent)
         guard lseek(fd, 0, SEEK_SET) == 0 else { throw LauncherError.io("Cannot seek claimed file") }
         var remaining = before.size, bytes = [UInt8](repeating: 0, count: 65_536), hash = StreamingHasher(.sha256)
         while remaining > 0 {
@@ -1326,7 +1367,7 @@ extension ContainedFileSystem {
             bytes.withUnsafeBytes { hash.update(buffer: UnsafeRawBufferPointer(rebasing: $0[..<count])) }
             remaining -= Int64(count)
         }
-        guard fstat(fd, &info) == 0, ClaimStamp(info) == before else { throw LauncherError.io("Claimed file changed during verification") }
+        guard fstat(fd, &info) == 0, ClaimStamp(info, byContent: byContent) == before else { throw LauncherError.io("Claimed file changed during verification") }
         return (before, hash.finalize())
     }
 }
@@ -1529,9 +1570,9 @@ extension ContainedFileSystem {
             guard written == marker.count, shrunk else { throw LauncherError.fileSystemFailure("Cannot cap owned log") }
         }
         package func withClaim<T>(_ body: (borrowing RegularFileClaim) throws -> T) throws -> T {
-            let verified = try ContainedFileSystem.hashClaimDescriptor(fd)
+            let verified = try ContainedFileSystem.hashClaimDescriptor(fd, byContent: fs.identifiesByContent)
             guard verified.stamp.links == 1, let named = try fs.entry(path.components.last!, parent: parent),
-                identity.matches(named), ClaimStamp(named) == verified.stamp else { throw LauncherError.io("Owned copy changed before claim") }
+                identity.matches(named), fs.claimStamp(named) == verified.stamp else { throw LauncherError.io("Owned copy changed before claim") }
             let claim = RegularFileClaim(fileSystem: fs, parent: parent, descriptor: fd, source: path, stamp: verified.stamp, sha256: verified.sha256)
             return try body(claim)
         }
@@ -1555,7 +1596,7 @@ extension ContainedFileSystem.RegularFileClaim {
             remaining -= Int64(count)
         }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, ContainedFileSystem.ClaimStamp(info) == stamp, hash.finalize() == sha256 else {
+        guard fstat(descriptor, &info) == 0, fileSystem.claimStamp(info) == stamp, hash.finalize() == sha256 else {
             throw LauncherError.io("Copy source changed during read")
         }
     }
@@ -1571,7 +1612,7 @@ extension ContainedFileSystem.RegularFileClaim {
         }
         var hash = StreamingHasher(.sha256); hash.update(data)
         var info = stat()
-        guard fstat(descriptor, &info) == 0, ContainedFileSystem.ClaimStamp(info) == stamp, hash.finalize() == sha256 else { throw LauncherError.io("Claim changed during read") }
+        guard fstat(descriptor, &info) == 0, fileSystem.claimStamp(info) == stamp, hash.finalize() == sha256 else { throw LauncherError.io("Claim changed during read") }
         return data
     }
     package func fullSync() throws { try fileSystem.fileOps.synchronize(descriptor, durable: true) }
@@ -1598,7 +1639,7 @@ extension ContainedFileSystem {
         var record = Removal(source: source, expected: expected)
         try writeAtomically(JSONEncoder().encode(record), to: note)
         var observed: ClaimStamp?
-        guard try quarantineEntry(at: source, to: claimed, in: self, matching: ClaimStamp(info), didMove: { moved in
+        guard try quarantineEntry(at: source, to: claimed, in: self, matching: claimStamp(info), didMove: { moved in
             observed = moved; record.moved = moved
             try writeAtomically(JSONEncoder().encode(record), to: note)
         }) else { return false }
