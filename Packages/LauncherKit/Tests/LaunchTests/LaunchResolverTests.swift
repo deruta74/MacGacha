@@ -97,7 +97,20 @@ func metalHUDOptionsResolveExactly(backend: RuntimeBackend, enabled: Bool) throw
     #expect(value.copyIfPresent.first?.toSystem32 == "HoYoKProtect.sys")
     #expect(value.requiredComponents == [.steamShim])
     #expect(value.preparation == PreparationRequest(retina: false, steamShim: roots[.steamShim], dxmtExtras: [], nvidiaKeys: false,
-        windowsVersion: .win11, wpfSoftwareRendering: true))
+        windowsVersion: .win11, wpfSoftwareRendering: true,
+        gameData: GameDataTransferRequest(gameID: "genshin", product: "Genshin Impact", installRoot: installRoot, albumDataDirectory: nil)))
+}
+
+@Test(arguments: GameDefinition.all) func gameDataTransferIsScopedToEachEdition(game: GameDefinition) throws {
+    var settings = LaunchSettings.defaults(for: game.id)
+    settings.compatibilityPatches = false
+    let request = try #require(resolve(game.id, settings: settings).preparation.gameData)
+    #expect(request.gameID == game.id)
+    #expect(request.product == game.unityLogProductName)
+    #expect(request.installRoot == installRoot)
+    let expectedAlbum = game.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil
+    #expect(request.albumDataDirectory == expectedAlbum)
+    if game.id == "petit-planet" { #expect(request.product == "PetitPlanet") }
 }
 
 @Test func starRailDefaults() throws {

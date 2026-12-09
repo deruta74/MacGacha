@@ -79,6 +79,8 @@ public struct LaunchPreparation: Sendable {
         // Checked on every launch, not only at a revision bump, so a font skipped
         // because its macOS source was unavailable is copied once it returns.
         try provisionFallbackFonts(in: prefixFS)
+        let gameData = try await transferGameData(request, prefixFS: prefixFS, prefixName: path.components[1],
+            binary: binary, environment: environment)
         let needsProvisioning = (marker.provisioningRevision ?? 0) < Self.provisioningRevision
         if needsProvisioning {
             try await run(binary, ["reg", "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
@@ -154,7 +156,78 @@ public struct LaunchPreparation: Sendable {
             marker.provisioningRevision = Self.provisioningRevision
             try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: SafeRelativePath("\(path)/.macgacha-prefix.pending"))
         }
-        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady)
+        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady, gameData: gameData)
+    }
+
+    private func transferGameData(_ request: PreparationRequest, prefixFS: ContainedFileSystem, prefixName: String,
+        binary: URL, environment: [String: String]) async throws -> GameDataTransferOutcome? {
+        guard let request = request.gameData else { return nil }
+        var sources = 0
+        func record(_ outcome: GameDataTransferOutcome) -> GameDataTransferOutcome {
+            let name: String, values: Int, album: Int
+            switch outcome {
+            case .done(let count, let entries): (name, values, album) = ("done", count, entries)
+            case .noSource: (name, values, album) = ("noSource", 0, 0)
+            case .skipped: (name, values, album) = ("skipped", 0, 0)
+            case .failed: (name, values, album) = ("failed", 0, 0)
+            }
+            log.post(outcome == .failed ? .warning : .info, "gameData", "Game data transfer",
+                metadata: ["outcome": name, "sources": String(sources), "values": String(values), "albumEntries": String(album)])
+            return outcome
+        }
+        do {
+            try Task.checkCancellation()
+            let marker = try SafeRelativePath(GameDataTransfer.markerName)
+            if try prefixFS.itemType(at: marker, allowingLeafSymlink: true) != nil { return record(.skipped) }
+
+            // A registry snapshot must include any writes the server was still saving.
+            let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
+            let waited = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
+                currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
+            try Task.checkCancellation()
+            guard waited.exitCode == 0 else { return record(.failed) }
+
+            let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes"))
+            guard let prefixes else { return record(.failed) }
+            let current = try GameDataTransfer.readCurrentRegistry(in: prefixFS)
+            let candidates = try GameDataTransfer.readSources(in: prefixes, currentPrefix: prefixName, gameID: request.gameID)
+            sources = candidates.count
+            let date = Date()
+            if candidates.isEmpty {
+                try await GameDataTransfer.writeMarker(.noSource, sources: [], date: date, in: prefixFS)
+                return record(.noSource)
+            }
+            let plan = try GameDataTransfer.plan(current: current.values, sources: candidates, request: request)
+            try Task.checkCancellation()
+            if !plan.isEmpty {
+                let bytes = try WineRegistryText.importFile(plan.additions)
+                try GameDataTransfer.backUp(current.bytes, date: date, in: prefixFS)
+                try await importGameData(bytes, prefixFS: prefixFS, binary: binary, environment: environment)
+            }
+            try await GameDataTransfer.writeMarker(.done, sources: candidates.map(\.name), date: date, in: prefixFS)
+            return record(.done(values: plan.valueCount, album: plan.albumEntryCount))
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled {
+                throw LauncherError.cancelled
+            }
+            return record(.failed)
+        }
+    }
+
+    private func importGameData(_ bytes: Data, prefixFS: ContainedFileSystem, binary: URL, environment: [String: String]) async throws {
+        let filename = "macgacha-game-data-\(UUID().uuidString).reg"
+        let path = try SafeRelativePath("drive_c/windows/temp/\(filename)")
+        do {
+            try prefixFS.writeAtomically(bytes, to: path)
+            let result = try await runner.run(binary, arguments: ["reg", "import", "C:\\windows\\temp\\\(filename)"],
+                environment: environment, currentDirectory: nil, timeout: .seconds(30), timeoutWait: timeoutWait)
+            try Task.checkCancellation()
+            guard result.exitCode == 0 else { throw LauncherError.io("Game data import failed") }
+            try prefixFS.removeFile(at: path)
+        } catch {
+            try? await BlockingIO.finish { try prefixFS.removeFile(at: path) }
+            throw error
+        }
     }
 
     private func provisionFallbackFonts(in prefix: ContainedFileSystem) throws {

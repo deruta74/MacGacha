@@ -15,13 +15,13 @@ struct GameDataPlan: Equatable, Sendable {
     var isEmpty: Bool { additions.isEmpty }
 }
 
-enum GameDataTransfer {
+package enum GameDataTransfer {
     private typealias RegistryName = [UInt16]
     private static let maxValueBytes = 1024 * 1024
     private static let software = registryName("Software")
     private static let sdk = registryName("miHoYoSDK")
 
-    static func isSourcePrefixName(_ name: String, gameID: String) -> Bool {
+    package static func isSourcePrefixName(_ name: String, gameID: String) -> Bool {
         let prefix = (gameID + "-").utf8
         let bytes = name.utf8
         guard bytes.first != 0x2e, bytes.starts(with: prefix) else { return false }

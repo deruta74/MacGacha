@@ -877,6 +877,301 @@ import TestSupport
     }
 }
 
+extension LaunchPreparationTests {
+    @Test func transferImportsPlannedValuesOnceAndWritesMarker() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            let original = try fixture.writeRegistry()
+            let source = try fixture.writeSource()
+            let imports = Mutex([String]())
+            let runner = FakeProcessRunner { call in
+                if let file = try fixture.importText(call) { imports.withLock { $0.append(file) } }
+                return preparationSuccess()
+            }
+            let log = EventLog(directory: fixture.base.paths.logs)
+            let outcome = try await fixture.prepare(runner, log: log)
+            #expect(outcome.gameData == .done(values: 1, album: 0))
+            let commands = runner.invocations
+            #expect(commands.first?.executable == fixture.base.wine.deletingLastPathComponent().appendingPathComponent("wineserver"))
+            #expect(commands.first?.arguments == ["-w"])
+            #expect(commands.dropFirst().first?.executable == fixture.base.wine)
+            #expect(commands.dropFirst().first?.environment["WINEPREFIX"] == fixture.base.prefix.path)
+            #expect(commands.dropFirst().first?.arguments.last?.hasPrefix(#"C:\windows\temp\macgacha-game-data-"#) == true)
+            #expect(commands.last?.arguments == ["-w"])
+            let file = try #require(imports.withLock { $0.first })
+            #expect(file.contains(#"[HKEY_CURRENT_USER\Software\miHoYo\Genshin Impact]"#))
+            #expect(file.contains(#""Setting"=dword:00000001"#))
+            #expect(try fixture.marker()["revision"] as? Int == 1)
+            #expect(try fixture.marker()["outcome"] as? String == "done")
+            #expect(try fixture.marker()["sources"] as? [String] == ["genshin-d3dmetal-older"])
+            let date = try #require(try fixture.marker()["date"] as? String)
+            #expect(ISO8601DateFormatter().date(from: date) != nil)
+            let backups = try fixture.backups()
+            #expect(backups.count == 1)
+            let backup = try #require(backups.first)
+            #expect(backup.components.last?.wholeMatch(of: /user-[0-9]{8}T[0-9]{6}(\.[0-9]+)?Z\.reg/) != nil)
+            #expect(try fixture.fs.readFile(at: backup, maxBytes: 4096) == original)
+            #expect(try fixture.base.fs.readFile(at: fixture.sourcePath(), maxBytes: 4096) == source)
+            #expect(try fixture.fs.contentsOfDirectory(at: fixture.temporaryDirectory).isEmpty)
+            await log.flush()
+            let bytes = try fixture.base.fs.readFile(at: SafeRelativePath("Logs/macgacha.log"), maxBytes: 4096)
+            let events = try bytes.split(separator: 10).map { try JSONDecoder().decode(EventLog.Record.self, from: Data($0)) }
+            #expect(events.filter { $0.category == "gameData" }.map(\.metadata) ==
+                [["outcome": "done", "sources": "1", "values": "1", "albumEntries": "0"]])
+            #expect(!String(decoding: bytes, as: UTF8.self).contains("genshin-d3dmetal-older"))
+        }
+    }
+
+    @Test func secondLaunchDoesNotImportAgain() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            #expect(try await fixture.prepare(FakeProcessRunner()).gameData == .done(values: 1, album: 0))
+            let second = FakeProcessRunner()
+            #expect(try await fixture.prepare(second).gameData == .skipped)
+            #expect(second.invocations.map(\.arguments).filter { $0 == ["-w"] }.count == 1)
+            #expect(!second.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.backups().count == 1)
+        }
+    }
+
+    @Test(arguments: [false, true]) func noSourceWritesNoSourceMarker(unrelatedEdition: Bool) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url,
+                game: unrelatedEdition ? "petit-planet" : "genshin")
+            try fixture.writeRegistry()
+            if unrelatedEdition {
+                try fixture.writeSource(name: "petit-planet-cn-d3dmetal-older")
+            }
+            let runner = FakeProcessRunner()
+            #expect(try await fixture.prepare(runner).gameData == .noSource)
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.marker()["outcome"] as? String == "noSource")
+            #expect(try fixture.marker()["sources"] as? [String] == [])
+            #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test func failedImportLeavesNoMarker() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            let failure = FakeProcessRunner { call in
+                if try fixture.importText(call) != nil { return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data()) }
+                return preparationSuccess()
+            }
+            #expect(try await fixture.prepare(failure).gameData == .failed)
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(try fixture.fs.contentsOfDirectory(at: fixture.temporaryDirectory).isEmpty)
+            #expect(try fixture.base.revision() == LaunchPreparation.provisioningRevision)
+            let retry = FakeProcessRunner()
+            #expect(try await fixture.prepare(retry).gameData == .done(values: 1, album: 0))
+            #expect(retry.invocations.filter { $0.arguments.starts(with: ["reg", "import"]) }.count == 1)
+        }
+    }
+
+    @Test func transferWaitsForWineserverBeforeParsing() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            let runner = FakeProcessRunner { call in
+                if call.arguments == ["-w"] { try fixture.writeRegistry(#""Setting"=dword:00000002"#) }
+                return preparationSuccess()
+            }
+            #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
+            #expect(try fixture.marker()["outcome"] as? String == "done")
+            #expect(try fixture.marker()["sources"] as? [String] == ["genshin-d3dmetal-older"])
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true]) func cancellationStopsPreparation(duringImport: Bool) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            let entered = TestEvent(), release = TestEvent()
+            let runner = FakeProcessRunner { call in
+                if duringImport ? call.arguments.starts(with: ["reg", "import"]) : call.arguments == ["-w"] {
+                    entered.signal()
+                    try await release.wait()
+                }
+                return preparationSuccess()
+            }
+            let worker = Task { try await fixture.prepare(runner) }
+            try await entered.wait()
+            worker.cancel()
+            await #expect(throws: LauncherError.cancelled) { try await worker.value }
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(try fixture.fs.contentsOfDirectory(at: fixture.temporaryDirectory).isEmpty)
+            #expect(try fixture.base.revision() == nil)
+        }
+    }
+
+    @Test(arguments: ["missing", "invalid", "oversized"]) func unusableCurrentRegistryDoesNotImport(problem: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeSource()
+            if problem == "invalid" {
+                try fixture.fs.writeAtomically(Data("not a registry".utf8), to: fixture.userRegistry)
+            } else if problem == "oversized" {
+                try fixture.fs.writeAtomically(Data(count: (64 << 20) + 1), to: fixture.userRegistry)
+            }
+            let runner = FakeProcessRunner()
+            #expect(try await fixture.prepare(runner).gameData == .failed)
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test func oversizedCurrentValueIsStillPresent() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry("\"Setting\"=\"" + String(repeating: "a", count: (1 << 19)) + "\"")
+            try fixture.writeSource()
+            #expect(try await fixture.prepare(FakeProcessRunner()).gameData == .done(values: 0, album: 0))
+            #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test func sourceDiscoveryUsesTheNewestSixteenRegularRegistries() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            let names = (0...16).map { "genshin-d3dmetal-fixture-\($0)" }
+            for (index, name) in names.enumerated() {
+                try fixture.writeSource(name: name)
+                let url = try fixture.sourcePath(name).resolved(against: fixture.base.paths.root)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index + 1))], ofItemAtPath: url.path)
+            }
+            let external = try SafeRelativePath("RegistryOutsidePrefixes")
+            try fixture.base.fs.writeAtomically(Data("not Wine registry".utf8), to: external)
+            try fixture.base.fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-dxmt-linked-file"))
+            try fixture.base.fs.createSymbolicLink(at: fixture.sourcePath("genshin-dxmt-linked-file"),
+                target: external.resolved(against: fixture.base.paths.root).path)
+            try fixture.base.fs.createSymbolicLink(at: SafeRelativePath("Prefixes/genshin-dxmt-linked-dir"),
+                target: fixture.base.prefix.path)
+            #expect(try await fixture.prepare(FakeProcessRunner()).gameData == .done(values: 1, album: 0))
+            #expect(try fixture.marker()["sources"] as? [String] == Array(names.dropFirst().reversed()))
+        }
+    }
+
+    @Test func albumImportRequiresContainedRegularThumbnails() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url, game: "petit-planet")
+            try fixture.writeRegistry()
+            try fixture.writeSource(name: "petit-planet-d3dmetal-older",
+                value: #""UserLocalData_123_20038_h1"=hex:5b,31,2c,32,2c,33,2c,2d,34,5d"#)
+            let album = "Games/Synthetic/PetitPlanet_Data/Persistent/PhData/123"
+            try fixture.base.fs.writeAtomically(Data([1]), to: SafeRelativePath("\(album)/1.tn"))
+            let external = try SafeRelativePath("ExternalThumbnail")
+            try fixture.base.fs.writeAtomically(Data([2]), to: external)
+            try fixture.base.fs.createSymbolicLink(at: SafeRelativePath("\(album)/2.tn"),
+                target: external.resolved(against: fixture.base.paths.root).path)
+            try fixture.base.fs.createDirectory(at: SafeRelativePath("\(album)/3.tn"))
+            try fixture.base.fs.writeAtomically(Data([4]), to: SafeRelativePath("\(album)/-4.tn"))
+            let runner = FakeProcessRunner { call in
+                if let text = try fixture.importText(call) {
+                    #expect(text.contains(#""UserLocalData_123_20038_h1"=hex(3):5b,31,5d"#))
+                }
+                return preparationSuccess()
+            }
+            #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 1))
+        }
+    }
+
+    @Test func backupRetentionKeepsThreeAndLeavesOtherFilesAlone() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            for day in 1...3 {
+                try fixture.fs.writeAtomically(Data([UInt8(day)]),
+                    to: SafeRelativePath(".macgacha-game-data-backup/user-2000010\(day)T000000Z.reg"))
+            }
+            try fixture.fs.writeAtomically(Data(), to: SafeRelativePath(".macgacha-game-data-backup/keep.txt"))
+            #expect(try await fixture.prepare(FakeProcessRunner()).gameData == .done(values: 1, album: 0))
+            let names = try fixture.backups().compactMap { $0.components.last }
+            #expect(names.count == 4)
+            #expect(names.contains("keep.txt"))
+            #expect(!names.contains("user-20000101T000000Z.reg"))
+            #expect(names.contains("user-20000102T000000Z.reg"))
+            #expect(names.contains("user-20000103T000000Z.reg"))
+        }
+    }
+}
+
+private struct GameDataPreparationFixture {
+    let base: PreparationFixture
+    let fs: ContainedFileSystem
+    let game: String
+    let installation: URL
+    let userRegistry = try! SafeRelativePath("user.reg")
+    let markerPath = try! SafeRelativePath(".macgacha-game-data.json")
+    let temporaryDirectory = try! SafeRelativePath("drive_c/windows/temp")
+
+    init(root: URL, game: String = "genshin") async throws {
+        base = try await PreparationFixture(root: root, game: game)
+        fs = try ContainedFileSystem(root: base.prefix)
+        self.game = game
+        installation = root.appendingPathComponent("Games/Synthetic", isDirectory: true)
+        try base.fs.createDirectory(at: SafeRelativePath("Games/Synthetic"))
+        try fs.createDirectory(at: temporaryDirectory)
+    }
+
+    func prepare(_ runner: FakeProcessRunner, log: EventLog? = nil) async throws -> PreparationOutcome {
+        let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false,
+            gameData: GameDataTransferRequest(gameID: game, product: game == "genshin" ? "Genshin Impact" : "PetitPlanet",
+                installRoot: installation, albumDataDirectory: game == "genshin" ? nil : "PetitPlanet_Data/Persistent/PhData"))
+        return try await base.preparer(runner, log: log).ensure(prefix: base.prefix, wineBinary: base.wine, request: request)
+    }
+
+    @discardableResult func writeRegistry(_ value: String = "") throws -> Data {
+        let bytes = registry(value)
+        try fs.writeAtomically(bytes, to: userRegistry)
+        return bytes
+    }
+
+    @discardableResult func writeSource(name: String = "genshin-d3dmetal-older", value: String = #""Setting"=dword:00000001"#) throws -> Data {
+        let bytes = registry(value)
+        try base.fs.writeAtomically(bytes, to: sourcePath(name))
+        return bytes
+    }
+
+    func sourcePath(_ name: String = "genshin-d3dmetal-older") throws -> SafeRelativePath {
+        try SafeRelativePath("Prefixes/\(name)/user.reg")
+    }
+
+    func importText(_ call: FakeProcessRunner.Invocation) throws -> String? {
+        guard call.arguments.starts(with: ["reg", "import"]) else { return nil }
+        let argument = try #require(call.arguments.last)
+        let filename = try #require(argument.split(separator: "\\").last)
+        let data = try fs.readFile(at: SafeRelativePath("\(temporaryDirectory)/\(filename)"), maxBytes: 4096)
+        #expect(data.starts(with: [0xff, 0xfe]))
+        return String(data: data.dropFirst(2), encoding: .utf16LittleEndian)
+    }
+
+    func marker() throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: fs.readFile(at: markerPath, maxBytes: 4096)) as? [String: Any])
+    }
+
+    func backups() throws -> [SafeRelativePath] {
+        let path = try SafeRelativePath(".macgacha-game-data-backup")
+        guard try fs.itemType(at: path) != nil else { return [] }
+        return try fs.contentsOfDirectory(at: path)
+    }
+
+    private func registry(_ values: String) -> Data {
+        let product = game == "genshin" ? "Genshin Impact" : "PetitPlanet"
+        return Data("WINE REGISTRY Version 2\n\n[Software\\\\miHoYo\\\\\(product)] 1\n\(values)\n".utf8)
+    }
+}
+
 private let wpfKey = "HKCU\\Software\\Microsoft\\Avalon.Graphics"
 
 private struct PreparationFixture: Sendable {
@@ -885,7 +1180,7 @@ private struct PreparationFixture: Sendable {
     static let fontsPath = try! SafeRelativePath("Prefixes/genshin-dxmt/drive_c/windows/Fonts")
     static let shimDestinations = [("steam64.exe", "system32/steam.exe"), ("steam32.exe", "syswow64/steam.exe"),
         ("lsteamclient64.dll", "system32/lsteamclient.dll"), ("lsteamclient32.dll", "syswow64/lsteamclient.dll")]
-    init(root: URL) async throws {
+    init(root: URL, game: String = "genshin") async throws {
         paths = AppPaths(root: root); fs = try ContainedFileSystem(root: root)
         wine = root.appendingPathComponent("Runtimes/bundle/bin/wine")
         shim = root.appendingPathComponent("Runtimes/shim")
@@ -896,8 +1191,8 @@ private struct PreparationFixture: Sendable {
         for name in ["Arial.ttf", "Tahoma.ttf", "Arial Unicode.ttf"] {
             try fs.writeAtomically(Self.fontBytes(name), to: SafeRelativePath("FontSources/\(name)"))
         }
-        prefix = try await PrefixManager(paths: paths, runner: FakeProcessRunner(), inspector: IdlePrefixInspector()).createPrefix(game: "genshin", backend: .dxmt, wineBinary: wine)
-        try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-dxmt/drive_c/windows/system32"))
+        prefix = try await PrefixManager(paths: paths, runner: FakeProcessRunner(), inspector: IdlePrefixInspector()).createPrefix(game: game, backend: .dxmt, wineBinary: wine)
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/\(prefix.lastPathComponent)/drive_c/windows/system32"))
     }
     func request(retina: Bool = false, nvidia: Bool = false) -> PreparationRequest {
         PreparationRequest(retina: retina, steamShim: shim, dxmtExtras: [], nvidiaKeys: nvidia)
