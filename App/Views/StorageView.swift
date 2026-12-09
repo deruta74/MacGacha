@@ -189,7 +189,7 @@ struct StorageView: View {
     private func detail(_ candidate: StorageCleanupCandidate) -> String {
         switch candidate.kind {
         case .orphanedPrefix:
-            String(localized: "No game uses it anymore. Game files and saved logins are elsewhere and stay.")
+            String(localized: "No game uses it anymore. It may still hold game settings and album entries, which MacGacha copies to the current prefix when you play. Game files and saved logins are in the game folder and stay.")
         case .runtimeVersion:
             String(localized: "No game uses this version and it isn't pinned. You can install it again from Dependencies.")
         case .oldSessionLog:

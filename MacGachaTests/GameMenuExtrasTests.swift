@@ -168,11 +168,44 @@ import Launch
         #expect(model.prefixResetGame == nil)
     }
 
-    @Test func prefixResetReservesAppAcrossSuspensionAndReleasesAfterFailure() async throws {
+    @Test func gameDataCopyIsBlockedLikePrefixReset() async throws {
+        let fixture = try MenuExtrasFixture(), model = fixture.model
+        defer { fixture.remove() }
+        await model.start()
+        let fs = try ContainedFileSystem(root: fixture.paths.root)
+        let marker = try SafeRelativePath("Prefixes/genshin-dxmt/.macgacha-game-data.json")
+        let bytes = Data("keep".utf8)
+        try fs.writeAtomically(bytes, to: marker)
+        model.launchSlotOwner = "zzz"
+        let blocker = try #require(model.prefixResetBlocker(for: "genshin"))
+        #expect(blocker == .game)
+        await #expect(throws: LauncherError.busy(blocker.reason)) { try await model.requestGameDataCopy("genshin") }
+        #expect(try fs.readFile(at: marker, maxBytes: 100) == bytes)
+        #expect(model.prefixResetGame == nil)
+    }
+
+    @Test func gameDataCopyReturnsFalseWithoutOlderPrefix() async throws {
+        let fixture = try MenuExtrasFixture(), model = fixture.model
+        defer { fixture.remove() }
+        await model.start()
+        let fs = try ContainedFileSystem(root: fixture.paths.root)
+        try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/genshin-dxmt/user.reg"))
+        #expect(try await model.requestGameDataCopy("genshin") == false)
+        #expect(model.prefixResetGame == nil)
+        try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/genshin-d3dmetal/user.reg"))
+        #expect(try await model.requestGameDataCopy("genshin"))
+        #expect(model.prefixResetGame == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func prefixResetReservesAppAcrossSuspensionAndReleasesAfterFailure(copy: Bool) async throws {
         let gate = MenuResetGate(), fixture = try MenuExtrasFixture(resetter: gate), model = fixture.model
         defer { fixture.remove() }
         await model.start()
-        let operation = Task { try await model.resetWinePrefix("genshin") }
+        let operation = Task {
+            if copy { _ = try await model.requestGameDataCopy("genshin") }
+            else { try await model.resetWinePrefix("genshin") }
+        }
         await gate.entered()
         #expect(model.prefixResetBlocker(for: "zzz") == .resetting)
         #expect(model.isBusyForUpdates)
@@ -213,6 +246,10 @@ private actor MenuResetGate: WinePrefixResetting {
     func reset(game: String) async throws {
         await withCheckedContinuation { resume = $0; arrivals.continuation.yield(()) }
         throw LauncherError.io("Injected reset failure")
+    }
+    func requestGameDataCopy(game: String) async throws -> Int {
+        try await reset(game: game)
+        return 0
     }
     func entered() async { var iterator = arrivals.stream.makeAsyncIterator(); _ = await iterator.next() }
     func release() { resume?.resume(); resume = nil }

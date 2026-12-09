@@ -9240,6 +9240,170 @@
         }
       }
     },
+    "Copy" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salin"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คัดลอก"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопіювати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sao chép"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製"
+          }
+        }
+      }
+    },
+    "Copy Game Data from Older Prefixes…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spieldaten aus älteren Präfixen kopieren…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar datos del juego desde prefijos anteriores…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier les données du jeu depuis d’anciens préfixes…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salin Data Gim dari Prefiks Lama…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いプレフィックスからゲームデータをコピー…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 프리픽스에서 게임 데이터 복사…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar dados do jogo de prefixos anteriores…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать данные игры из старых префиксов…"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คัดลอกข้อมูลเกมจากพรีฟิกซ์เก่า…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопіювати дані гри зі старіших префіксів…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sao chép dữ liệu trò chơi từ các prefix cũ…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从旧前缀复制游戏数据…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從舊前綴複製遊戲資料…"
+          }
+        }
+      }
+    },
     "Copying game…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -15085,6 +15249,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "遊戲設定…"
+          }
+        }
+      }
+    },
+    "Game data will be copied the next time you play." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Spieldaten werden beim nächsten Spielstart kopiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos del juego se copiarán la próxima vez que juegues."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les données du jeu seront copiées au prochain démarrage."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data gim akan disalin saat kamu bermain lagi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回のゲーム開始時にゲームデータがコピーされます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음에 게임을 시작할 때 게임 데이터가 복사됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os dados do jogo serão copiados na próxima vez que você jogar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Данные игры будут скопированы при следующем запуске."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ข้อมูลเกมจะถูกคัดลอกเมื่อคุณเข้าเกมครั้งถัดไป"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дані гри буде скопійовано під час наступного запуску."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dữ liệu trò chơi sẽ được sao chép vào lần chơi tiếp theo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏数据将在下次开始游戏时复制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲資料會在下次開始遊戲時複製。"
           }
         }
       }
@@ -24146,84 +24392,84 @@
         }
       }
     },
-    "No game uses it anymore. Game files and saved logins are elsewhere and stay." : {
+    "No game uses it anymore. It may still hold game settings and album entries, which MacGacha copies to the current prefix when you play. Game files and saved logins are in the game folder and stay." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kein Spiel nutzt es mehr. Spieldateien und gespeicherte Anmeldungen liegen woanders und bleiben erhalten."
+            "value" : "Kein Spiel verwendet dieses Präfix mehr. Es kann noch Spieleinstellungen und Fotoalbumeinträge enthalten, die MacGacha beim Spielstart in das aktuelle Präfix kopiert. Spieldateien und gespeicherte Anmeldedaten bleiben im Spielordner."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ningún juego lo usa ya. Los archivos de los juegos y los inicios de sesión guardados están en otro lugar y se conservan."
+            "value" : "Ningún juego usa ya este prefijo. Puede que aún contenga ajustes del juego y entradas del álbum de fotos que MacGacha copiará al prefijo actual cuando juegues. Los archivos del juego y los datos de inicio de sesión guardados permanecen en la carpeta del juego."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plus aucun jeu ne l'utilise. Les fichiers des jeux et les connexions enregistrées sont ailleurs et restent."
+            "value" : "Aucun jeu n’utilise plus ce préfixe. Il peut encore contenir des réglages et des entrées de l’album photo que MacGacha copiera dans le préfixe actuel au démarrage du jeu. Les fichiers du jeu et les identifiants enregistrés restent dans le dossier du jeu."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak ada game yang memakainya lagi. File game dan login tersimpan ada di tempat lain dan tetap aman."
+            "value" : "Prefiks ini tidak lagi digunakan oleh gim mana pun. Prefiks ini mungkin masih menyimpan pengaturan gim dan entri album foto yang akan disalin MacGacha ke prefiks saat ini saat kamu bermain. Berkas gim dan data login tersimpan tetap berada di folder gim."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "どのゲームも使っていません。ゲームファイルと保存済みのログイン情報は別の場所にあり、そのまま残ります。"
+            "value" : "このプレフィックスは現在どのゲームにも使われていません。ゲーム設定やアルバム項目が残っている場合、MacGacha はゲーム開始時にそれらを現在のプレフィックスにコピーします。ゲームファイルと保存済みのログイン情報はゲームフォルダに残ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "더 이상 사용하는 게임이 없습니다. 게임 파일과 저장된 로그인 정보는 다른 곳에 있으며 그대로 유지됩니다."
+            "value" : "이 프리픽스를 사용하는 게임은 더 이상 없습니다. 게임 설정과 사진 앨범 항목이 남아 있을 수 있으며, 게임을 시작하면 MacGacha가 이를 현재 프리픽스로 복사합니다. 게임 파일과 저장된 로그인 정보는 게임 폴더에 그대로 남습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum jogo o usa mais. Os arquivos dos jogos e os logins salvos ficam em outro lugar e são mantidos."
+            "value" : "Nenhum jogo usa mais este prefixo. Ele ainda pode conter configurações do jogo e itens do álbum de fotos, que o MacGacha copiará para o prefixo atual quando você jogar. Os arquivos do jogo e os dados de login salvos permanecem na pasta do jogo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ни одна игра его больше не использует. Файлы игр и сохранённые входы хранятся отдельно и останутся."
+            "value" : "Этот префикс больше не используется ни одной игрой. В нём могут остаться настройки игры и записи фотоальбома, которые MacGacha скопирует в текущий префикс при запуске игры. Файлы игры и сохранённые данные для входа останутся в папке игры."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่มีเกมใดใช้แล้ว ไฟล์เกมและข้อมูลล็อกอินที่บันทึกไว้อยู่ที่อื่นและจะยังอยู่"
+            "value" : "ไม่มีเกมใดใช้พรีฟิกซ์นี้แล้ว พรีฟิกซ์นี้อาจยังเก็บการตั้งค่าเกมและรายการในอัลบั้มภาพ ซึ่ง MacGacha จะคัดลอกไปยังพรีฟิกซ์ปัจจุบันเมื่อคุณเข้าเกม ไฟล์เกมและข้อมูลการเข้าสู่ระบบที่บันทึกไว้จะยังอยู่ในโฟลเดอร์เกม"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Жодна гра його більше не використовує. Файли ігор і збережені входи зберігаються окремо й залишаться."
+            "value" : "Цей префікс більше не використовується жодною грою. У ньому ще можуть бути налаштування гри й записи фотоальбому, які MacGacha скопіює до поточного префікса під час запуску гри. Файли гри та збережені дані для входу залишаться в теці гри."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không còn trò chơi nào dùng nó. Tệp trò chơi và thông tin đăng nhập đã lưu nằm ở nơi khác và vẫn được giữ."
+            "value" : "Không còn trò chơi nào dùng prefix này. Prefix có thể vẫn chứa thiết lập trò chơi và các mục trong album ảnh mà MacGacha sẽ sao chép vào prefix hiện tại khi bạn chơi. Tệp trò chơi và thông tin đăng nhập đã lưu vẫn nằm trong thư mục trò chơi."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已没有游戏使用它。游戏文件和已保存的登录信息在别处，不受影响。"
+            "value" : "已没有游戏使用此前缀。其中可能还保留着游戏设置和相册条目，MacGacha 会在开始游戏时将它们复制到当前前缀。游戏文件和保存的登录信息仍保留在游戏文件夹中。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已沒有遊戲使用它。遊戲檔案和已儲存的登入資訊在別處，不受影響。"
+            "value" : "已沒有遊戲使用此前綴。其中可能還保留著遊戲設定和相簿項目，MacGacha 會在開始遊戲時將它們複製到目前的前綴。遊戲檔案與已儲存的登入資訊仍保留在遊戲資料夾中。"
           }
         }
       }
@@ -37477,6 +37723,88 @@
         }
       }
     },
+    "The next time you play, MacGacha copies this game’s settings and album entries that exist only in older Wine prefixes. Nothing in the current prefix is overwritten and the older prefixes stay unchanged." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim nächsten Spielstart kopiert MacGacha die Einstellungen und Fotoalbumeinträge dieses Spiels, die nur in älteren Wine-Präfixen vorhanden sind. Im aktuellen Präfix wird nichts überschrieben und die älteren Präfixe bleiben unverändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La próxima vez que juegues, MacGacha copiará los ajustes y las entradas del álbum de fotos de este juego que solo estén en prefijos de Wine anteriores. No se sobrescribirá nada en el prefijo actual y los anteriores no cambiarán."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Au prochain démarrage du jeu, MacGacha copiera les réglages et les entrées de l’album photo de ce jeu qui ne se trouvent que dans d’anciens préfixes Wine. Rien ne sera écrasé dans le préfixe actuel et les anciens préfixes resteront inchangés."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saat kamu bermain lagi, MacGacha akan menyalin pengaturan dan entri album foto gim ini yang hanya ada di prefiks Wine lama. Tidak ada data di prefiks saat ini yang akan ditimpa dan prefiks lama tidak akan berubah."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回のゲーム開始時に、MacGacha は古い Wine プレフィックスにのみ保存されているこのゲームの設定やアルバム項目をコピーします。現在のプレフィックスの内容は上書きされず、古いプレフィックスも変更されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음에 게임을 시작하면 MacGacha가 이전 Wine 프리픽스에만 있는 이 게임의 설정과 사진 앨범 항목을 복사합니다. 현재 프리픽스의 데이터는 덮어쓰지 않으며 이전 프리픽스도 변경되지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na próxima vez que você jogar, o MacGacha copiará as configurações e os itens do álbum de fotos deste jogo que só existem em prefixos anteriores do Wine. Nada será sobrescrito no prefixo atual e os prefixos anteriores permanecerão inalterados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При следующем запуске MacGacha скопирует настройки этой игры и записи её фотоальбома, которые есть только в старых префиксах Wine. Данные в текущем префиксе не будут перезаписаны, а старые префиксы останутся без изменений."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อคุณเข้าเกมครั้งถัดไป MacGacha จะคัดลอกการตั้งค่าและรายการในอัลบั้มภาพของเกมนี้ที่มีเฉพาะในพรีฟิกซ์ Wine เก่า ข้อมูลในพรีฟิกซ์ปัจจุบันจะไม่ถูกเขียนทับ และพรีฟิกซ์เก่าจะไม่เปลี่ยนแปลง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під час наступного запуску MacGacha скопіює налаштування цієї гри й записи її фотоальбому, які є лише в старіших префіксах Wine. Дані в поточному префіксі не буде перезаписано, а старіші префікси залишаться без змін."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lần chơi tiếp theo, MacGacha sẽ sao chép các thiết lập và mục trong album ảnh của trò chơi này chỉ có trong các prefix Wine cũ. Không có dữ liệu nào trong prefix hiện tại bị ghi đè và các prefix cũ sẽ không thay đổi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次开始游戏时，MacGacha 会复制仅存在于旧 Wine 前缀中的此游戏设置和相册条目。当前前缀中的内容不会被覆盖，旧前缀也不会改变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次開始遊戲時，MacGacha 會複製僅存在於舊 Wine 前綴中的此遊戲設定和相簿項目。現有前綴中的內容不會被覆寫，舊前綴也不會變更。"
+          }
+        }
+      }
+    },
     "The operation could not finish. Check access to the selected folder and try again." : {
       "localizations" : {
         "de" : {
@@ -46868,6 +47196,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟動設定已變更，可能與故障有關。"
+          }
+        }
+      }
+    },
+    "No older Wine prefix of this game was found." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für dieses Spiel wurde kein älteres Wine-Präfix gefunden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha encontrado ningún prefijo de Wine anterior para este juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun ancien préfixe Wine n’a été trouvé pour ce jeu."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tidak ada prefiks Wine lama yang ditemukan untuk gim ini."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このゲームの古い Wine プレフィックスは見つかりませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 게임의 이전 Wine 프리픽스를 찾을 수 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum prefixo anterior do Wine foi encontrado para este jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этой игры не найдено более старого префикса Wine."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่พบพรีฟิกซ์ Wine เก่าสำหรับเกมนี้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для цієї гри не знайдено старішого префікса Wine."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tìm thấy prefix Wine cũ hơn cho trò chơi này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到此游戏的旧 Wine 前缀。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到此遊戲的舊 Wine 前綴。"
           }
         }
       }

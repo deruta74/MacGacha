@@ -49,6 +49,13 @@ struct DockGame: Identifiable, Equatable {
 
     var screenshotsMenuTitle: String { String(localized: "Open Screenshots") }
     var prefixResetTitle: String { String(localized: "Reset Wine Prefix…") }
+    var gameDataCopyTitle: String { String(localized: "Copy Game Data from Older Prefixes…") }
+    var gameDataCopyConfirmation: String {
+        String(localized: "The next time you play, MacGacha copies this game’s settings and album entries that exist only in older Wine prefixes. Nothing in the current prefix is overwritten and the older prefixes stay unchanged.")
+    }
+    var gameDataCopyConfirmButton: String { String(localized: "Copy") }
+    var gameDataCopyRequested: String { String(localized: "Game data will be copied the next time you play.") }
+    var gameDataCopyNoOlderPrefix: String { String(localized: "No older Wine prefix of this game was found.") }
     var screenshotsHelp: String { String(localized: "Screenshots you take in game appear here") }
     var prefixResetConfirmation: String {
         String(localized: "The Wine prefix will be recreated the next time you play. In-prefix settings, including Star Rail’s saved frame rate, will be reset. Game files, saved logins in the game folder and launcher settings are kept.")
@@ -73,6 +80,13 @@ struct DockGame: Identifiable, Equatable {
         prefixResetGame = id
         defer { prefixResetGame = nil; scheduleDependencyAutoUpdates() }
         try await prefixResetter.reset(game: id)
+    }
+
+    func requestGameDataCopy(_ id: String) async throws -> Bool {
+        if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
+        prefixResetGame = id
+        defer { prefixResetGame = nil; scheduleDependencyAutoUpdates() }
+        return try await prefixResetter.requestGameDataCopy(game: id) > 0
     }
 
     var dockGames: [DockGame] {
