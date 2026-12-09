@@ -8,6 +8,20 @@ public enum WineWindowsVersion: String, Sendable {
     case win11
 }
 
+public struct GameDataTransferRequest: Equatable, Sendable {
+    public let gameID: String
+    public let product: String
+    public let installRoot: URL
+    public let albumDataDirectory: String?
+
+    public init(gameID: String, product: String, installRoot: URL, albumDataDirectory: String?) {
+        self.gameID = gameID
+        self.product = product
+        self.installRoot = installRoot
+        self.albumDataDirectory = albumDataDirectory
+    }
+}
+
 /// Per-launch prefix state. LaunchPreparation (Task 8) applies this request.
 public struct PreparationRequest: Equatable, Sendable {
     public let windowsVersion: WineWindowsVersion?
@@ -21,10 +35,11 @@ public struct PreparationRequest: Equatable, Sendable {
     /// The ZZZ edition whose saved WebView render method is cleared, if any.
     public let webViewRenderReset: Region?
     public let wpfSoftwareRendering: Bool
+    public let gameData: GameDataTransferRequest?
 
     public init(retina: Bool, steamShim: URL?, dxmtExtras: [String], nvidiaKeys: Bool, crypt32Native: Bool = false,
         starRailFrameRate: StarRailFrameRate? = nil, starRailRegion: Region = .global, windowsVersion: WineWindowsVersion? = nil,
-        webViewRenderReset: Region? = nil, wpfSoftwareRendering: Bool = false) {
+        webViewRenderReset: Region? = nil, wpfSoftwareRendering: Bool = false, gameData: GameDataTransferRequest? = nil) {
         self.windowsVersion = windowsVersion
         self.retina = retina; self.steamShim = steamShim
         self.dxmtExtras = dxmtExtras; self.nvidiaKeys = nvidiaKeys
@@ -32,5 +47,6 @@ public struct PreparationRequest: Equatable, Sendable {
         self.starRailFrameRate = starRailFrameRate; self.starRailRegion = starRailRegion
         self.webViewRenderReset = webViewRenderReset
         self.wpfSoftwareRendering = wpfSoftwareRendering
+        self.gameData = gameData
     }
 }

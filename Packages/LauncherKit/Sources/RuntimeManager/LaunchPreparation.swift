@@ -17,6 +17,7 @@ public struct LaunchPreparation: Sendable {
     private let timeoutWait: @Sendable (Duration) async throws -> Void
     private let fontSourceDirectory: URL
     private let log: EventLog
+    private let thumbnailLookup: GameDataTransfer.ThumbnailLookup?
     private static let internetSettings = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
     private static let maximumFontBytes = 16 << 20
 
@@ -30,12 +31,13 @@ public struct LaunchPreparation: Sendable {
         timeoutWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil,
         fontSourceDirectory: URL = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental", isDirectory: true),
-        log: EventLog? = nil) {
+        log: EventLog? = nil, thumbnailLookup: GameDataTransfer.ThumbnailLookup? = nil) {
         self.paths = paths; self.runner = runner; self.fileOps = fileOps; self.inspector = inspector
         self.serverProbe = WineServerProbe(root: wineServerRoot)
         self.registryWaitTimeout = registryWaitTimeout; self.timeoutWait = timeoutWait
         self.fontSourceDirectory = fontSourceDirectory
         self.log = log ?? EventLog(directory: paths.logs)
+        self.thumbnailLookup = thumbnailLookup
     }
 
     @discardableResult public func ensure(prefix: URL, wineBinary: URL, request: PreparationRequest) async throws -> PreparationOutcome {
@@ -79,6 +81,8 @@ public struct LaunchPreparation: Sendable {
         // Checked on every launch, not only at a revision bump, so a font skipped
         // because its macOS source was unavailable is copied once it returns.
         try provisionFallbackFonts(in: prefixFS)
+        let gameData = try await transferGameData(request, prefixFS: prefixFS, prefixName: path.components[1],
+            binary: binary, environment: environment)
         let needsProvisioning = (marker.provisioningRevision ?? 0) < Self.provisioningRevision
         if needsProvisioning {
             try await run(binary, ["reg", "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
@@ -133,14 +137,7 @@ public struct LaunchPreparation: Sendable {
         // reg.exe success only acknowledges wineserver's in-memory state. Wait
         // for the server to save it, then flush the files and directory before
         // the marker's full-sync boundary can certify this provisioning revision.
-        let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
-        let persisted = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
-            currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
-        guard !Task.isCancelled else { throw LauncherError.cancelled }
-        guard persisted.exitCode == 0 else {
-            throw LauncherError.processFailed(executable: wineserver.path, exitCode: persisted.exitCode,
-                stderrTail: String(decoding: persisted.stderr.suffix(4096), as: UTF8.self))
-        }
+        try await waitForRegistry(binary, environment: environment)
         try PrefixShellFolders.validate(in: prefixFS)
         try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: prefixFS, wineBinary: binary, runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
         try PrefixShellFolders.repair(in: prefixFS)
@@ -154,7 +151,92 @@ public struct LaunchPreparation: Sendable {
             marker.provisioningRevision = Self.provisioningRevision
             try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: SafeRelativePath("\(path)/.macgacha-prefix.pending"))
         }
-        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady)
+        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady, gameData: gameData)
+    }
+
+    private func transferGameData(_ request: PreparationRequest, prefixFS: ContainedFileSystem, prefixName: String,
+        binary: URL, environment: [String: String]) async throws -> GameDataTransferOutcome? {
+        guard let request = request.gameData else { return nil }
+        var sources = 0
+        func record(_ outcome: GameDataTransferOutcome) -> GameDataTransferOutcome {
+            let name: String, values: Int, album: Int
+            switch outcome {
+            case .done(let count, let entries): (name, values, album) = ("done", count, entries)
+            case .noSource: (name, values, album) = ("noSource", 0, 0)
+            case .skipped: (name, values, album) = ("skipped", 0, 0)
+            case .failed: (name, values, album) = ("failed", 0, 0)
+            }
+            log.post(outcome == .failed ? .warning : .info, "gameData", "Game data transfer",
+                metadata: ["outcome": name, "sources": String(sources), "values": String(values), "albumEntries": String(album)])
+            return outcome
+        }
+        do {
+            try Task.checkCancellation()
+            let marker = try SafeRelativePath(GameDataTransfer.markerName)
+            if try prefixFS.itemType(at: marker, allowingLeafSymlink: true) != nil { return record(.skipped) }
+
+            // A registry snapshot must include any writes the server was still saving.
+            try await waitForRegistry(binary, environment: environment)
+
+            let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes"))
+            guard let prefixes else { return record(.failed) }
+            let keyFilter = GameDataTransfer.gameKeyFilter(for: request.product)
+            let current = try GameDataTransfer.readCurrentRegistry(in: prefixFS, keyFilter: keyFilter)
+            let candidates = try GameDataTransfer.readSources(in: prefixes, currentPrefix: prefixName, gameID: request.gameID,
+                keyFilter: keyFilter)
+            sources = candidates.count
+            let date = Date()
+            if candidates.isEmpty {
+                try await GameDataTransfer.writeMarker(.noSource, sources: [], date: date, in: prefixFS)
+                return record(.noSource)
+            }
+            let plan = try GameDataTransfer.plan(current: current.values, occupied: current.occupied, sources: candidates,
+                request: request, thumbnailLookup: thumbnailLookup)
+            try Task.checkCancellation()
+            guard plan.retainedBytes <= GameDataTransfer.maxImportRetainedBytes else { return record(.failed) }
+            if !plan.isEmpty {
+                let bytes = try WineRegistryText.importFile(plan.additions, maxBytes: GameDataTransfer.maxImportFileBytes)
+                try GameDataTransfer.backUp(current.bytes, date: date, in: prefixFS)
+                try await importGameData(bytes, prefixFS: prefixFS, binary: binary, environment: environment)
+                // A receipt must not certify an import still held in wineserver's memory.
+                try await waitForRegistry(binary, environment: environment)
+                try GameDataTransfer.verifyImport(plan.additions, in: prefixFS, keyFilter: keyFilter)
+            }
+            try await GameDataTransfer.writeMarker(.done, sources: candidates.map(\.name), date: date, in: prefixFS)
+            return record(.done(values: plan.valueCount, album: plan.albumEntryCount))
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? LauncherError) == .cancelled {
+                throw LauncherError.cancelled
+            }
+            return record(.failed)
+        }
+    }
+
+    private func waitForRegistry(_ binary: URL, environment: [String: String]) async throws {
+        let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
+        let persisted = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
+            currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
+        try Task.checkCancellation()
+        guard persisted.exitCode == 0 else {
+            throw LauncherError.processFailed(executable: wineserver.path, exitCode: persisted.exitCode,
+                stderrTail: String(decoding: persisted.stderr.suffix(4096), as: UTF8.self))
+        }
+    }
+
+    private func importGameData(_ bytes: Data, prefixFS: ContainedFileSystem, binary: URL, environment: [String: String]) async throws {
+        let filename = "macgacha-game-data-\(UUID().uuidString).reg"
+        let path = try SafeRelativePath("drive_c/windows/temp/\(filename)")
+        do {
+            try prefixFS.writeAtomically(bytes, to: path)
+            let result = try await runner.run(binary, arguments: ["reg", "import", "C:\\windows\\temp\\\(filename)"],
+                environment: environment, currentDirectory: nil, timeout: .seconds(30), timeoutWait: timeoutWait)
+            try Task.checkCancellation()
+            guard result.exitCode == 0 else { throw LauncherError.io("Game data import failed") }
+            try prefixFS.removeFile(at: path)
+        } catch {
+            try? await BlockingIO.finish { try prefixFS.removeFile(at: path) }
+            throw error
+        }
     }
 
     private func provisionFallbackFonts(in prefix: ContainedFileSystem) throws {

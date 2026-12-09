@@ -56,12 +56,21 @@ public enum StarRailFrameRate: Sendable, Equatable {
 public enum StarRailFrameRateOutcome: Sendable, Equatable {
     case applied, unchanged, missing, unreadable
 }
+
+public enum GameDataTransferOutcome: Sendable, Equatable {
+    case done(values: Int, album: Int)
+    case noSource, skipped, failed
+}
+
 public struct PreparationOutcome: Sendable, Equatable {
     public let starRailFrameRate: StarRailFrameRateOutcome?
     public let wpfSoftwareRenderingFailed: Bool
+    public let gameData: GameDataTransferOutcome?
 
-    public init(starRailFrameRate: StarRailFrameRateOutcome? = nil, wpfSoftwareRenderingFailed: Bool = false) {
+    public init(starRailFrameRate: StarRailFrameRateOutcome? = nil, wpfSoftwareRenderingFailed: Bool = false,
+        gameData: GameDataTransferOutcome? = nil) {
         self.starRailFrameRate = starRailFrameRate
         self.wpfSoftwareRenderingFailed = wpfSoftwareRenderingFailed
+        self.gameData = gameData
     }
 }

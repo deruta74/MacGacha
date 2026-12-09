@@ -190,7 +190,11 @@ public enum LaunchResolver {
                 starRailRegion: starRail ? (definition?.region ?? .global) : .global,
                 windowsVersion: definition.flatMap { [.genshin, .zzz, .honkaiImpact, .petitPlanet].contains($0.family) ? .win11 : nil },
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },
-                wpfSoftwareRendering: definition?.family == .genshin),
+                wpfSoftwareRendering: definition?.family == .genshin,
+                gameData: definition.map {
+                    GameDataTransferRequest(gameID: $0.id, product: $0.unityLogProductName, installRoot: installRoot,
+                        albumDataDirectory: $0.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil)
+                }),
             requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: displayFallback, fpsInjector: fpsInjector)
     }
 
