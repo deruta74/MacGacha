@@ -339,7 +339,9 @@ func rejectsSymlinkResolutionAbuse(attack: String) async throws {
         try await ArchiveExtractor(runner: runner).extract(archive, format: .tarGZ, into: temp.url.appendingPathComponent("target"))
         Issue.record("Unsafe link resolution accepted")
     } catch LauncherError.unsafePath { }
-    #expect(start.duration(to: .now) < .seconds(3))
+    // The bound only catches runaway resolution. It tolerates a loaded CI runner,
+    // where this took more than 5 s while it takes a fraction of a second locally.
+    #expect(start.duration(to: .now) < .seconds(30))
     #expect(runner.invocations.isEmpty)
 }
 
