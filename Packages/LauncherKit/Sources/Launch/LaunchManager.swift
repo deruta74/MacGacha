@@ -364,7 +364,8 @@ public actor LaunchManager {
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             // Hidden files are restored by inode. Refuse before anything is hidden on a
             // volume that changes inodes on rename, so no game file can stay hidden.
-            if !recipe.hidden.isEmpty {
+            // Launches with compatibility patches off hide nothing and stay allowed.
+            if !previewChoice.hidden.isEmpty {
                 let keepsFileIdentity = keepsFileIdentity
                 guard try await BlockingIO.run({ try keepsFileIdentity(installRoot) }) else { throw LauncherError.launchVolumeUnsupported }
             }
