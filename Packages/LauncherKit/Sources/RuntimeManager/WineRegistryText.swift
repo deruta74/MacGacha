@@ -17,23 +17,33 @@ enum WineRegistryText {
 
     enum ImportError: Error {
         case unrepresentableKeyPath
+        case byteLimitExceeded
     }
 
     private typealias Scalars = Substring.UnicodeScalarView
     private static let hexDigits = Array("0123456789abcdef".unicodeScalars)
 
-    static func parse(_ text: String, maxValueBytes: Int, maxRetainedValueBytes: Int = .max,
+    static func parse(_ text: String, maxValueBytes: Int, maxRetainedValueBytes: Int = .max, maxRetainedValues: Int = .max,
         keyFilter: ((String) -> Bool)? = nil) throws -> [String: [WineRegistryValue]] {
         var remaining = maxRetainedValueBytes
+        var remainingValues = maxRetainedValues
         var result: [String: [WineRegistryValue]] = [:]
         try scan(text, keyFilter: keyFilter) { key, name, line, lines in
             if let value = readValue(name: name, line: &line, lines: &lines, limit: maxValueBytes) {
-                guard value.data.count <= remaining else { throw ParseError.retainedValueBudgetExceeded }
-                remaining -= value.data.count
+                let bytes = value.retainedBytes + (result[key] == nil ? key.utf8.count : 0)
+                guard remainingValues > 0, bytes <= remaining else { throw ParseError.retainedValueBudgetExceeded }
+                remainingValues -= 1
+                remaining -= bytes
                 result[key, default: []].append(value)
             }
         }
         return result
+    }
+
+    static func retainedBytes(_ values: [String: [WineRegistryValue]]) -> Int {
+        values.reduce(0) { total, key in
+            key.value.reduce(total + key.key.utf8.count) { $0 + $1.retainedBytes }
+        }
     }
 
     static func valueNames(_ text: String, keyFilter: ((String) -> Bool)? = nil) throws -> [String: [String]] {
@@ -73,9 +83,9 @@ enum WineRegistryText {
         }
     }
 
-    static func importFile(_ values: [String: [WineRegistryValue]]) throws -> Data {
-        var file = Data([0xff, 0xfe])
-        file.append(utf16LE("Windows Registry Editor Version 5.00\r\n\r\n".utf16))
+    static func importFile(_ values: [String: [WineRegistryValue]], maxBytes: Int = .max) throws -> Data {
+        var file = ImportOutput(maxBytes: maxBytes)
+        try file.append("Windows Registry Editor Version 5.00\r\n\r\n")
         for key in values.keys.sorted() {
             // Regedit treats only CR and LF as line breaks and has no key-header escape for NUL.
             guard !key.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) else {
@@ -83,21 +93,34 @@ enum WineRegistryText {
             }
             guard let entries = values[key], !entries.isEmpty else { continue }
             let path = key.isEmpty ? "HKEY_CURRENT_USER" : "HKEY_CURRENT_USER\\\(key)"
-            file.append(utf16LE("[\(path)]\r\n".utf16))
+            try file.append("[\(path)]\r\n")
             for value in entries where !value.name.unicodeScalars.contains("\0") {
                 let prefix = value.name.isEmpty ? "@=" : "\"\(escapedName(value.name))\"="
                 if value.type == 4 {
                     guard value.data.count == 4 else { continue }
                     let digits = value.data.reversed().flatMap { [hexDigits[Int($0 >> 4)], hexDigits[Int($0 & 15)]] }
                     let hex = String(String.UnicodeScalarView(digits))
-                    file.append(utf16LE("\(prefix)dword:\(hex)\r\n".utf16))
+                    try file.append("\(prefix)dword:\(hex)\r\n")
                 } else {
-                    writeHex(value.data, prefix: "\(prefix)hex(\(String(value.type, radix: 16))):", to: &file)
+                    try writeHex(value.data, prefix: "\(prefix)hex(\(String(value.type, radix: 16))):", to: &file)
                 }
             }
-            file.append(utf16LE("\r\n".utf16))
+            try file.append("\r\n")
         }
-        return file
+        return file.bytes
+    }
+
+    private struct ImportOutput {
+        var bytes = Data([0xff, 0xfe])
+        let maxBytes: Int
+
+        mutating func append(_ line: String) throws {
+            let units = line.utf16
+            guard maxBytes >= bytes.count, units.count <= (maxBytes - bytes.count) / 2 else {
+                throw ImportError.byteLimitExceeded
+            }
+            bytes.append(WineRegistryText.utf16LE(units))
+        }
     }
 
     private static func nextLine(_ lines: inout Scalars) -> Scalars? {
@@ -291,7 +314,7 @@ enum WineRegistryText {
         return escaped
     }
 
-    private static func writeHex(_ data: Data, prefix: String, to file: inout Data) {
+    private static func writeHex(_ data: Data, prefix: String, to file: inout ImportOutput) throws {
         var line = prefix
         var column = prefix.utf16.count
         for (offset, byte) in data.enumerated() {
@@ -302,17 +325,21 @@ enum WineRegistryText {
                 column += 3
                 if column >= 77 {
                     line += "\\\r\n"
-                    file.append(utf16LE(line.utf16))
+                    try file.append(line)
                     line = "  "
                     column = 2
                 }
             }
         }
         line += "\r\n"
-        file.append(utf16LE(line.utf16))
+        try file.append(line)
     }
 
     private static func utf16LE(_ units: some Collection<UInt16>) -> Data {
         units.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
+}
+
+private extension WineRegistryValue {
+    var retainedBytes: Int { name.utf8.count + data.count }
 }

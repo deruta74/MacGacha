@@ -17,6 +17,7 @@ public struct LaunchPreparation: Sendable {
     private let timeoutWait: @Sendable (Duration) async throws -> Void
     private let fontSourceDirectory: URL
     private let log: EventLog
+    private let thumbnailLookup: GameDataTransfer.ThumbnailLookup?
     private static let internetSettings = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
     private static let maximumFontBytes = 16 << 20
 
@@ -30,12 +31,13 @@ public struct LaunchPreparation: Sendable {
         timeoutWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil,
         fontSourceDirectory: URL = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental", isDirectory: true),
-        log: EventLog? = nil) {
+        log: EventLog? = nil, thumbnailLookup: GameDataTransfer.ThumbnailLookup? = nil) {
         self.paths = paths; self.runner = runner; self.fileOps = fileOps; self.inspector = inspector
         self.serverProbe = WineServerProbe(root: wineServerRoot)
         self.registryWaitTimeout = registryWaitTimeout; self.timeoutWait = timeoutWait
         self.fontSourceDirectory = fontSourceDirectory
         self.log = log ?? EventLog(directory: paths.logs)
+        self.thumbnailLookup = thumbnailLookup
     }
 
     @discardableResult public func ensure(prefix: URL, wineBinary: URL, request: PreparationRequest) async throws -> PreparationOutcome {
@@ -188,15 +190,17 @@ public struct LaunchPreparation: Sendable {
                 try await GameDataTransfer.writeMarker(.noSource, sources: [], date: date, in: prefixFS)
                 return record(.noSource)
             }
-            let plan = try GameDataTransfer.plan(current: current.values, occupied: current.occupied, sources: candidates, request: request)
+            let plan = try GameDataTransfer.plan(current: current.values, occupied: current.occupied, sources: candidates,
+                request: request, thumbnailLookup: thumbnailLookup)
             try Task.checkCancellation()
-            guard plan.payloadBytes <= GameDataTransfer.maxImportPayloadBytes else { return record(.failed) }
+            guard plan.retainedBytes <= GameDataTransfer.maxImportRetainedBytes else { return record(.failed) }
             if !plan.isEmpty {
-                let bytes = try WineRegistryText.importFile(plan.additions)
+                let bytes = try WineRegistryText.importFile(plan.additions, maxBytes: GameDataTransfer.maxImportFileBytes)
                 try GameDataTransfer.backUp(current.bytes, date: date, in: prefixFS)
                 try await importGameData(bytes, prefixFS: prefixFS, binary: binary, environment: environment)
                 // A receipt must not certify an import still held in wineserver's memory.
                 try await waitForRegistry(binary, environment: environment)
+                try GameDataTransfer.verifyImport(plan.additions, in: prefixFS, keyFilter: keyFilter)
             }
             try await GameDataTransfer.writeMarker(.done, sources: candidates.map(\.name), date: date, in: prefixFS)
             return record(.done(values: plan.valueCount, album: plan.albumEntryCount))

@@ -4,22 +4,37 @@ import Foundation
 import LauncherCore
 
 extension GameDataTransfer {
+    package typealias ThumbnailLookup = @Sendable (ContainedFileSystem, SafeRelativePath) throws -> ContainedFileSystem.ItemType?
+
     package static let markerName = ".macgacha-game-data.json"
     private static let backupDirectory = ".macgacha-game-data-backup"
+    private static let userRegistry = try! SafeRelativePath("user.reg")
     private static let registryLimit = 64 << 20
     private static let sourceLimit = 16
-    private static let sourceValueBudget = 16 << 20
-    private static let combinedSourceValueBudget = 32 << 20
+    private static let sourceValueLimit = 65_536
+    private static let sourceByteBudget = 16 << 20
+    private static let combinedSourceByteBudget = 32 << 20
 
     static func readCurrentRegistry(in prefix: ContainedFileSystem, keyFilter: @escaping (String) -> Bool)
         throws -> (bytes: Data, values: [String: [WineRegistryValue]], occupied: [String: [String]]) {
-        let bytes = try prefix.readFile(at: SafeRelativePath("user.reg"), maxBytes: registryLimit)
+        let bytes = try prefix.readFile(at: userRegistry, maxBytes: registryLimit)
         let text = try registryText(bytes)
         let values = try WineRegistryText.parse(text, maxValueBytes: maxValueBytes, keyFilter: keyFilter)
         try Task.checkCancellation()
         let occupied = try WineRegistryText.valueNames(text, keyFilter: keyFilter)
         try Task.checkCancellation()
         return (bytes, values, occupied)
+    }
+
+    static func verifyImport(_ additions: [String: [WineRegistryValue]], in prefix: ContainedFileSystem,
+        keyFilter: @escaping (String) -> Bool) throws {
+        let bytes = try prefix.readFile(at: userRegistry, maxBytes: registryLimit)
+        let persisted = try WineRegistryText.valueNames(registryText(bytes), keyFilter: keyFilter)
+        try Task.checkCancellation()
+        // reg.exe may report success despite skipping a value. Certify only names that reached disk.
+        guard containsImportedNames(additions, in: persisted) else { throw LauncherError.io("Incomplete game data import") }
+        // The contained sync covers both the file and its parent.
+        try prefix.synchronizeFile(at: userRegistry, durable: false)
     }
 
     static func readSources(in prefixes: ContainedFileSystem, currentPrefix: String, gameID: String,
@@ -41,22 +56,15 @@ extension GameDataTransfer {
         }.sorted {
             $0.modified == $1.modified ? $0.name < $1.name : $0.modified > $1.modified
         }
-        var remaining = combinedSourceValueBudget
+        var remaining = combinedSourceByteBudget
         var sources: [GameDataSource] = []
         for source in candidates.prefix(sourceLimit) {
             try Task.checkCancellation()
-            guard remaining > 0 else { break }
             let bytes = try prefixes.readFile(at: source.registry, maxBytes: registryLimit)
-            let values: [String: [WineRegistryValue]]
-            do {
-                values = try WineRegistryText.parse(registryText(bytes), maxValueBytes: maxValueBytes,
-                    maxRetainedValueBytes: min(sourceValueBudget, remaining), keyFilter: keyFilter)
-            } catch WineRegistryText.ParseError.retainedValueBudgetExceeded {
-                // A tight combined budget favors the newest sources rather than packing older ones into the remainder.
-                if remaining < sourceValueBudget { break }
-                continue
-            }
-            remaining -= values.values.joined().reduce(0) { $0 + $1.data.count }
+            // Do not continue with a partial source set, which can give older values permanent precedence.
+            let values = try WineRegistryText.parse(registryText(bytes), maxValueBytes: maxValueBytes,
+                maxRetainedValueBytes: min(sourceByteBudget, remaining), maxRetainedValues: sourceValueLimit, keyFilter: keyFilter)
+            remaining -= WineRegistryText.retainedBytes(values)
             sources.append(GameDataSource(name: source.name, modified: source.modified, values: values))
         }
         try Task.checkCancellation()
@@ -69,16 +77,26 @@ extension GameDataTransfer {
     }
 
     static func plan(current: [String: [WineRegistryValue]], occupied: [String: [String]], sources: [GameDataSource],
-        request: GameDataTransferRequest) throws -> GameDataPlan {
+        request: GameDataTransferRequest, thumbnailLookup: ThumbnailLookup?) throws -> GameDataPlan {
         guard let directory = request.albumDataDirectory else {
-            return plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: nil)
+            return try plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: nil)
         }
         let album = try SafeRelativePath(directory)
         let install = try ContainedFileSystem(root: request.installRoot).pinRoot()
-        return plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: { account, id in
-            guard !Task.isCancelled, isDecimal(account), isDecimal(id),
+        return try plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: { account, id in
+            try Task.checkCancellation()
+            guard isDecimal(account), isDecimal(id),
                   let photo = try? SafeRelativePath("\(album)/\(account)/\(id).tn") else { return false }
-            return (try? install.itemType(at: photo)) == .regularFile
+            do {
+                let type = if let thumbnailLookup {
+                    try thumbnailLookup(install, photo)
+                } else {
+                    try install.itemType(at: photo)
+                }
+                return type == .regularFile
+            } catch LauncherError.unsafePath {
+                return false
+            }
         })
     }
 

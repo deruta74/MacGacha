@@ -13,13 +13,14 @@ struct GameDataPlan: Equatable, Sendable {
     var valueCount = 0
     var albumEntryCount = 0
     var isEmpty: Bool { additions.isEmpty }
-    var payloadBytes: Int { additions.values.joined().reduce(0) { $0 + $1.data.count } }
+    var retainedBytes: Int { WineRegistryText.retainedBytes(additions) }
 }
 
 package enum GameDataTransfer {
     private typealias RegistryName = [UInt16]
     static let maxValueBytes = 1 << 20
-    static let maxImportPayloadBytes = 16 << 20
+    static let maxImportRetainedBytes = 16 << 20
+    static let maxImportFileBytes = 64 << 20
     private static let software = registryName("Software")
     private static let sdk = registryName("miHoYoSDK")
 
@@ -37,8 +38,8 @@ package enum GameDataTransfer {
         occupied: [String: [String]] = [:],
         sources: [GameDataSource],
         product: String,
-        albumPhotoExists: ((_ account: String, _ id: String) -> Bool)?
-    ) -> GameDataPlan {
+        albumPhotoExists: ((_ account: String, _ id: String) throws -> Bool)?
+    ) throws -> GameDataPlan {
         let isGameKey = gameKeyFilter(for: product)
         var keys: [RegistryName: KeyPlan] = [:]
         var changedKeys: [RegistryName] = []
@@ -57,7 +58,7 @@ package enum GameDataTransfer {
                 let key = registryName(path)
                 let hadKey = keys[key] != nil
                 let alreadyChanged = keys[key]?.additions.isEmpty == false
-                let changed = keys[key, default: KeyPlan(path: path)].consider(values, albumPhotoExists: albumPhotoExists)
+                let changed = try keys[key, default: KeyPlan(path: path)].consider(values, albumPhotoExists: albumPhotoExists)
                 if changed && !alreadyChanged { changedKeys.append(key) }
                 // A rejected value must not pick the spelling of an otherwise missing key.
                 if !hadKey && !changed { keys.removeValue(forKey: key) }
@@ -80,6 +81,21 @@ package enum GameDataTransfer {
         return { isGameKey($0, product: productName) }
     }
 
+    static func containsImportedNames(_ additions: [String: [WineRegistryValue]], in persisted: [String: [String]]) -> Bool {
+        var missing: [RegistryName: Set<RegistryName>] = [:]
+        for (path, values) in additions {
+            let key = registryName(path)
+            for value in values { missing[key, default: []].insert(registryName(value.name)) }
+        }
+        for (path, names) in persisted {
+            let key = registryName(path)
+            guard missing[key] != nil else { continue }
+            for name in names { missing[key]?.remove(registryName(name)) }
+            if missing[key]?.isEmpty == true { missing.removeValue(forKey: key) }
+        }
+        return missing.isEmpty
+    }
+
     private static func isGameKey(_ path: String, product: RegistryName) -> Bool {
         let parts = path.unicodeScalars.split(separator: "\\", maxSplits: 3, omittingEmptySubsequences: false)
         guard parts.count >= 2, registryName(String(parts[0])) == software else { return false }
@@ -88,17 +104,21 @@ package enum GameDataTransfer {
     }
 
     private static func registryName(_ name: String) -> RegistryName {
-        // Wine upcases UTF-16 code units without normalizing or expanding them.
+        // Use Wine's lowercase direction without canonical normalization or multi-scalar expansions.
         var units: RegistryName = []
         units.reserveCapacity(name.utf16.count)
         for scalar in name.unicodeScalars {
-            if scalar.value >= 0x61 && scalar.value <= 0x7a {
-                units.append(UInt16(scalar.value - 0x20))
+            if scalar.value >= 0x41 && scalar.value <= 0x5a {
+                units.append(UInt16(scalar.value + 0x20))
             } else if scalar.value <= 0x7f {
                 units.append(UInt16(scalar.value))
             } else {
-                let upper = scalar.properties.uppercaseMapping.utf16
-                units.append(contentsOf: upper.count == 1 ? upper : String(scalar).utf16)
+                let lower = scalar.properties.lowercaseMapping.unicodeScalars
+                if lower.count == 1, let mapped = lower.first {
+                    units.append(contentsOf: mapped.utf16)
+                } else {
+                    units.append(contentsOf: scalar.utf16)
+                }
             }
         }
         return units
@@ -127,20 +147,22 @@ package enum GameDataTransfer {
 
         mutating func consider(
             _ values: [WineRegistryValue],
-            albumPhotoExists: ((String, String) -> Bool)?
-        ) -> Bool {
+            albumPhotoExists: ((String, String) throws -> Bool)?
+        ) throws -> Bool {
             let previousCount = additions.count
-            for value in values where !value.name.uppercased().contains("WEBVIEW_RENDER_METHOD") {
+            for value in values {
                 let identity = registryName(value.name)
+                let foldedName = String(decoding: identity, as: UTF16.self)
+                guard !foldedName.contains("webview_render_method") else { continue }
                 let offset = offsets[identity]
                 let existing = offset.map { additions[$0] } ?? current[identity]
                 // A missing decoded payload doesn't mean the value can be replaced or merged.
                 if existing == nil && occupied.contains(identity) { continue }
                 if let albumPhotoExists,
-                   let match = value.name.lowercased().wholeMatch(of: /userlocaldata_([0-9]+)_(20015|20027|20038)_h[0-9]+/) {
+                   let match = foldedName.wholeMatch(of: /userlocaldata_([0-9]+)_(20015|20027|20038)_h[0-9]+/) {
                     let kind: AlbumKind = match.2 == "20038" ? .ids : .metadata
-                    guard let merged = kind.merging(existing: existing, source: value, photoExists: {
-                        albumPhotoExists(String(match.1), $0)
+                    guard let merged = try kind.merging(existing: existing, source: value, photoExists: {
+                        try albumPhotoExists(String(match.1), $0)
                     }) else { continue }
                     if let offset {
                         additions[offset] = WineRegistryValue(
@@ -176,8 +198,8 @@ package enum GameDataTransfer {
         func merging(
             existing: WineRegistryValue?,
             source: WineRegistryValue,
-            photoExists: (String) -> Bool
-        ) -> (data: Data, count: Int)? {
+            photoExists: (String) throws -> Bool
+        ) rethrows -> (data: Data, count: Int)? {
             guard let candidates = entries(in: source) else { return nil }
             let current: [Entry]
             if let existing {
@@ -187,11 +209,11 @@ package enum GameDataTransfer {
                 current = []
             }
             var seen = Set(current.map(\.id))
-            let added = candidates.filter { entry in
+            let added = try candidates.filter { entry in
                 if self == .metadata {
                     guard !entry.id.isEmpty, entry.id.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return false }
                 }
-                guard !seen.contains(entry.id), photoExists(entry.id) else { return false }
+                guard !seen.contains(entry.id), try photoExists(entry.id) else { return false }
                 seen.insert(entry.id)
                 return true
             }

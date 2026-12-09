@@ -8,6 +8,17 @@ import Testing
     private let key = #"Software\miHoYo\星布谷地"#
     private let header = "WINE REGISTRY Version 2"
 
+    @Test(arguments: [false, true]) func retainedBudgetCountsUTF8KeyAndValueNames(longKey: Bool) throws {
+        let key = longKey ? "éé" : "é"
+        let name = longKey ? "a" : "éé"
+        let text = "\(header)\n[\(key)]\n\"\(name)\"=hex:01"
+        let cost = key.utf8.count + name.utf8.count + 1
+        #expect(try WineRegistryText.parse(text, maxValueBytes: 1, maxRetainedValueBytes: cost)[key]?.count == 1)
+        #expect(throws: WineRegistryText.ParseError.retainedValueBudgetExceeded) {
+            try WineRegistryText.parse(text, maxValueBytes: 1, maxRetainedValueBytes: cost - 1)
+        }
+    }
+
     @Test func parsesStringsDwordsAndHexWithContinuations() throws {
         let values = try #require(WineRegistryText.parse([
             header,
