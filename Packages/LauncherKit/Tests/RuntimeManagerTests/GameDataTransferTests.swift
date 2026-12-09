@@ -136,13 +136,24 @@ import Testing
         #expect(plan.albumEntryCount == 0)
     }
 
-    @Test func albumMatchesCaseAndKeepsCurrentNULStyle() {
+    @Test func albumMatchesCaseAndKeepsSourceNUL() {
         let sourceName = album38.uppercased()
         let plan = plan(current: [key: [value(album38, "[3]")]], sources: [
             source([key.lowercased(): [value(sourceName, "[1]", nul: true)]]),
         ], photos: ["111": ["1"]])
-        #expect(plan.additions == [key: [value(sourceName, "[3,1]")]])
+        #expect(plan.additions == [key: [value(sourceName, "[3,1]", nul: true)]])
         #expect(plan.albumEntryCount == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func albumKeepsNULOnlyFromContributingOlderSource(olderPhotoExists: Bool) {
+        let plan = plan(current: [key: [value(album38, "[3]")]], sources: [
+            source([key: [value(album38, "[1]", nul: true)]], seconds: 1),
+            source([key: [value(album38, "[2]")]], seconds: 2),
+        ], photos: ["111": olderPhotoExists ? ["1", "2"] : ["2"]])
+        let expected = olderPhotoExists ? value(album38, "[3,2,1]", nul: true) : value(album38, "[3,2]")
+        #expect(plan.additions == [key: [expected]])
+        #expect(plan.albumEntryCount == (olderPhotoExists ? 2 : 1))
     }
 
     @Test func onlyDecimalObjectKeysAreCarriedAndRejectedSourcesDoNotChooseSpelling() {

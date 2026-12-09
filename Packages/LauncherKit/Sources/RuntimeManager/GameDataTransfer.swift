@@ -184,7 +184,7 @@ enum GameDataTransfer {
                 json.append(contentsOf: entry.json)
             }
             json.append(brackets.close)
-            if (existing ?? source).data.last == 0 { json.append(0) }
+            if existing?.data.last == 0 || source.data.last == 0 { json.append(0) }
             // A merge must remain readable by the bounded registry parser on the next run.
             guard json.count <= GameDataTransfer.maxValueBytes else { return nil }
             return (json, added.count)
