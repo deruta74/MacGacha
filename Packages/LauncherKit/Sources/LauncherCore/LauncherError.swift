@@ -30,6 +30,8 @@ public enum LauncherError: Error, Sendable, Equatable {
     case rosettaMissing
     case rosettaInstallerUnavailable
     case installVolumeUnavailable
+    /// The game folder is on a volume whose files lose their identity on rename (SMB).
+    case launchVolumeUnsupported
     case cancelled
     case journalCorrupt(String)
 }

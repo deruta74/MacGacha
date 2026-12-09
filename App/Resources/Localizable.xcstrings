@@ -15828,6 +15828,88 @@
         }
       }
     },
+    "Games can't start from a network share yet. Move the game to this Mac or an external drive to play." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spiele lassen sich noch nicht von einer Netzwerkfreigabe starten. Verschiebe das Spiel auf diesen Mac oder ein externes Laufwerk, um zu spielen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no se pueden iniciar juegos desde una carpeta compartida en red. Mueve el juego a este Mac o a una unidad externa para jugar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les jeux ne peuvent pas encore démarrer depuis un partage réseau. Déplacez le jeu sur ce Mac ou sur un disque externe pour jouer."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gim belum bisa dijalankan dari folder berbagi jaringan. Pindahkan gim ke Mac ini atau ke drive eksternal untuk bermain."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワーク共有からはまだゲームを起動できません。プレイするには、ゲームをこの Mac か外付けドライブに移動してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 네트워크 공유 폴더에서는 게임을 시작할 수 없습니다. 플레이하려면 게임을 이 Mac이나 외장 드라이브로 옮기세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não é possível iniciar jogos a partir de um compartilhamento de rede. Mova o jogo para este Mac ou para uma unidade externa para jogar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запуск игр с сетевого диска пока не поддерживается. Чтобы играть, перенесите игру на этот Mac или на внешний диск."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยังไม่สามารถเปิดเกมจากโฟลเดอร์แชร์บนเครือข่ายได้ ย้ายเกมไปยัง Mac เครื่องนี้หรือไดรฟ์ภายนอกเพื่อเล่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запуск ігор із мережевого диска поки не підтримується. Щоб грати, перенесіть гру на цей Mac або на зовнішній диск."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện chưa thể khởi động trò chơi từ thư mục chia sẻ mạng. Hãy chuyển trò chơi sang máy Mac này hoặc ổ đĩa ngoài để chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不支持从网络共享启动游戏。如需游玩，请将游戏移动到这台 Mac 或外置磁盘。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前尚不支援從網路共享啟動遊戲。如需遊玩，請將遊戲移動到這台 Mac 或外接磁碟。"
+          }
+        }
+      }
+    },
     "Games need a lot of space. Pick a drive with at least 100 GB free." : {
       "localizations" : {
         "de" : {

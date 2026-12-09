@@ -74,7 +74,7 @@ public enum LaunchFailureReason: String, Sendable, Equatable {
         case .processSpawnFailed, .processFailed: return .process
         case .busy: return .busy
         case .rosettaMissing, .rosettaInstallerUnavailable: return .rosetta
-        case .installVolumeUnavailable: return .location
+        case .installVolumeUnavailable, .launchVolumeUnsupported: return .location
         default: return .unknown
         }
     }

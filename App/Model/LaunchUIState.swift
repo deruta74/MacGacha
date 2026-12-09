@@ -40,6 +40,10 @@ struct LaunchFailureInfo: Sendable, Equatable {
         String(localized: "Install location unavailable — connect the drive it's on")
     }
 
+    static var unsupportedVolumeLine: String {
+        String(localized: "Games can't start from a network share yet. Move the game to this Mac or an external drive to play.")
+    }
+
     static func safeMessage(for failure: LaunchFailure) -> String {
         switch failure.lockBlocker {
         case .runningGame(let id):
@@ -56,6 +60,7 @@ struct LaunchFailureInfo: Sendable, Equatable {
 
     func footerLine(gameName: String, locationHint: String? = nil) -> String {
         let reason = diagnosis?.reason ?? .unknown
+        if cause == .unsupportedVolume { return Self.unsupportedVolumeLine }
         if reason == .location { return locationHint ?? Self.locationUnavailableLine }
         if stage == .lock || reason == .busy { return message }
         if cause == .hostsFileRedirect {
