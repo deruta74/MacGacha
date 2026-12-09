@@ -35,6 +35,7 @@ public actor LaunchManager {
     private let playTimeInstant: @Sendable () throws -> (bootSessionUUID: String, seconds: Double)
     private let gameMode: (any GameModeProviding)?
     private let displayProbe: any DisplayProbe
+    private let keepsFileIdentity: @Sendable (URL) throws -> Bool
     private let operatingSystemVersion: OperatingSystemVersion
     private let proxyFactory: ProxyFactory
     private let inspectHostsFile: @Sendable (GameFamily) async -> HostsFileRedirects?
@@ -117,6 +118,7 @@ public actor LaunchManager {
         self.sessionProvenance = Self.currentSessionProvenance
         self.proxyFactory = { hosts, log in try await SessionProxy.start(blockedHosts: hosts, log: log) }
         self.inspectHostsFile = { await HostsFileInspector().inspect(prioritizing: $0) }
+        self.keepsFileIdentity = VolumeCapabilities.keepsFileIdentityAcrossRenames
     }
 
     package init(paths: AppPaths, runtimes: any LaunchRuntimeProviding, prefixes: any LaunchPrefixProviding,
@@ -132,8 +134,10 @@ public actor LaunchManager {
         beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         fpsInjectorStatus: @escaping @Sendable (ProcessIdentity) throws -> SessionChildStatus = OwnedSessionChild.systemStatus,
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
+        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        self.keepsFileIdentity = keepsFileIdentity
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = playTimeInstant
@@ -358,6 +362,12 @@ public actor LaunchManager {
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                 runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
+            // Hidden files are restored by inode. Refuse before anything is hidden on a
+            // volume that changes inodes on rename, so no game file can stay hidden.
+            if !recipe.hidden.isEmpty {
+                let keepsFileIdentity = keepsFileIdentity
+                guard try await BlockingIO.run({ try keepsFileIdentity(installRoot) }) else { throw LauncherError.launchVolumeUnsupported }
+            }
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
                 let lock = try SessionLock.acquire(paths: paths, game: game.id)
@@ -1077,8 +1087,9 @@ public actor LaunchManager {
     }
     private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil,
         hostsFileRedirects: HostsFileRedirects? = nil) -> LaunchFailure {
-        LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
-            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+        let volumeCause: LaunchFailureCause? = (error as? LauncherError) == .launchVolumeUnsupported ? .unsupportedVolume : nil
+        return LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
+            unverifiedBuild: unverified, cause: cause ?? volumeCause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
     }
     private static func name(_ game: String) -> String {
         guard let definition = GameDefinition.find(game) else { return "A game" }
