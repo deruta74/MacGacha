@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Foundation
+
+struct GameDataSource: Sendable {
+    let name: String
+    let modified: Date
+    let values: [String: [WineRegistryValue]]
+}
+
+struct GameDataPlan: Equatable, Sendable {
+    var additions: [String: [WineRegistryValue]] = [:]
+    var valueCount = 0
+    var albumEntryCount = 0
+    var isEmpty: Bool { additions.isEmpty }
+}
+
+enum GameDataTransfer {
+    private typealias RegistryName = [UInt16]
+    private static let maxValueBytes = 1024 * 1024
+    private static let software = registryName("Software")
+    private static let sdk = registryName("miHoYoSDK")
+
+    static func isSourcePrefixName(_ name: String, gameID: String) -> Bool {
+        let prefix = (gameID + "-").utf8
+        let bytes = name.utf8
+        guard bytes.first != 0x2e, bytes.starts(with: prefix) else { return false }
+        let family = bytes.dropFirst(prefix.count)
+        return family.elementsEqual("d3dmetal".utf8) || family.starts(with: "d3dmetal-".utf8)
+            || family.elementsEqual("dxmt".utf8) || family.starts(with: "dxmt-".utf8)
+    }
+
+    static func plan(
+        current: [String: [WineRegistryValue]],
+        sources: [GameDataSource],
+        product: String,
+        albumPhotoExists: ((_ account: String, _ id: String) -> Bool)?
+    ) -> GameDataPlan {
+        let productName = registryName(product)
+        var keys: [RegistryName: KeyPlan] = [:]
+        var changedKeys: [RegistryName] = []
+        for (path, values) in current.sorted(by: { $0.key < $1.key }) where isGameKey(path, product: productName) {
+            keys[registryName(path), default: KeyPlan(path: path)].rememberCurrent(values)
+        }
+
+        let newestFirst = sources.sorted {
+            $0.modified == $1.modified ? $0.name < $1.name : $0.modified > $1.modified
+        }
+        for source in newestFirst {
+            for (path, values) in source.values.sorted(by: { $0.key < $1.key }) where isGameKey(path, product: productName) {
+                let key = registryName(path)
+                let hadKey = keys[key] != nil
+                let alreadyChanged = keys[key]?.additions.isEmpty == false
+                let changed = keys[key, default: KeyPlan(path: path)].consider(values, albumPhotoExists: albumPhotoExists)
+                if changed && !alreadyChanged { changedKeys.append(key) }
+                // A rejected value must not pick the spelling of an otherwise missing key.
+                if !hadKey && !changed { keys.removeValue(forKey: key) }
+            }
+        }
+
+        var plan = GameDataPlan()
+        for key in changedKeys {
+            // Swift dictionaries cannot hold two canonically equivalent paths. Never mix their values.
+            guard let result = keys[key], plan.additions[result.path] == nil else { continue }
+            plan.additions[result.path] = result.additions
+            plan.valueCount += result.valueCount
+            plan.albumEntryCount += result.albumEntryCount
+        }
+        return plan
+    }
+
+    private static func isGameKey(_ path: String, product: RegistryName) -> Bool {
+        let parts = path.unicodeScalars.split(separator: "\\", maxSplits: 3, omittingEmptySubsequences: false)
+        guard parts.count >= 2, registryName(String(parts[0])) == software else { return false }
+        return registryName(String(parts[1])) == sdk
+            || (parts.count >= 3 && !parts[1].isEmpty && !parts[2].isEmpty && registryName(String(parts[2])) == product)
+    }
+
+    private static func registryName(_ name: String) -> RegistryName {
+        // Wine upcases UTF-16 code units without normalizing or expanding them.
+        var units: RegistryName = []
+        units.reserveCapacity(name.utf16.count)
+        for scalar in name.unicodeScalars {
+            if scalar.value >= 0x61 && scalar.value <= 0x7a {
+                units.append(UInt16(scalar.value - 0x20))
+            } else if scalar.value <= 0x7f {
+                units.append(UInt16(scalar.value))
+            } else {
+                let upper = scalar.properties.uppercaseMapping.utf16
+                units.append(contentsOf: upper.count == 1 ? upper : String(scalar).utf16)
+            }
+        }
+        return units
+    }
+
+    private struct KeyPlan {
+        let path: String
+        var additions: [WineRegistryValue] = []
+        var valueCount = 0
+        var albumEntryCount = 0
+        private var current: [RegistryName: WineRegistryValue] = [:]
+        private var offsets: [RegistryName: Int] = [:]
+
+        init(path: String) {
+            self.path = path
+        }
+
+        mutating func rememberCurrent(_ values: [WineRegistryValue]) {
+            for value in values { current[registryName(value.name)] = value }
+        }
+
+        mutating func consider(
+            _ values: [WineRegistryValue],
+            albumPhotoExists: ((String, String) -> Bool)?
+        ) -> Bool {
+            let previousCount = additions.count
+            for value in values where !value.name.uppercased().contains("WEBVIEW_RENDER_METHOD") {
+                let identity = registryName(value.name)
+                let offset = offsets[identity]
+                let existing = offset.map { additions[$0] } ?? current[identity]
+                if let albumPhotoExists,
+                   let match = value.name.lowercased().wholeMatch(of: /userlocaldata_([0-9]+)_(20015|20027|20038)_h[0-9]+/) {
+                    let kind: AlbumKind = match.2 == "20038" ? .ids : .metadata
+                    guard let merged = kind.merging(existing: existing, source: value, photoExists: {
+                        albumPhotoExists(String(match.1), $0)
+                    }) else { continue }
+                    if let offset {
+                        additions[offset] = WineRegistryValue(
+                            name: additions[offset].name, type: value.type, data: merged.data
+                        )
+                    } else {
+                        offsets[identity] = additions.count
+                        additions.append(WineRegistryValue(name: value.name, type: value.type, data: merged.data))
+                    }
+                    albumEntryCount += merged.count
+                } else if existing == nil {
+                    offsets[identity] = additions.count
+                    additions.append(value)
+                    valueCount += 1
+                }
+            }
+            return additions.count != previousCount
+        }
+    }
+
+    private enum AlbumKind {
+        case ids, metadata
+
+        private struct Entry {
+            let id: String
+            let json: [UInt8]
+        }
+
+        private var brackets: (open: UInt8, close: UInt8) {
+            self == .ids ? (0x5b, 0x5d) : (0x7b, 0x7d)
+        }
+
+        func merging(
+            existing: WineRegistryValue?,
+            source: WineRegistryValue,
+            photoExists: (String) -> Bool
+        ) -> (data: Data, count: Int)? {
+            guard let candidates = entries(in: source) else { return nil }
+            let current: [Entry]
+            if let existing {
+                guard let decoded = entries(in: existing) else { return nil }
+                current = decoded
+            } else {
+                current = []
+            }
+            var seen = Set(current.map(\.id))
+            let added = candidates.filter { entry in
+                if self == .metadata {
+                    guard !entry.id.isEmpty, entry.id.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return false }
+                }
+                guard !seen.contains(entry.id), photoExists(entry.id) else { return false }
+                seen.insert(entry.id)
+                return true
+            }
+            guard !added.isEmpty else { return nil }
+            var json = Data([brackets.open])
+            for entry in current + added {
+                if json.count > 1 { json.append(0x2c) }
+                json.append(contentsOf: entry.json)
+            }
+            json.append(brackets.close)
+            if (existing ?? source).data.last == 0 { json.append(0) }
+            // A merge must remain readable by the bounded registry parser on the next run.
+            guard json.count <= GameDataTransfer.maxValueBytes else { return nil }
+            return (json, added.count)
+        }
+
+        private func entries(in value: WineRegistryValue) -> [Entry]? {
+            guard value.type == 3, value.data.count <= GameDataTransfer.maxValueBytes else { return nil }
+            let payload = value.data.last == 0 ? value.data.dropLast() : value.data
+            guard String(data: payload, encoding: .utf8) != nil,
+                  (try? JSONSerialization.jsonObject(with: payload)) != nil,
+                  let fields = orderedFields(in: payload) else { return nil }
+            var entries: [Entry] = []
+            var seen: Set<String> = []
+            for field in fields {
+                let id: String
+                switch self {
+                case .ids:
+                    let number = String(decoding: field, as: UTF8.self)
+                    guard number.wholeMatch(of: /-?(0|[1-9][0-9]*)/) != nil else { return nil }
+                    id = number == "-0" ? "0" : number
+                case .metadata:
+                    guard let key = objectKey(in: field),
+                          seen.insert(key).inserted else { return nil }
+                    id = key
+                }
+                entries.append(Entry(id: id, json: field))
+            }
+            return entries
+        }
+
+        private func objectKey(in field: [UInt8]) -> String? {
+            var escaped = false
+            for index in field.indices.dropFirst() {
+                let byte = field[index]
+                if escaped { escaped = false }
+                else if byte == 0x5c { escaped = true }
+                else if byte == 0x22 { return try? JSONDecoder().decode(String.self, from: Data(field[...index])) }
+            }
+            return nil
+        }
+
+        private func orderedFields(in payload: Data) -> [[UInt8]]? {
+            // Foundation validates the JSON. Scan the top-level separators separately so object
+            // order and opaque values survive without round-tripping numbers through Foundation.
+            var fields: [[UInt8]] = []
+            var field: [UInt8] = []
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var started = false
+            var ended = false
+            for byte in payload {
+                if inString {
+                    field.append(byte)
+                    if escaped { escaped = false }
+                    else if byte == 0x5c { escaped = true }
+                    else if byte == 0x22 { inString = false }
+                    continue
+                }
+                if byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d { continue }
+                guard !ended else { return nil }
+                if !started {
+                    guard byte == brackets.open else { return nil }
+                    started = true
+                    continue
+                }
+                if depth == 0 {
+                    if byte == brackets.close {
+                        guard !field.isEmpty || fields.isEmpty else { return nil }
+                        if !field.isEmpty { fields.append(field) }
+                        ended = true
+                        continue
+                    }
+                    if byte == 0x2c {
+                        guard !field.isEmpty else { return nil }
+                        fields.append(field)
+                        field = []
+                        continue
+                    }
+                }
+                switch byte {
+                case 0x22: inString = true
+                case 0x7b, 0x5b: depth += 1
+                case 0x7d, 0x5d: depth -= 1
+                default: break
+                }
+                field.append(byte)
+            }
+            return ended ? fields : nil
+        }
+    }
+}
