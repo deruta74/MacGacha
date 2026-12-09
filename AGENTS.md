@@ -62,7 +62,7 @@ The opt-in Sophon test `MACGACHA_LIVE_HI3=1` checks Windows delivery for all fiv
 
 `RuntimeManager/WineRegistryText` decodes Wine `user.reg` text with a caller-supplied per-value byte limit that includes UTF-16 string terminators. It rejects distinct key paths that Swift would merge as canonically equivalent. Its UTF-16LE REGEDIT5 writer throws on key paths containing CR, LF or NUL. It does not read or modify prefixes. Registry format tests use only synthetic data.
 
-`RuntimeManager/GameDataTransfer` is a pure planner for same-edition D3DMetal and DXMT prefixes. It considers sources newest first, adds only missing values in game and miHoYoSDK keys, and excludes WebView render settings. For Petit Planet albums, it preserves current entries and order, adds only photo IDs whose presence the caller confirms for that account, and keeps a trailing NUL from the current value or any source that contributed entries.
+`RuntimeManager/GameDataTransfer` is a pure planner for same-edition D3DMetal and DXMT prefixes. It considers sources newest first, adds only missing values in game and miHoYoSDK keys, and excludes WebView render settings. Registry reads retain only those keys, and names in the current registry stay occupied even when a payload cannot be decoded within the 1 MiB per-value limit. For Petit Planet albums, it preserves current entries and order, adds only photo IDs whose presence the caller confirms for that account, and keeps a trailing NUL from the current value or any source that contributed entries. Launch preparation rejects plans with more than 16 MiB of value data before serialization and waits for wineserver after a successful import before writing the transfer receipt.
 
 ## Build and test
 

@@ -13,11 +13,13 @@ struct GameDataPlan: Equatable, Sendable {
     var valueCount = 0
     var albumEntryCount = 0
     var isEmpty: Bool { additions.isEmpty }
+    var payloadBytes: Int { additions.values.joined().reduce(0) { $0 + $1.data.count } }
 }
 
 package enum GameDataTransfer {
     private typealias RegistryName = [UInt16]
-    private static let maxValueBytes = 1024 * 1024
+    static let maxValueBytes = 1 << 20
+    static let maxImportPayloadBytes = 16 << 20
     private static let software = registryName("Software")
     private static let sdk = registryName("miHoYoSDK")
 
@@ -32,22 +34,26 @@ package enum GameDataTransfer {
 
     static func plan(
         current: [String: [WineRegistryValue]],
+        occupied: [String: [String]] = [:],
         sources: [GameDataSource],
         product: String,
         albumPhotoExists: ((_ account: String, _ id: String) -> Bool)?
     ) -> GameDataPlan {
-        let productName = registryName(product)
+        let isGameKey = gameKeyFilter(for: product)
         var keys: [RegistryName: KeyPlan] = [:]
         var changedKeys: [RegistryName] = []
-        for (path, values) in current.sorted(by: { $0.key < $1.key }) where isGameKey(path, product: productName) {
+        for (path, values) in current.sorted(by: { $0.key < $1.key }) where isGameKey(path) {
             keys[registryName(path), default: KeyPlan(path: path)].rememberCurrent(values)
+        }
+        for (path, names) in occupied.sorted(by: { $0.key < $1.key }) where isGameKey(path) {
+            keys[registryName(path), default: KeyPlan(path: path)].rememberOccupied(names)
         }
 
         let newestFirst = sources.sorted {
             $0.modified == $1.modified ? $0.name < $1.name : $0.modified > $1.modified
         }
         for source in newestFirst {
-            for (path, values) in source.values.sorted(by: { $0.key < $1.key }) where isGameKey(path, product: productName) {
+            for (path, values) in source.values.sorted(by: { $0.key < $1.key }) where isGameKey(path) {
                 let key = registryName(path)
                 let hadKey = keys[key] != nil
                 let alreadyChanged = keys[key]?.additions.isEmpty == false
@@ -67,6 +73,11 @@ package enum GameDataTransfer {
             plan.albumEntryCount += result.albumEntryCount
         }
         return plan
+    }
+
+    static func gameKeyFilter(for product: String) -> (String) -> Bool {
+        let productName = registryName(product)
+        return { isGameKey($0, product: productName) }
     }
 
     private static func isGameKey(_ path: String, product: RegistryName) -> Bool {
@@ -99,6 +110,7 @@ package enum GameDataTransfer {
         var valueCount = 0
         var albumEntryCount = 0
         private var current: [RegistryName: WineRegistryValue] = [:]
+        private var occupied: Set<RegistryName> = []
         private var offsets: [RegistryName: Int] = [:]
 
         init(path: String) {
@@ -107,6 +119,10 @@ package enum GameDataTransfer {
 
         mutating func rememberCurrent(_ values: [WineRegistryValue]) {
             for value in values { current[registryName(value.name)] = value }
+        }
+
+        mutating func rememberOccupied(_ names: [String]) {
+            for name in names { occupied.insert(registryName(name)) }
         }
 
         mutating func consider(
@@ -118,6 +134,8 @@ package enum GameDataTransfer {
                 let identity = registryName(value.name)
                 let offset = offsets[identity]
                 let existing = offset.map { additions[$0] } ?? current[identity]
+                // A missing decoded payload doesn't mean the value can be replaced or merged.
+                if existing == nil && occupied.contains(identity) { continue }
                 if let albumPhotoExists,
                    let match = value.name.lowercased().wholeMatch(of: /userlocaldata_([0-9]+)_(20015|20027|20038)_h[0-9]+/) {
                     let kind: AlbumKind = match.2 == "20038" ? .ids : .metadata

@@ -7,16 +7,21 @@ extension GameDataTransfer {
     package static let markerName = ".macgacha-game-data.json"
     private static let backupDirectory = ".macgacha-game-data-backup"
     private static let registryLimit = 64 << 20
-    private static let sourceValueLimit = 1 << 20
     private static let sourceLimit = 16
 
-    static func readCurrentRegistry(in prefix: ContainedFileSystem) throws -> (bytes: Data, values: [String: [WineRegistryValue]]) {
+    static func readCurrentRegistry(in prefix: ContainedFileSystem, keyFilter: @escaping (String) -> Bool)
+        throws -> (bytes: Data, values: [String: [WineRegistryValue]], occupied: [String: [String]]) {
         let bytes = try prefix.readFile(at: SafeRelativePath("user.reg"), maxBytes: registryLimit)
-        // Even values above the source limit must occupy their names in the current prefix.
-        return (bytes, try parseRegistry(bytes, valueLimit: registryLimit))
+        let text = try registryText(bytes)
+        let values = try WineRegistryText.parse(text, maxValueBytes: maxValueBytes, keyFilter: keyFilter)
+        try Task.checkCancellation()
+        let occupied = try WineRegistryText.valueNames(text, keyFilter: keyFilter)
+        try Task.checkCancellation()
+        return (bytes, values, occupied)
     }
 
-    static func readSources(in prefixes: ContainedFileSystem, currentPrefix: String, gameID: String) throws -> [GameDataSource] {
+    static func readSources(in prefixes: ContainedFileSystem, currentPrefix: String, gameID: String,
+        keyFilter: @escaping (String) -> Bool) throws -> [GameDataSource] {
         struct Candidate {
             let name: String
             let registry: SafeRelativePath
@@ -37,25 +42,25 @@ extension GameDataTransfer {
         return try candidates.prefix(sourceLimit).map { source in
             try Task.checkCancellation()
             let bytes = try prefixes.readFile(at: source.registry, maxBytes: registryLimit)
-            let values = try parseRegistry(bytes, valueLimit: sourceValueLimit)
+            let values = try WineRegistryText.parse(registryText(bytes), maxValueBytes: maxValueBytes, keyFilter: keyFilter)
+            try Task.checkCancellation()
             return GameDataSource(name: source.name, modified: source.modified, values: values)
         }
     }
 
-    private static func parseRegistry(_ bytes: Data, valueLimit: Int) throws -> [String: [WineRegistryValue]] {
+    private static func registryText(_ bytes: Data) throws -> String {
         guard let text = String(data: bytes, encoding: .utf8) else { throw LauncherError.io("Cannot decode Wine registry") }
-        let values = try WineRegistryText.parse(text, maxValueBytes: valueLimit)
-        try Task.checkCancellation()
-        return values
+        return text
     }
 
-    static func plan(current: [String: [WineRegistryValue]], sources: [GameDataSource], request: GameDataTransferRequest) throws -> GameDataPlan {
+    static func plan(current: [String: [WineRegistryValue]], occupied: [String: [String]], sources: [GameDataSource],
+        request: GameDataTransferRequest) throws -> GameDataPlan {
         guard let directory = request.albumDataDirectory else {
-            return plan(current: current, sources: sources, product: request.product, albumPhotoExists: nil)
+            return plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: nil)
         }
         let album = try SafeRelativePath(directory)
         let install = try ContainedFileSystem(root: request.installRoot).pinRoot()
-        return plan(current: current, sources: sources, product: request.product, albumPhotoExists: { account, id in
+        return plan(current: current, occupied: occupied, sources: sources, product: request.product, albumPhotoExists: { account, id in
             guard !Task.isCancelled, isDecimal(account), isDecimal(id),
                   let photo = try? SafeRelativePath("\(album)/\(account)/\(id).tn") else { return false }
             return (try? install.itemType(at: photo)) == .regularFile

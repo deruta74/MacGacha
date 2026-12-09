@@ -135,14 +135,7 @@ public struct LaunchPreparation: Sendable {
         // reg.exe success only acknowledges wineserver's in-memory state. Wait
         // for the server to save it, then flush the files and directory before
         // the marker's full-sync boundary can certify this provisioning revision.
-        let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
-        let persisted = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
-            currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
-        guard !Task.isCancelled else { throw LauncherError.cancelled }
-        guard persisted.exitCode == 0 else {
-            throw LauncherError.processFailed(executable: wineserver.path, exitCode: persisted.exitCode,
-                stderrTail: String(decoding: persisted.stderr.suffix(4096), as: UTF8.self))
-        }
+        try await waitForRegistry(binary, environment: environment)
         try PrefixShellFolders.validate(in: prefixFS)
         try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: prefixFS, wineBinary: binary, runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
         try PrefixShellFolders.repair(in: prefixFS)
@@ -181,28 +174,29 @@ public struct LaunchPreparation: Sendable {
             if try prefixFS.itemType(at: marker, allowingLeafSymlink: true) != nil { return record(.skipped) }
 
             // A registry snapshot must include any writes the server was still saving.
-            let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
-            let waited = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
-                currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
-            try Task.checkCancellation()
-            guard waited.exitCode == 0 else { return record(.failed) }
+            try await waitForRegistry(binary, environment: environment)
 
             let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes"))
             guard let prefixes else { return record(.failed) }
-            let current = try GameDataTransfer.readCurrentRegistry(in: prefixFS)
-            let candidates = try GameDataTransfer.readSources(in: prefixes, currentPrefix: prefixName, gameID: request.gameID)
+            let keyFilter = GameDataTransfer.gameKeyFilter(for: request.product)
+            let current = try GameDataTransfer.readCurrentRegistry(in: prefixFS, keyFilter: keyFilter)
+            let candidates = try GameDataTransfer.readSources(in: prefixes, currentPrefix: prefixName, gameID: request.gameID,
+                keyFilter: keyFilter)
             sources = candidates.count
             let date = Date()
             if candidates.isEmpty {
                 try await GameDataTransfer.writeMarker(.noSource, sources: [], date: date, in: prefixFS)
                 return record(.noSource)
             }
-            let plan = try GameDataTransfer.plan(current: current.values, sources: candidates, request: request)
+            let plan = try GameDataTransfer.plan(current: current.values, occupied: current.occupied, sources: candidates, request: request)
             try Task.checkCancellation()
+            guard plan.payloadBytes <= GameDataTransfer.maxImportPayloadBytes else { return record(.failed) }
             if !plan.isEmpty {
                 let bytes = try WineRegistryText.importFile(plan.additions)
                 try GameDataTransfer.backUp(current.bytes, date: date, in: prefixFS)
                 try await importGameData(bytes, prefixFS: prefixFS, binary: binary, environment: environment)
+                // A receipt must not certify an import still held in wineserver's memory.
+                try await waitForRegistry(binary, environment: environment)
             }
             try await GameDataTransfer.writeMarker(.done, sources: candidates.map(\.name), date: date, in: prefixFS)
             return record(.done(values: plan.valueCount, album: plan.albumEntryCount))
@@ -211,6 +205,17 @@ public struct LaunchPreparation: Sendable {
                 throw LauncherError.cancelled
             }
             return record(.failed)
+        }
+    }
+
+    private func waitForRegistry(_ binary: URL, environment: [String: String]) async throws {
+        let wineserver = binary.deletingLastPathComponent().appendingPathComponent("wineserver")
+        let persisted = try await runner.run(wineserver, arguments: ["-w"], environment: environment,
+            currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
+        try Task.checkCancellation()
+        guard persisted.exitCode == 0 else {
+            throw LauncherError.processFailed(executable: wineserver.path, exitCode: persisted.exitCode,
+                stderrTail: String(decoding: persisted.stderr.suffix(4096), as: UTF8.self))
         }
     }
 

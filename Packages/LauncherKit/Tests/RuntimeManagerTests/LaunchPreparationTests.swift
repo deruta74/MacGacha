@@ -972,6 +972,37 @@ extension LaunchPreparationTests {
         }
     }
 
+    @Test func failedPostImportWaitLeavesNoMarkerAndAllowsRetry() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            try fixture.writeSource()
+            let previousWasImport = Mutex(false)
+            let failure = FakeProcessRunner { call in
+                let followsImport = previousWasImport.withLock { previous in
+                    let followsImport = previous
+                    previous = call.arguments.starts(with: ["reg", "import"])
+                    return followsImport
+                }
+                if followsImport && call.arguments == ["-w"] {
+                    #expect(call.executable == fixture.base.wine.deletingLastPathComponent().appendingPathComponent("wineserver"))
+                    #expect(call.environment["WINEPREFIX"] == fixture.base.prefix.path)
+                    let marker = try fixture.fs.itemType(at: fixture.markerPath)
+                    #expect(marker == nil)
+                    return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data())
+                }
+                return preparationSuccess()
+            }
+            #expect(try await fixture.prepare(failure).gameData == .failed)
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(try fixture.fs.contentsOfDirectory(at: fixture.temporaryDirectory).isEmpty)
+            #expect(try fixture.base.revision() == LaunchPreparation.provisioningRevision)
+            let retry = FakeProcessRunner()
+            #expect(try await fixture.prepare(retry).gameData == .done(values: 1, album: 0))
+            #expect(retry.invocations.filter { $0.arguments.starts(with: ["reg", "import"]) }.count == 1)
+        }
+    }
+
     @Test func transferWaitsForWineserverBeforeParsing() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
@@ -1029,12 +1060,44 @@ extension LaunchPreparationTests {
         }
     }
 
-    @Test func oversizedCurrentValueIsStillPresent() async throws {
+    @Test(arguments: [false, true]) func undecodedCurrentValueStillOccupiesItsName(oversized: Bool) async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
-            try fixture.writeRegistry("\"Setting\"=\"" + String(repeating: "a", count: (1 << 19)) + "\"")
+            let payload = oversized ? "\"" + String(repeating: "a", count: 1 << 19) + "\"" : "hex:zz"
+            try fixture.writeRegistry("[software\\\\MIHOYO\\\\genshin impact]\n\"sEtTiNg\"=\(payload)")
             try fixture.writeSource()
-            #expect(try await fixture.prepare(FakeProcessRunner()).gameData == .done(values: 0, album: 0))
+            let runner = FakeProcessRunner()
+            #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test func undecodedCurrentAlbumIsNotReplaced() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url, game: "petit-planet")
+            try fixture.writeRegistry(#""userlocaldata_123_20038_h1"=hex:zz"#)
+            try fixture.writeSource(name: "petit-planet-d3dmetal-older",
+                value: #""UserLocalData_123_20038_h1"=hex:5b,31,5d"#)
+            let album = "Games/Synthetic/PetitPlanet_Data/Persistent/PhData/123"
+            try fixture.base.fs.writeAtomically(Data([1]), to: SafeRelativePath("\(album)/1.tn"))
+            let runner = FakeProcessRunner()
+            #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+        }
+    }
+
+    @Test func overBudgetTransferIsNotImportedOrMarked() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            let oneMiBString = String(repeating: "a", count: (1 << 19) - 1)
+            let values = (1...16).map { "\"Setting\($0)\"=\"\(oneMiBString)\"" } + [#""Extra"=hex:01"#]
+            try fixture.writeSource(value: values.joined(separator: "\n"))
+            let runner = FakeProcessRunner()
+            #expect(try await fixture.prepare(runner).gameData == .failed)
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
     }

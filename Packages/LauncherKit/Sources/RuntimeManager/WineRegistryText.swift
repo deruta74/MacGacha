@@ -21,31 +21,51 @@ enum WineRegistryText {
     private typealias Scalars = Substring.UnicodeScalarView
     private static let hexDigits = Array("0123456789abcdef".unicodeScalars)
 
-    static func parse(_ text: String, maxValueBytes: Int) throws -> [String: [WineRegistryValue]] {
+    static func parse(_ text: String, maxValueBytes: Int, keyFilter: ((String) -> Bool)? = nil) throws -> [String: [WineRegistryValue]] {
+        var result: [String: [WineRegistryValue]] = [:]
+        try scan(text, keyFilter: keyFilter) { key, name, line, lines in
+            if let value = readValue(name: name, line: &line, lines: &lines, limit: maxValueBytes) {
+                result[key, default: []].append(value)
+            }
+        }
+        return result
+    }
+
+    static func valueNames(_ text: String, keyFilter: ((String) -> Bool)? = nil) throws -> [String: [String]] {
+        // Wine distinguishes some names that a Swift Set<String> would coalesce.
+        var result: [String: [String]] = [:]
+        try scan(text, keyFilter: keyFilter) { key, name, _, _ in
+            result[key, default: []].append(name)
+        }
+        return result
+    }
+
+    private static func scan(_ text: String, keyFilter: ((String) -> Bool)?,
+        visitValue: (String, String, inout Scalars, inout Scalars) -> Void) throws {
         var lines = text.unicodeScalars[...]
         guard let header = nextLine(&lines), header.elementsEqual("WINE REGISTRY Version 2".unicodeScalars) else {
             throw ParseError.invalidHeader
         }
-        var result: [String: [WineRegistryValue]] = [:]
         var seenKeys: Set<String> = []
         var key: String?
         while var line = nextLine(&lines) {
             skipSpaces(&line)
             if line.first == "[" {
                 line.removeFirst()
-                key = readName(&line, endingAt: "]")
-                if let key {
-                    // Swift equates canonical spellings that Wine stores as distinct keys.
-                    let seen = seenKeys.insert(key)
-                    guard seen.inserted || seen.memberAfterInsert.unicodeScalars.elementsEqual(key.unicodeScalars) else {
-                        throw ParseError.canonicallyEquivalentKeyPath
-                    }
+                guard let path = readName(&line, endingAt: "]"), keyFilter?(path) != false else {
+                    key = nil
+                    continue
                 }
-            } else if let key, let value = readValue(&line, lines: &lines, limit: maxValueBytes) {
-                result[key, default: []].append(value)
+                key = path
+                // Swift equates canonical spellings that Wine stores as distinct keys.
+                let seen = seenKeys.insert(path)
+                guard seen.inserted || seen.memberAfterInsert.unicodeScalars.elementsEqual(path.unicodeScalars) else {
+                    throw ParseError.canonicallyEquivalentKeyPath
+                }
+            } else if let key, let name = readValueName(&line) {
+                visitValue(key, name, &line, &lines)
             }
         }
-        return result
     }
 
     static func importFile(_ values: [String: [WineRegistryValue]]) throws -> Data {
@@ -84,7 +104,7 @@ enum WineRegistryText {
         return line
     }
 
-    private static func readValue(_ line: inout Scalars, lines: inout Scalars, limit: Int) -> WineRegistryValue? {
+    private static func readValueName(_ line: inout Scalars) -> String? {
         let name: String
         switch line.popFirst() {
         case "@": name = ""
@@ -95,6 +115,10 @@ enum WineRegistryText {
         }
         skipSpaces(&line)
         guard line.popFirst() == "=" else { return nil }
+        return name
+    }
+
+    private static func readValue(name: String, line: inout Scalars, lines: inout Scalars, limit: Int) -> WineRegistryValue? {
         skipSpaces(&line)
 
         if consume("\"", in: &line) || consume("str:\"", in: &line) {

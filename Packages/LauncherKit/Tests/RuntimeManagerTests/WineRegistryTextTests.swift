@@ -90,6 +90,49 @@ import Testing
         #expect(parsed == ["Software": [value("before", 3, [1, 2, 3, 4]), value("after", 1, [97, 0, 0, 0])]])
     }
 
+    @Test func keyFilterKeepsOnlyGameAndSDKSubtrees() throws {
+        let unrelatedPayload = String(repeating: "a", count: 1 << 18)
+        let text = [
+            header,
+            #"[Software\\miHoYo\\Star Rail]"#,
+            "@=hex:01",
+            #"[Software\\Other Vendor\\Other Game]"#,
+            "\"unrelated\"=\"\(unrelatedPayload)\"",
+            #"[software\\Cognosphere\\STAR RAIL\\Settings]"#,
+            "@=hex:02",
+            #"[Software\\miHoYoSDK\\Device]"#,
+            "@=hex:03",
+            #"[Software\\miHoYo\\Star Rails]"#,
+            "@=hex:04",
+        ].joined(separator: "\n")
+        let parsed = try WineRegistryText.parse(text, maxValueBytes: 1 << 20,
+            keyFilter: GameDataTransfer.gameKeyFilter(for: "Star Rail"))
+        #expect(parsed == [
+            #"Software\miHoYo\Star Rail"#: [value("", 3, [1])],
+            #"software\Cognosphere\STAR RAIL\Settings"#: [value("", 3, [2])],
+            #"Software\miHoYoSDK\Device"#: [value("", 3, [3])],
+        ])
+    }
+
+    @Test func valueNamesIgnorePayloadsAndPreserveDistinctWineSpellings() throws {
+        let text = [
+            header,
+            "[Software]",
+            "@=",
+            #""bad\"hex" = hex:zz"#,
+            #""oversized"=hex:ab,cd,ef,\"#,
+            "  00",
+            "\"é\"=other:00",
+            "\"e\u{301}\"=other:00",
+            #""not an assignment""#,
+            "[invalid section",
+            #""orphaned"=hex:11"#,
+        ].joined(separator: "\n")
+        let names = try WineRegistryText.valueNames(text)
+        #expect(Set(names.keys) == ["Software"])
+        #expect(names["Software"]?.map { Array($0.utf16) } == ["", "bad\"hex", "oversized", "é", "e\u{301}"].map { Array($0.utf16) })
+    }
+
     @Test func rejectsMalformedHeaderlessText() {
         #expect(throws: (any Error).self) {
             _ = try WineRegistryText.parse("[Software]\n@=hex:00", maxValueBytes: 16)
