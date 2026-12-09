@@ -281,10 +281,22 @@ public struct ContainedFileSystem: Sendable, Hashable {
     public typealias FileSynchronizer = @Sendable (_ descriptor: Int32, _ durable: Bool) throws -> Void
 
     public static func synchronizeFileDescriptor(_ descriptor: Int32, durable: Bool) throws {
+        try synchronizeFileDescriptor(descriptor, durable: durable,
+            fullSync: { fcntl($0, F_FULLFSYNC) }, sync: { fsync($0) })
+    }
+
+    /// Network volumes such as SMB reject F_FULLFSYNC with ENOTSUP. fsync is then the
+    /// strongest flush the volume offers, so durable requests fall back to it.
+    package static func synchronizeFileDescriptor(_ descriptor: Int32, durable: Bool,
+        fullSync: (Int32) -> Int32, sync: (Int32) -> Int32) throws {
+        var useFullSync = durable
         while true {
-            let result = durable ? fcntl(descriptor, F_FULLFSYNC) : fsync(descriptor)
+            let result = useFullSync ? fullSync(descriptor) : sync(descriptor)
             if result == 0 { return }
-            guard errno == EINTR else { throw LauncherError.fileSystemFailure("Cannot synchronize file") }
+            let error = errno
+            if error == EINTR { continue }
+            if useFullSync, error == ENOTSUP || error == ENOTTY { useFullSync = false; continue }
+            throw LauncherError.fileSystemFailure("Cannot synchronize file (errno \(error))", code: error)
         }
     }
 
