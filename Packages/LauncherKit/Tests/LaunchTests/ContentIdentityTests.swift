@@ -91,6 +91,20 @@ import LauncherCore
         }
     }
 
+    /// A restored file whose size changes before verification is a definite
+    /// mismatch: it is reported where it is and never moved.
+    @Test func restoredFileChangedBeforeVerificationIsReportedInPlace() async throws {
+        try await BlockingIO.run {
+            let f = try LaunchFixture(); try f.fs.writeAtomically(oldBytes, to: gamePath)
+            try Self.byContent.hide([gamePath], session: &f.session, journal: f.journal)
+            let original = gamePath.resolved(against: f.session.installRoot)
+            let hooks = LaunchFileHooks(at: .afterClaimRename) { truncate(original.path, 1) }
+            let outcome = try HiddenFiles(hooks: hooks, keepsFileIdentity: { _ in false }).restore(session: &f.session, journal: f.journal)
+            #expect(outcome == .conflict(movedTo: [original]))
+            #expect(try f.fs.size(at: gamePath) == 1)
+        }
+    }
+
     @Test func contentStampsIgnoreInodesButNotSizeOrMtime() throws {
         let f = try LaunchFixture()
         try f.fs.writeAtomically(oldBytes, to: gamePath)

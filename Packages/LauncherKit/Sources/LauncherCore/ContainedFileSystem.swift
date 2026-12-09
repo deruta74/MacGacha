@@ -1285,7 +1285,11 @@ extension ContainedFileSystem {
             let verified: (stamp: ClaimStamp, sha256: Digest)
             do { verified = try reverify() }
             catch LauncherError.cancelled { throw LauncherError.cancelled }
-            catch { return false }
+            catch {
+                // Without stable inodes a failed reread proves nothing; keep it retryable.
+                if stamp.byContent == true || targetFS.identifiesByContent { throw error }
+                return false
+            }
             guard verified.sha256 == sha256, stamp.sameContentMetadata(as: verified.stamp), verified.stamp.links == 1,
                 fstat(descriptor, &current) == 0, verified.stamp.sameContentMetadata(as: fileSystem.claimStamp(current)), current.st_nlink == 1,
                 let finalName = try targetFS.entry(destination.components.last!, parent: target),
