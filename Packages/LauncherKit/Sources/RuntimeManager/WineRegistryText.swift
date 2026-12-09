@@ -12,6 +12,7 @@ enum WineRegistryText {
     enum ParseError: Error {
         case invalidHeader
         case canonicallyEquivalentKeyPath
+        case retainedValueBudgetExceeded
     }
 
     enum ImportError: Error {
@@ -21,10 +22,14 @@ enum WineRegistryText {
     private typealias Scalars = Substring.UnicodeScalarView
     private static let hexDigits = Array("0123456789abcdef".unicodeScalars)
 
-    static func parse(_ text: String, maxValueBytes: Int, keyFilter: ((String) -> Bool)? = nil) throws -> [String: [WineRegistryValue]] {
+    static func parse(_ text: String, maxValueBytes: Int, maxRetainedValueBytes: Int = .max,
+        keyFilter: ((String) -> Bool)? = nil) throws -> [String: [WineRegistryValue]] {
+        var remaining = maxRetainedValueBytes
         var result: [String: [WineRegistryValue]] = [:]
         try scan(text, keyFilter: keyFilter) { key, name, line, lines in
             if let value = readValue(name: name, line: &line, lines: &lines, limit: maxValueBytes) {
+                guard value.data.count <= remaining else { throw ParseError.retainedValueBudgetExceeded }
+                remaining -= value.data.count
                 result[key, default: []].append(value)
             }
         }
@@ -41,7 +46,7 @@ enum WineRegistryText {
     }
 
     private static func scan(_ text: String, keyFilter: ((String) -> Bool)?,
-        visitValue: (String, String, inout Scalars, inout Scalars) -> Void) throws {
+        visitValue: (String, String, inout Scalars, inout Scalars) throws -> Void) throws {
         var lines = text.unicodeScalars[...]
         guard let header = nextLine(&lines), header.elementsEqual("WINE REGISTRY Version 2".unicodeScalars) else {
             throw ParseError.invalidHeader
@@ -63,7 +68,7 @@ enum WineRegistryText {
                     throw ParseError.canonicallyEquivalentKeyPath
                 }
             } else if let key, let name = readValueName(&line) {
-                visitValue(key, name, &line, &lines)
+                try visitValue(key, name, &line, &lines)
             }
         }
     }

@@ -1091,14 +1091,53 @@ extension LaunchPreparationTests {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
             try fixture.writeRegistry()
-            let oneMiBString = String(repeating: "a", count: (1 << 19) - 1)
-            let values = (1...16).map { "\"Setting\($0)\"=\"\(oneMiBString)\"" } + [#""Extra"=hex:01"#]
-            try fixture.writeSource(value: values.joined(separator: "\n"))
+            try fixture.writeSource(value: fixture.largeValues(), modified: 2)
+            try fixture.writeSource(name: "genshin-dxmt-extra", value: #""Extra"=hex:01"#, modified: 1)
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
             #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
+        }
+    }
+
+    @Test func oversizedSourceIsSkippedBeforeParsingItsRemainingSections() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            try fixture.writeRegistry()
+            let afterBudget = [#""Extra"=hex:01"#, "[Software\\\\miHoYoSDK\\\\é]", "[Software\\\\miHoYoSDK\\\\e\u{301}]"].joined(separator: "\n")
+            try fixture.writeSource(name: "genshin-dxmt-oversized", value: fixture.largeValues() + "\n" + afterBudget, modified: 2)
+            try fixture.writeSource(modified: 1)
+            let runner = FakeProcessRunner { call in
+                if let text = try fixture.importText(call) {
+                    #expect(text.contains(#""Setting"=dword:00000001"#))
+                }
+                return preparationSuccess()
+            }
+            #expect(try await fixture.prepare(runner).gameData == .done(values: 1, album: 0))
+            #expect(try fixture.marker()["sources"] as? [String] == ["genshin-d3dmetal-older"])
+        }
+    }
+
+    @Test(arguments: [false, true]) func sourceBudgetStopsBeforeReadingOlderRegistries(exact: Bool) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url)
+            let newest = "genshin-dxmt-newest", second = "genshin-d3dmetal-second"
+            try fixture.writeSource(name: newest, value: fixture.largeValues(), modified: 4)
+            let secondValues = exact ? fixture.largeValues() : fixture.largeValues(shortBy: 2) + "\n" + #""Extra"=hex:01"#
+            try fixture.writeSource(name: second, value: secondValues, modified: 3)
+            if !exact {
+                try fixture.writeSource(name: "genshin-dxmt-would-exceed", value: #""More"=hex:01,02"#, modified: 2)
+            }
+            // Discovery sees a regular file, but reading it as a registry would fail.
+            try fixture.base.fs.writeAtomically(Data([0xff]), to: fixture.sourcePath("genshin-d3dmetal-unread"))
+            try fixture.setSourceDate("genshin-d3dmetal-unread", modified: 1)
+            let prefixes = try #require(try fixture.base.fs.pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")))
+            let sources = try GameDataTransfer.readSources(in: prefixes, currentPrefix: fixture.base.prefix.lastPathComponent,
+                gameID: "genshin", keyFilter: GameDataTransfer.gameKeyFilter(for: "Genshin Impact"))
+            #expect(sources.map(\.name) == [newest, second])
+            let retained = sources.flatMap { $0.values.values.joined() }.reduce(0) { $0 + $1.data.count }
+            #expect(retained == (32 << 20) - (exact ? 0 : 1))
         }
     }
 
@@ -1200,10 +1239,25 @@ private struct GameDataPreparationFixture {
         return bytes
     }
 
-    @discardableResult func writeSource(name: String = "genshin-d3dmetal-older", value: String = #""Setting"=dword:00000001"#) throws -> Data {
+    @discardableResult func writeSource(name: String = "genshin-d3dmetal-older", value: String = #""Setting"=dword:00000001"#,
+        modified: TimeInterval? = nil) throws -> Data {
         let bytes = registry(value)
         try base.fs.writeAtomically(bytes, to: sourcePath(name))
+        if let modified { try setSourceDate(name, modified: modified) }
         return bytes
+    }
+
+    func setSourceDate(_ name: String, modified: TimeInterval) throws {
+        let url = try sourcePath(name).resolved(against: base.paths.root)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: url.path)
+    }
+
+    func largeValues(shortBy: Int = 0) -> String {
+        let oneMiB = (1 << 19) - 1
+        return (1...16).map { index in
+            let payload = String(repeating: "a", count: oneMiB - (index == 16 ? shortBy / 2 : 0))
+            return "\"Setting\(index)\"=\"\(payload)\""
+        }.joined(separator: "\n")
     }
 
     func sourcePath(_ name: String = "genshin-d3dmetal-older") throws -> SafeRelativePath {

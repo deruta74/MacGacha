@@ -8,6 +8,8 @@ extension GameDataTransfer {
     private static let backupDirectory = ".macgacha-game-data-backup"
     private static let registryLimit = 64 << 20
     private static let sourceLimit = 16
+    private static let sourceValueBudget = 16 << 20
+    private static let combinedSourceValueBudget = 32 << 20
 
     static func readCurrentRegistry(in prefix: ContainedFileSystem, keyFilter: @escaping (String) -> Bool)
         throws -> (bytes: Data, values: [String: [WineRegistryValue]], occupied: [String: [String]]) {
@@ -39,13 +41,26 @@ extension GameDataTransfer {
         }.sorted {
             $0.modified == $1.modified ? $0.name < $1.name : $0.modified > $1.modified
         }
-        return try candidates.prefix(sourceLimit).map { source in
+        var remaining = combinedSourceValueBudget
+        var sources: [GameDataSource] = []
+        for source in candidates.prefix(sourceLimit) {
             try Task.checkCancellation()
+            guard remaining > 0 else { break }
             let bytes = try prefixes.readFile(at: source.registry, maxBytes: registryLimit)
-            let values = try WineRegistryText.parse(registryText(bytes), maxValueBytes: maxValueBytes, keyFilter: keyFilter)
-            try Task.checkCancellation()
-            return GameDataSource(name: source.name, modified: source.modified, values: values)
+            let values: [String: [WineRegistryValue]]
+            do {
+                values = try WineRegistryText.parse(registryText(bytes), maxValueBytes: maxValueBytes,
+                    maxRetainedValueBytes: min(sourceValueBudget, remaining), keyFilter: keyFilter)
+            } catch WineRegistryText.ParseError.retainedValueBudgetExceeded {
+                // A tight combined budget favors the newest sources rather than packing older ones into the remainder.
+                if remaining < sourceValueBudget { break }
+                continue
+            }
+            remaining -= values.values.joined().reduce(0) { $0 + $1.data.count }
+            sources.append(GameDataSource(name: source.name, modified: source.modified, values: values))
         }
+        try Task.checkCancellation()
+        return sources
     }
 
     private static func registryText(_ bytes: Data) throws -> String {
