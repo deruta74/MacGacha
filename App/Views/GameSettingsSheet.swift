@@ -14,6 +14,8 @@ struct GameSettingsSheet: View {
     @State private var showsFpsRisk = false
     @State private var customFpsTarget = false
     @State private var confirmingPrefixReset = false
+    @State private var confirmingGameDataCopy = false
+    @State private var gameDataCopyResult: String?
 
     private var settings: Binding<LaunchSettings> {
         Binding(
@@ -248,8 +250,11 @@ struct GameSettingsSheet: View {
                         if model.prefixResetGame == game.id {
                             ProgressView().controlSize(.small)
                         } else {
-                            Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
-                                .disabled(model.prefixResetBlocker(for: game.id) != nil)
+                            VStack(alignment: .trailing) {
+                                Button(model.gameDataCopyTitle) { confirmingGameDataCopy = true }
+                                Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
+                            }
+                            .disabled(model.prefixResetBlocker(for: game.id) != nil)
                         }
                     } label: {
                         Text("Wine prefix")
@@ -272,6 +277,29 @@ struct GameSettingsSheet: View {
                 }
             } message: {
                 Text(model.prefixResetConfirmation)
+            }
+            .confirmationDialog(model.gameDataCopyTitle, isPresented: $confirmingGameDataCopy) {
+                Button(model.gameDataCopyConfirmButton) {
+                    Task {
+                        do {
+                            let found = try await model.requestGameDataCopy(game.id)
+                            gameDataCopyResult = found ? model.gameDataCopyRequested : model.gameDataCopyNoOlderPrefix
+                        } catch {
+                            if launcherError(error) != .cancelled { model.show(error) }
+                        }
+                    }
+                }
+            } message: {
+                Text(model.gameDataCopyConfirmation)
+            }
+            .alert(
+                gameDataCopyResult ?? "",
+                isPresented: Binding(
+                    get: { gameDataCopyResult != nil },
+                    set: { if !$0 { gameDataCopyResult = nil } }
+                )
+            ) {
+                Button("OK") {}
             }
             .sheet(isPresented: $showsFpsRisk) {
                 FpsRiskSheet(gameName: game.name) {
