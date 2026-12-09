@@ -7,6 +7,8 @@ import RuntimeManager
 public protocol WinePrefixResetting: Sendable {
     func reset(game: String) async throws
     func requestGameDataCopy(game: String) async throws -> Int
+    /// Read-only count of this edition's prefixes with a registry, the current one included.
+    func gameDataPrefixCount(game: String) async throws -> Int
 }
 
 public struct WinePrefixResetter: WinePrefixResetting {
@@ -49,29 +51,40 @@ public struct WinePrefixResetter: WinePrefixResetting {
             let session = try SessionLock.acquire(paths: paths, game: game)
             defer { withExtendedLifetime(session) {} }
             try LaunchMutationBarrier.requireNoJournal(paths: paths, game: game)
-            let app = try ContainedFileSystem(root: paths.root)
-            guard let fs = try app.pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")) else { return 0 }
-
-            var registries = 0
-            var markers: [SafeRelativePath] = []
-            for prefix in try fs.contentsOfRootDirectory() {
-                try Task.checkCancellation()
-                guard GameDataTransfer.isSourcePrefixName(prefix.description, gameID: game),
-                      try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory else { continue }
-                let registry = try SafeRelativePath("\(prefix)/user.reg")
-                if try fs.modificationDate(at: registry) != nil { registries += 1 }
-                let marker = try SafeRelativePath("\(prefix)/\(GameDataTransfer.markerName)")
-                if let type = try fs.itemType(at: marker, allowingLeafSymlink: true) {
-                    guard type == .regularFile else { throw LauncherError.unsafePath(marker.description) }
-                    markers.append(marker)
-                }
-            }
-            for marker in markers { try fs.removeFile(at: marker) }
+            guard let scan = try scanPrefixes(game: game) else { return 0 }
+            for marker in scan.markers { try scan.fs.removeFile(at: marker) }
             // Only the count is returned, so excluding the newest registry needs no sort.
-            return max(0, registries - 1)
+            return max(0, scan.registries - 1)
         }
         log.post(.info, "gameData", "requested",
             metadata: ["outcome": "requested", "sources": String(count), "values": "0", "albumEntries": "0"])
         return count
+    }
+
+    public func gameDataPrefixCount(game: String) async throws -> Int {
+        try await BlockingIO.run {
+            guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
+            return try scanPrefixes(game: game)?.registries ?? 0
+        }
+    }
+
+    private func scanPrefixes(game: String) throws -> (fs: ContainedFileSystem, registries: Int, markers: [SafeRelativePath])? {
+        let app = try ContainedFileSystem(root: paths.root)
+        guard let fs = try app.pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")) else { return nil }
+        var registries = 0
+        var markers: [SafeRelativePath] = []
+        for prefix in try fs.contentsOfRootDirectory() {
+            try Task.checkCancellation()
+            guard GameDataTransfer.isSourcePrefixName(prefix.description, gameID: game),
+                  try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory else { continue }
+            let registry = try SafeRelativePath("\(prefix)/user.reg")
+            if try fs.modificationDate(at: registry) != nil { registries += 1 }
+            let marker = try SafeRelativePath("\(prefix)/\(GameDataTransfer.markerName)")
+            if let type = try fs.itemType(at: marker, allowingLeafSymlink: true) {
+                guard type == .regularFile else { throw LauncherError.unsafePath(marker.description) }
+                markers.append(marker)
+            }
+        }
+        return (fs, registries, markers)
     }
 }

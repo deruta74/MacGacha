@@ -197,6 +197,20 @@ import Launch
         #expect(model.prefixResetGame == nil)
     }
 
+    @Test func olderGameDataPrefixNeedsASecondRegistryOfTheSameEdition() async throws {
+        let fixture = try MenuExtrasFixture(), model = fixture.model
+        defer { fixture.remove() }
+        await model.start()
+        let fs = try ContainedFileSystem(root: fixture.paths.root)
+        #expect(await model.hasOlderGameDataPrefix("genshin") == false)
+        try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/genshin-dxmt/user.reg"))
+        try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/genshin-cn-d3dmetal/user.reg"))
+        #expect(await model.hasOlderGameDataPrefix("genshin") == false)
+        try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/genshin-d3dmetal/user.reg"))
+        #expect(await model.hasOlderGameDataPrefix("genshin"))
+        #expect(model.prefixResetGame == nil)
+    }
+
     @Test(arguments: [false, true])
     func prefixResetReservesAppAcrossSuspensionAndReleasesAfterFailure(copy: Bool) async throws {
         let gate = MenuResetGate(), fixture = try MenuExtrasFixture(resetter: gate), model = fixture.model
@@ -251,6 +265,7 @@ private actor MenuResetGate: WinePrefixResetting {
         try await reset(game: game)
         return 0
     }
+    func gameDataPrefixCount(game: String) async throws -> Int { 0 }
     func entered() async { var iterator = arrivals.stream.makeAsyncIterator(); _ = await iterator.next() }
     func release() { resume?.resume(); resume = nil }
 }

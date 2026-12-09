@@ -87,6 +87,12 @@ struct DockGame: Identifiable, Equatable {
         }
     }
 
+    /// The current prefix counts as one of the edition's prefixes, so copying needs at least two.
+    /// A game that has not created its current prefix yet copies on first Play without a request.
+    func hasOlderGameDataPrefix(_ id: String) async -> Bool {
+        ((try? await prefixResetter.gameDataPrefixCount(game: id)) ?? 0) > 1
+    }
+
     private func withPrefixReservation<Result>(_ id: String, _ operation: @MainActor () async throws -> Result) async throws -> Result {
         if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
         prefixResetGame = id
