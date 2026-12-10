@@ -17,6 +17,7 @@ typedef unsigned char BYTE;
 typedef size_t SIZE_T;
 typedef int BOOL;
 typedef int HRESULT;
+typedef unsigned short WCHAR;
 enum { S_OK, E_FAIL = -1, E_OUTOFMEMORY = -2 };
 #define WARN(...) ((void)0)
 static HRESULT osstatus_to_hresult(OSStatus status) { return E_FAIL; }
@@ -52,12 +53,15 @@ struct coreaudio_stream {
     BOOL follows_default_output, stream_muted, apply_gains, playing;
     float *channel_gains;
     UINT32 follow_callback_frames, follow_device_frames, bufsize_frames, lcl_offs_frames, wri_offs_frames, held_frames;
-    UINT32 client_bufsize_frames, staged_render_frames;
+    UINT32 client_bufsize_frames;
     Float64 spatial_position;
     float *spatial_buffer;
     UInt32 spatial_frames;
     int getbuf_last, flow, share;
-    BYTE *local_buffer;
+    BYTE *local_buffer, *tmp_buffer;
+    UINT32 flags, tmp_buffer_frames;
+    uint64_t written_frames;
+    void *event, *timer_thread;
     AudioStreamBasicDescription dev_desc;
     WAVEFORMATEX *fmt;
 };
@@ -73,6 +77,17 @@ static struct coreaudio_stream *handle_get_stream(uintptr_t handle)
 {
     return (struct coreaudio_stream *)handle;
 }
+
+enum {
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 1, AUDCLNT_BUFFERFLAGS_SILENT = 2,
+    AUDCLNT_E_EVENTHANDLE_NOT_SET = -3, AUDCLNT_E_NOT_STOPPED = -4,
+    AUDCLNT_E_OUT_OF_ORDER = -5, AUDCLNT_E_BUFFER_TOO_LARGE = -6, AUDCLNT_E_INVALID_SIZE = -7
+};
+struct get_buffer_size_params { uintptr_t stream; UINT32 *frames; HRESULT result; };
+struct get_current_padding_params { uintptr_t stream; UINT32 *padding; HRESULT result; };
+struct start_params { uintptr_t stream; HRESULT result; };
+struct get_render_buffer_params { uintptr_t stream; UINT32 frames; BYTE **data; HRESULT result; };
+struct release_render_buffer_params { uintptr_t stream; UINT32 written_frames, flags; HRESULT result; };
 
 static unsigned allocations;
 static int fail_alloc;
@@ -200,15 +215,25 @@ static OSStatus fake_new(AudioComponent component, AudioUnit *unit)
     *unit = (AudioUnit)u;
     return noErr;
 }
-static OSStatus fake_dispose(AudioUnit unit)
+static void assert_unit_not_rendering(AudioUnit unit)
 {
-    assert(unit && live_units);
+    assert(unit);
     if (render_gate.enabled)
     {
         pthread_mutex_lock(&render_gate.lock);
         assert(unit != render_gate.active);
         pthread_mutex_unlock(&render_gate.lock);
     }
+}
+static OSStatus fake_uninitialize(AudioUnit unit)
+{
+    assert_unit_not_rendering(unit);
+    return noErr;
+}
+static OSStatus fake_dispose(AudioUnit unit)
+{
+    assert_unit_not_rendering(unit);
+    assert(live_units);
     --live_units;
     free(unit);
     return noErr;
@@ -342,11 +367,30 @@ static void convert_to_canonical(struct coreaudio_stream *stream, const BYTE *so
 #define AudioUnitGetProperty fake_get
 #define AudioUnitGetPropertyInfo fake_info
 #define AudioUnitInitialize fake_init
-#define AudioUnitUninitialize fake_init
+#define AudioUnitUninitialize fake_uninitialize
 #define AudioUnitRender fake_render
 #include "macgacha-follow.h"
 #include "macgacha-surround.h"
 #include "macgacha-spatial.h"
+
+static void ca_service_render_route(struct coreaudio_stream *stream)
+{
+    if (stream->follows_default_output) ca_follow_render_route(stream);
+}
+static void capture_resample(struct coreaudio_stream *stream) { assert(0); }
+static void unix_timer_loop(void *user) { assert(0); }
+static void create_unix_thread(void **thread, const WCHAR *name, void (*proc)(void *), void *user) { assert(0); }
+static void silence_buffer(struct coreaudio_stream *stream, BYTE *buffer, UINT32 frames)
+{
+    memset(buffer, 0, frames * stream->fmt->nBlockAlign);
+}
+static void ca_wrap_buffer(BYTE *dst, UINT32 offset, UINT32 capacity, BYTE *src, UINT32 bytes)
+{
+    UINT32 first = min(capacity - offset, bytes);
+    memcpy(dst + offset, src, first);
+    memcpy(dst, src + first, bytes - first);
+}
+#include "macgacha-buffer.h"
 
 static void create_ring(struct coreaudio_stream *stream)
 {
@@ -387,6 +431,7 @@ static void release_ring(struct coreaudio_stream *stream)
 {
     SIZE_T size = 0;
     NtFreeVirtualMemory(0, (void **)&stream->local_buffer, &size, MEM_RELEASE);
+    if (stream->tmp_buffer) NtFreeVirtualMemory(0, (void **)&stream->tmp_buffer, &size, MEM_RELEASE);
     free(stream->channel_gains);
     assert(!allocations);
 }
@@ -416,6 +461,7 @@ static void plain_follow(void)
         submit_impulse(&stream, 0);
         if (i == 3)
         {
+            assert(ca_follow_render_route(&stream) == current_device);
             float *oversize = malloc(3000 * fmt.nBlockAlign);
             AudioBufferList large = {1, {{2, 3000 * fmt.nBlockAlign, oversize}}};
             assert(oversize && !ca_render_cb(&stream, &flags, &time, 0, 3000, &large));
@@ -623,35 +669,93 @@ static void spatial_follow(void)
     assert(!live_units);
 }
 
-/* Shared-mode WinMM caches GetBufferSize, then fills the advertised room. */
-static void fill_to_capacity(struct coreaudio_stream *stream, UInt32 cached)
-{
-    UInt32 visible = ca_client_render_padding(stream);
-    assert(visible <= cached);
-    UInt32 frames = cached - visible;
-    assert(ca_render_buffer_fits(stream, visible, frames));
-    assert(!ca_render_buffer_fits(stream, visible, frames + 1));
-    for (UInt32 f = 0; f < frames; ++f)
-    {
-        UInt32 offset = (stream->wri_offs_frames + f) % stream->bufsize_frames;
-        ((float *)stream->local_buffer)[offset * 2] = 1.0f;
-        ((float *)stream->local_buffer)[offset * 2 + 1] = -1.0f;
-    }
-    stream->wri_offs_frames = (stream->wri_offs_frames + frames) % stream->bufsize_frames;
-    stream->held_frames += frames;
-    assert(ca_client_render_padding(stream) == cached);
-}
-
-static void assert_non_silent_pull(struct coreaudio_stream *stream, UInt32 frames)
+static void assert_pull_frames(struct coreaudio_stream *stream, UINT32 frames, UINT32 pcm_frames)
 {
     AudioTimeStamp time = {0};
     AudioUnitRenderActionFlags flags = 0;
     float *samples = calloc(frames * 2, sizeof(float));
-    assert(samples);
+    assert(samples && pcm_frames <= frames);
     AudioBufferList output = {1, {{2, frames * stream->fmt->nBlockAlign, samples}}};
     assert(!ca_render_cb(stream, &flags, &time, 0, frames, &output));
-    for (UInt32 f = 0; f < frames; ++f) assert(samples[f * 2] == 1.0f && samples[f * 2 + 1] == -1.0f);
+    for (UINT32 f = 0; f < frames; ++f)
+    {
+        assert(samples[f * 2] == (f < pcm_frames ? 1.f : 0.f));
+        assert(samples[f * 2 + 1] == (f < pcm_frames ? -1.f : 0.f));
+    }
     free(samples);
+}
+static void assert_non_silent_pull(struct coreaudio_stream *stream, UINT32 frames)
+{
+    assert_pull_frames(stream, frames, frames);
+}
+
+static UINT32 unix_client_size(struct coreaudio_stream *stream)
+{
+    UINT32 frames = UINT_MAX;
+    struct get_buffer_size_params params = {(uintptr_t)stream, &frames, E_FAIL};
+    assert(unix_get_buffer_size(&params) == STATUS_SUCCESS && params.result == S_OK && frames != UINT_MAX);
+    return frames;
+}
+
+static UINT32 unix_client_padding(struct coreaudio_stream *stream)
+{
+    UINT32 frames = UINT_MAX;
+    struct get_current_padding_params params = {(uintptr_t)stream, &frames, E_FAIL};
+    assert(unix_get_current_padding(&params) == STATUS_SUCCESS && params.result == S_OK && frames != UINT_MAX);
+    return frames;
+}
+
+static void unix_queue_pcm(struct coreaudio_stream *stream, UINT32 frames)
+{
+    BYTE *data = NULL;
+    struct get_render_buffer_params loan = {(uintptr_t)stream, frames, &data, E_FAIL};
+    struct release_render_buffer_params release = {(uintptr_t)stream, frames, 0, E_FAIL};
+    assert(unix_get_render_buffer(&loan) == STATUS_SUCCESS && loan.result == S_OK && data);
+    for (UINT32 i = 0; i < frames; ++i)
+    {
+        ((float *)data)[i * 2] = 1.f;
+        ((float *)data)[i * 2 + 1] = -1.f;
+    }
+    assert(unix_release_render_buffer(&release) == STATUS_SUCCESS && release.result == S_OK);
+}
+
+static void padding_before_start_and_drain(void)
+{
+    WAVEFORMATEX fmt = {.nSamplesPerSec = 48000, .nBlockAlign = 8, .nChannels = 2};
+    struct coreaudio_stream stream = {.follows_default_output = TRUE,
+        .bufsize_frames = 4800, .fmt = &fmt, .dev_id = 3};
+    const struct fake_device old_device = devices[2];
+    current_device = 3;
+    devices[2].frames = 8192;
+    devices[2].rate = 48000;
+    stream.unit = get_audiounit(eRender, 3, TRUE);
+    assert(ca_follow_init_ring(&stream));
+    create_ring(&stream);
+    (void)unix_client_size(&stream);
+    assert(!unix_client_padding(&stream));
+    unix_queue_pcm(&stream, 3000);
+    assert(!stream.playing && unix_client_padding(&stream) == 3000);
+    struct start_params start = {(uintptr_t)&stream, E_FAIL};
+    assert(unix_start(&start) == STATUS_SUCCESS && start.result == S_OK);
+    assert(unix_client_padding(&stream) == 3000);
+    assert_non_silent_pull(&stream, 1024);
+    assert(unix_client_padding(&stream) == 1976);
+    assert_non_silent_pull(&stream, 1975);
+    assert(unix_client_padding(&stream) == 1);
+    assert_non_silent_pull(&stream, 1);
+    assert(!unix_client_padding(&stream));
+    devices[2] = old_device;
+    fake_dispose(stream.unit);
+    release_ring(&stream);
+}
+
+/* Shared-mode WinMM caches GetBufferSize, then fills the affordable room. */
+static void fill_to_capacity(struct coreaudio_stream *stream, UINT32 cached)
+{
+    UINT32 padding = unix_client_padding(stream);
+    assert(padding <= cached);
+    if (padding < cached) unix_queue_pcm(stream, cached - padding);
+    assert(unix_client_padding(stream) == cached);
 }
 
 static void ordinary_capacity_and_large_handoff(void)
@@ -663,33 +767,37 @@ static void ordinary_capacity_and_large_handoff(void)
     current_device = 1;
     stream.unit = get_audiounit(eRender, 1, TRUE);
     assert(ca_follow_init_ring(&stream));
-    const UInt32 cached = ca_client_buffer_size(&stream);
-    assert(cached == 4800 && stream.bufsize_frames == 6144);
     create_ring(&stream);
+    const UINT32 cached = unix_client_size(&stream);
+    assert(cached == 4800 && stream.bufsize_frames == 6144);
     for (unsigned i = 0; i < 3; ++i)
     {
-        assert(ca_follow_render_route(&stream) == 1);
         fill_to_capacity(&stream, cached);
-        assert(stream.held_frames == 4800 && !stream.staged_render_frames);
+        assert(stream.held_frames == 4800);
         if (i < 2) assert_non_silent_pull(&stream, 128);
     }
 
-    /* The producer services an 8,192-frame device before its first pull. */
+    /* Service the large device before the first pull. The client can
+     * re-query capacity, while padding reports all of the older audio. */
     devices[2].frames = 8192;
     devices[2].rate = 48000;
     current_device = 3;
-    assert(ca_follow_render_route(&stream) == 3);
+    assert(unix_client_size(&stream) == 8192);
+    assert(unix_client_padding(&stream) == 4800);
     assert(stream.follow_device_frames == 8192 && stream.bufsize_frames == 8192);
-    assert(stream.staged_render_frames == 3392 && ca_client_render_padding(&stream) == 1408);
-    fill_to_capacity(&stream, cached);
-    assert(stream.held_frames == 8192);
+    fill_to_capacity(&stream, 8192);
     assert_non_silent_pull(&stream, 8192);
-    assert(!stream.held_frames && !stream.staged_render_frames);
 
+    fill_to_capacity(&stream, 8192);
     current_device = 1;
-    assert(ca_follow_render_route(&stream) == 1);
-    fill_to_capacity(&stream, cached);
-    assert(stream.held_frames == 4800); /* spare backing memory is not advertised */
+    assert(unix_client_size(&stream) == 8192 && unix_client_padding(&stream) == 8192);
+    BYTE *data = NULL;
+    struct get_render_buffer_params loan = {(uintptr_t)&stream, 1, &data, S_OK};
+    assert(unix_get_render_buffer(&loan) == STATUS_SUCCESS && loan.result == AUDCLNT_E_BUFFER_TOO_LARGE);
+    assert_non_silent_pull(&stream, 4096);
+    assert(unix_client_size(&stream) == cached && unix_client_padding(&stream) == 4096);
+    fill_to_capacity(&stream, cached); /* returning does not retain the larger allowance */
+    assert(stream.held_frames == cached);
     devices[2] = old_device;
     fake_dispose(stream.unit);
     release_ring(&stream);
@@ -698,31 +806,58 @@ static void ordinary_capacity_and_large_handoff(void)
 static void cached_capacity(void)
 {
     WAVEFORMATEX fmt = {.nSamplesPerSec = 48000, .nBlockAlign = 8, .nChannels = 2};
-    struct coreaudio_stream stream = {.follows_default_output = TRUE, .playing = TRUE,
-        .bufsize_frames = 4096, .fmt = &fmt, .dev_id = 1};
-    UInt32 old_quantum = devices[2].frames;
-    current_device = 1;
-    stream.unit = get_audiounit(eRender, 1, TRUE);
+    struct coreaudio_stream stream = {.follows_default_output = TRUE, .playing = TRUE, .fmt = &fmt,
+        .bufsize_frames = 4096, .dev_id = 3};
+    const struct fake_device old_device = devices[2];
+    current_device = 3;
+    devices[2].frames = 4096;
+    devices[2].rate = 48000;
+    stream.unit = get_audiounit(eRender, 3, TRUE);
     assert(ca_follow_init_ring(&stream));
-    const UInt32 cached = ca_client_buffer_size(&stream);
-    assert(cached == 4096 && stream.bufsize_frames >= 4459);
     create_ring(&stream);
-    assert(!stream.held_frames);
+    const UINT32 cached = unix_client_size(&stream);
+    assert(cached == 4459 && stream.follow_device_frames == 4096 && !stream.follow_callback_frames);
+
+    /* The device property underestimates SRC's real pull and its ID never
+     * changes. The full-buffer client never asks for capacity again. */
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        fill_to_capacity(&stream, cached);
+        assert_non_silent_pull(&stream, 4459);
+        assert(!unix_client_padding(&stream) && stream.follow_callback_frames == 4459);
+    }
+    devices[2] = old_device;
+    fake_dispose(stream.unit);
+    release_ring(&stream);
+}
+
+static void observed_quantum_expands_capacity(void)
+{
+    WAVEFORMATEX fmt = {.nSamplesPerSec = 44100, .nBlockAlign = 8, .nChannels = 2};
+    struct coreaudio_stream stream = {.follows_default_output = TRUE, .playing = TRUE, .fmt = &fmt,
+        .bufsize_frames = 4096, .dev_id = 3};
+    const struct fake_device old_device = devices[2];
+    current_device = 3;
+    devices[2].frames = 4096;
+    stream.unit = get_audiounit(eRender, 3, TRUE);
+    assert(ca_follow_init_ring(&stream));
+    create_ring(&stream);
+    UINT32 cached = unix_client_size(&stream);
+    assert(cached == 4096 && stream.follow_device_frames == 4096 && !stream.follow_callback_frames);
     fill_to_capacity(&stream, cached);
 
-    devices[2].frames = 4096;
-    current_device = 3;
+    /* The ring already fits, but after a first unexpected pull the
+     * producer must also expose the new writable capacity on this ID. */
+    assert_pull_frames(&stream, 4459, 4096);
+    assert(!unix_client_padding(&stream));
+    cached = unix_client_size(&stream);
+    assert(cached == 4459 && stream.follow_callback_frames == 4459 && current_device == 3);
     for (unsigned i = 0; i < 2; ++i)
     {
-        assert(ca_follow_render_route(&stream) == 3);
-        assert(stream.follow_device_frames == 4459 && stream.staged_render_frames == 363);
         fill_to_capacity(&stream, cached);
-        assert(stream.held_frames == 4459);
         assert_non_silent_pull(&stream, 4459);
-        assert(!stream.held_frames && !stream.staged_render_frames);
-        if (!i) fill_to_capacity(&stream, cached); /* first producer tick for the next slice */
     }
-    devices[2].frames = old_quantum;
+    devices[2] = old_device;
     fake_dispose(stream.unit);
     release_ring(&stream);
 }
@@ -864,9 +999,11 @@ static void pcm_and_companded_gains(void)
 
 int main(void)
 {
+    padding_before_start_and_drain();
     plain_follow();
     ordinary_capacity_and_large_handoff();
     cached_capacity();
+    observed_quantum_expands_capacity();
     wrapped_ring_with_loan();
     pcm_and_companded_gains();
     spatial_follow();
@@ -882,6 +1019,6 @@ int main(void)
     assert(ca_follow_latency(3, 441, 0, &latency) && latency == 100000);
     fail_rate = 1;
     assert(!ca_follow_latency(3, 441, 0, &latency)); /* don't report a guessed client-rate value */
-    puts("PASS: fake default-output stereo and virtual 7.1 handoffs, bounded queue depth, stream gains, mixer lease/retry and latency");
+    puts("PASS: fake default-output stereo and virtual 7.1 handoffs, truthful Unix padding, observed quanta, stream gains and mixer leases");
     return 0;
 }

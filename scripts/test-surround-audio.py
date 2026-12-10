@@ -60,7 +60,7 @@ def main():
         patch_dir = inputs / f"wine-11.22{revision}"
         if args.wine_1122_rev2:
             inputs, source = patch_dir, "test-follow.c"
-            headers.append("macgacha-follow.h")
+            headers.extend(["macgacha-follow.h", "macgacha-buffer.h"])
     run_harness(inputs, (patch_dir / "winecoreaudio-surround.patch").read_text(), source, headers, args.sanitize)
 
 
