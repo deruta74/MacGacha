@@ -117,6 +117,14 @@ import RuntimeManager
         #expect(try await f.journal() == nil)
     }
 
+    @Test func atomicRegistryRewriteWithCapRestoresFPSAndKeepsUnrelatedEdits() async throws {
+        try await verifyAtomicRegistryRewrite(fps: 30, expectedFPS: 120)
+    }
+
+    @Test func atomicRegistryRewriteWithUserFPSKeepsUserChoiceAndUnrelatedEdits() async throws {
+        try await verifyAtomicRegistryRewrite(fps: 90, expectedFPS: 90)
+    }
+
     @Test func unsupportedEditionReportsUnappliedWithoutChangingPreparation() async throws {
         let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false, gameID: "zzz")
         try await configure(f, cap: 60, unlock: false)
@@ -281,12 +289,41 @@ import RuntimeManager
         }
     }
 
-    private func registryText(_ region: Region, fps: Int?, malformed: Bool = false) -> Data {
+    private func verifyAtomicRegistryRewrite(fps: Int, expectedFPS: Int) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try await configure(f, cap: 30, unlock: true)
+        try await writeRegistry(f, fps: 120)
+        let manager = f.manager(powerSourceProbe: ManagerPowerSource(true)), events = ManagerEvents()
+        f.spawner.afterSpawn { f.inspector.update { $0.processes = [f.gameProcess]; $0.alive = [f.gameProcess.identity] } }
+        let consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+
+        let receipt = try #require(try await f.journal()?.starRailBatteryOverride)
+        #expect(receipt.publishedRegistryIdentity == nil)
+        let before = try await registryIdentity(f)
+        try await writeRegistry(f, bytes: registryText(.global, fps: fps, other: 0x34))
+        #expect(try await registryIdentity(f) != before)
+
+        await manager.markReady(game: f.game.id)
+        try await f.end(manager)
+        await consumer.value
+        #expect(try await readRegistry(f) == registryText(.global, fps: expectedFPS, other: 0x34))
+        #expect(try await f.journal() == nil)
+    }
+
+    private func registryIdentity(_ f: ManagerFixture) async throws -> ContainedFileSystem.OwnedFileIdentity {
+        try await BlockingIO.run {
+            try ContainedFileSystem(root: f.prefix).regularFileIdentity(at: Self.registry)
+        }
+    }
+
+    private func registryText(_ region: Region, fps: Int?, malformed: Bool = false, other: UInt32 = 0x12) -> Data {
         let key = region == .global ? #"Software\\Cognosphere\\Star Rail"# : #"Software\\miHoYo\\崩坏：星穹铁道"#
         let value = if let fps {
             "\"\(Self.model)\"=hex:" + "{\"FPS\":\(fps)}".utf8.map { String(format: "%02x", $0) }.joined(separator: ",") + ",00\n"
         } else { malformed ? "\"\(Self.model)\"=hex:00\n" : "" }
-        return Data(("WINE REGISTRY Version 2\n\n[\(key)] 100\n#time=1234\n" + value + "\"Other\"=dword:00000012\n").utf8)
+        return Data(("WINE REGISTRY Version 2\n\n[\(key)] 100\n#time=1234\n" + value
+            + "\"Other\"=dword:\(String(format: "%08x", other))\n").utf8)
     }
 }
 

@@ -461,6 +461,17 @@ public actor LaunchManager {
                         var checkpoint = snapshot
                         checkpoint.starRailBatteryOverride = receipt
                         try LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead).write(checkpoint)
+                    } confirm: { intent, confirmed in
+                        let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
+                        guard var checkpoint = try journal.read(game: snapshot.game), checkpoint.sessionID == snapshot.sessionID else {
+                            throw LauncherError.io("Cannot confirm Star Rail battery override ownership")
+                        }
+                        if checkpoint.starRailBatteryOverride == confirmed { return }
+                        guard checkpoint.starRailBatteryOverride == intent else {
+                            throw LauncherError.io("Star Rail battery override ownership changed")
+                        }
+                        checkpoint.starRailBatteryOverride = confirmed
+                        try journal.write(checkpoint)
                     } retire: { receipt in
                         let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
                         guard var checkpoint = try journal.read(game: snapshot.game), checkpoint.sessionID == snapshot.sessionID else {

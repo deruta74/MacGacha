@@ -8,14 +8,18 @@ package struct StarRailBatteryOverride: Codable, Equatable, Sendable {
     package let cap: Int
     package let prefixIdentity: FileSystemIdentity
     package let previousFPS: [String: Double]
-    /// The staged inode becomes `user.reg` only if the atomic rename lands.
-    /// Older receipts omit it and retain the conservative compare-and-restore behavior.
+    /// Non-nil only while publication is unconfirmed. The staged inode becomes
+    /// `user.reg` if the rename lands; confirmed and older receipts omit it.
     package let publishedRegistryIdentity: ContainedFileSystem.OwnedFileIdentity?
 
     package init(cap: Int, prefixIdentity: FileSystemIdentity, previousFPS: [String: Double],
         publishedRegistryIdentity: ContainedFileSystem.OwnedFileIdentity? = nil) {
         self.cap = cap; self.prefixIdentity = prefixIdentity; self.previousFPS = previousFPS
         self.publishedRegistryIdentity = publishedRegistryIdentity
+    }
+
+    package func confirmingPublication() -> Self {
+        Self(cap: cap, prefixIdentity: prefixIdentity, previousFPS: previousFPS)
     }
 
     package func validate() throws {
@@ -44,6 +48,7 @@ package struct StarRailBatteryRegistry: Sendable {
 
     package func apply(game: GameDefinition, bundleID: String, prefix: URL, wineBinary: URL, cap: Int,
         checkpoint: @escaping @Sendable (StarRailBatteryOverride) throws -> Void,
+        confirm: @escaping @Sendable (StarRailBatteryOverride, StarRailBatteryOverride) throws -> Void,
         retire: @escaping @Sendable (StarRailBatteryOverride) throws -> Void)
         async throws -> (outcome: StarRailFrameRateOutcome, override: StarRailBatteryOverride?) {
         try await withIdlePrefix(game: game, bundleID: bundleID, prefix: prefix, wineBinary: wineBinary) { fs in
@@ -61,6 +66,7 @@ package struct StarRailBatteryRegistry: Sendable {
             let prefixIdentity = try fs.rootIdentity()
             var receipt: StarRailBatteryOverride?
             var checkpointAttempted = false, checkpointed = false, published = false
+            var writeError: (any Error)?
             do {
                 try fs.writeLaunchAtomically(bytes, to: Self.registry, preparePublication: { stagedIdentity in
                     let intent = StarRailBatteryOverride(cap: cap, prefixIdentity: prefixIdentity, previousFPS: plan.previous,
@@ -75,19 +81,32 @@ package struct StarRailBatteryRegistry: Sendable {
                         throw LauncherError.io("Star Rail registry changed before publication")
                     }
                 }, didPublish: { published = true })
-                return (.applied, receipt)
             } catch {
-                if !published, let receipt, checkpointAttempted {
+                writeError = error
+            }
+            if !published {
+                if let receipt, checkpointAttempted {
                     // A failed retirement aborts the launch. The staged inode in
                     // the durable intent still proves that the live registry was not ours.
                     try retire(receipt)
                 }
                 try Task.checkCancellation()
-                if checkpointAttempted && !checkpointed { throw error }
-                // A rename can succeed before its directory sync fails. Keep
-                // the intent so verified end can reconcile whatever persisted.
-                return (.unreadable, published ? receipt : nil)
+                if checkpointAttempted && !checkpointed, let writeError { throw writeError }
+                return (.unreadable, nil)
             }
+            guard let receipt, let stagedIdentity = receipt.publishedRegistryIdentity else {
+                throw LauncherError.io("Missing Star Rail battery publication intent")
+            }
+            // A rename can land before its parent sync fails. Finish that
+            // durability barrier before confirming ownership or launching Wine.
+            if writeError != nil { try fs.synchronizeParentDirectory(of: Self.registry) }
+            guard try fs.regularFileIdentity(at: Self.registry) == stagedIdentity else {
+                throw LauncherError.io("Star Rail registry changed before publication confirmation")
+            }
+            let confirmed = receipt.confirmingPublication()
+            try confirm(receipt, confirmed)
+            try Task.checkCancellation()
+            return (.applied, confirmed)
         }
     }
 
@@ -101,8 +120,8 @@ package struct StarRailBatteryRegistry: Sendable {
             if try fs.itemType(at: Self.registry) != nil {
                 if let published = receipt.publishedRegistryIdentity,
                    try fs.regularFileIdentity(at: Self.registry) != published {
-                    // A staged write that never landed, or a later replacement,
-                    // cannot authorize changing the current registry.
+                    // An unconfirmed staged write that never landed cannot
+                    // authorize changing the current registry.
                     try fs.synchronizeParentDirectory(of: Self.registry)
                     return
                 }
