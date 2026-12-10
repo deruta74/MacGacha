@@ -20,12 +20,35 @@ struct SurroundAudioIntegrationTests {
             archive: "surround-audio-wine-11.22-1.zip", checker: "check-surround-audio-1122.py")
     }
 
+    @Test func revision2UsesTheWine1122ProfileWithoutChangingTheBaseline() {
+        #expect(SurroundAudio.profiles(for: SurroundAudio.wine1122Revision2ComponentID) == [SurroundAudio.wine1122BundleID])
+        #expect(SurroundAudio.recommendedComponentID(for: SurroundAudio.wine1122BundleID) == SurroundAudio.wine1122ComponentID)
+    }
+
+    @Test(.timeLimit(.minutes(3)), .enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD"] != nil))
+    func verifiesInstallsAndLoads1122Revision2ModuleWithoutWine() async throws {
+        let path = try SafeRelativePath("compat/surround-audio/wine-11.22-rev2/test-component.json")
+        let repositoryFS = try ContainedFileSystem(root: Self.repository)
+        let component = try JSONDecoder().decode(RuntimeComponent.self, from: repositoryFS.readFile(at: path, maxBytes: 4096))
+        #expect(component.id.rawValue == SurroundAudio.wine1122Revision2ComponentID)
+        try await verify(variable: "MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD",
+            archive: "surround-audio-wine-11.22-2.zip", checker: "check-surround-audio-1122-rev2.py", component: component)
+    }
+
+    private static var repository: URL {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { url.deleteLastPathComponent() }
+        return url
+    }
+
     private func verify(variable: String, id: String, archive: String, checker: String) async throws {
-        let built = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment[variable]))
-        var repository = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { repository.deleteLastPathComponent() }
-        let manifest = try RuntimeManifest.load(from: repository.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let manifest = try RuntimeManifest.load(from: Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let component = try #require(manifest.components.first { $0.id.rawValue == id })
+        try await verify(variable: variable, archive: archive, checker: checker, component: component)
+    }
+
+    private func verify(variable: String, archive: String, checker: String, component: RuntimeComponent) async throws {
+        let built = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment[variable]))
         let buildFS = try ContainedFileSystem(root: built)
         let bytes = try buildFS.readFile(at: SafeRelativePath(archive),
             maxBytes: Int(try #require(component.size)))
@@ -44,7 +67,7 @@ struct SurroundAudioIntegrationTests {
         // This script checks exports and dlopen with abort-only ntdll stubs.
         // It never loads ntdll or invokes a Wine entry point, game or audio device.
         let result = try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/python3"),
-            arguments: ["-I", repository.appendingPathComponent("scripts/\(checker)").path, built.path],
+            arguments: ["-I", Self.repository.appendingPathComponent("scripts/\(checker)").path, built.path],
             environment: [:], currentDirectory: nil)
         #expect(result.exitCode == 0, "\(String(decoding: result.stdout + result.stderr, as: UTF8.self))")
         try store.remove(try #require(store.installed().first))
