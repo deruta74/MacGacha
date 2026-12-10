@@ -77,8 +77,9 @@ enum RuntimeSetupItemState {
         // Launch ignores an unconfirmed Genshin unlock, so setup must not ask for its helper.
         if GenshinFps.applies(to: gameID) && !genshinFpsRiskAcknowledged { settings.unlockFPS = false }
         let profile = setupTarget?.profile(for: bundle.id)?.rawValue ?? runtimeProfile(for: settings.backend)
+        let batteryFrameLimit = runtimeSetupOnBattery == true ? globalLaunchSettings.batteryFrameLimit : nil
         var required = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: profile,
-            operatingSystemVersion: operatingSystemVersion)
+            operatingSystemVersion: operatingSystemVersion, batteryFrameLimit: batteryFrameLimit)
         // Activation also changes installed paired helpers used by other games.
         // Absent optional preferences remain outside the installation plan.
         if setupTarget != nil, let update = dependencyConsentTargets[settings.backend] {
@@ -102,6 +103,16 @@ enum RuntimeSetupItemState {
             }
         }
         return result
+    }
+
+    func refreshRuntimeSetupPowerSource() {
+        guard globalLaunchSettings.batteryFrameLimit != nil else {
+            runtimeSetupPowerObservation.stop()
+            runtimeSetupOnBattery = nil
+            return
+        }
+        runtimeSetupPowerObservation.start { [weak self] in self?.refreshRuntimeSetupPowerSource() }
+        runtimeSetupOnBattery = runtimeSetupPowerSourceProbe.isOnBattery()
     }
 
     func installRecommended(for gameID: String) {

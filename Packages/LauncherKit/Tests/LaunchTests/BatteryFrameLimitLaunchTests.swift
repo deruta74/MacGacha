@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
 import Foundation
+import Synchronization
 import Testing
 import LauncherCore
 import RuntimeManager
@@ -96,6 +98,25 @@ import RuntimeManager
         #expect((await events.values).contains { if case .failed(let failure) = $0 { failure.stage == .prepare } else { false } })
     }
 
+    @Test func checkpointRaceDoesNotClaimUserSelectedCap() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try await configure(f, cap: 30, unlock: true)
+        try await writeRegistry(f, fps: 120)
+        f.journalOps.afterPublication(after: 2) {
+            try ContainedFileSystem(root: f.prefix).writeAtomically(self.registryText(.global, fps: 30), to: Self.registry)
+        }
+        let manager = f.manager(powerSourceProbe: ManagerPowerSource(true)), events = ManagerEvents()
+        f.spawner.afterSpawn { f.inspector.update { $0.processes = [f.gameProcess]; $0.alive = [f.gameProcess.identity] } }
+        let consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        #expect(try await f.journal()?.starRailBatteryOverride == nil)
+        #expect(try await readRegistry(f) == registryText(.global, fps: 30))
+        try await f.end(manager)
+        await consumer.value
+        #expect(try await readRegistry(f) == registryText(.global, fps: 30))
+        #expect(try await f.journal() == nil)
+    }
+
     @Test func unsupportedEditionReportsUnappliedWithoutChangingPreparation() async throws {
         let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false, gameID: "zzz")
         try await configure(f, cap: 60, unlock: false)
@@ -137,7 +158,102 @@ import RuntimeManager
         #expect(power.reads.withLock { $0 } == 0 && f.preparation.calls.isEmpty && f.spawner.calls.isEmpty)
     }
 
-    private func configure(_ f: ManagerFixture, cap: Int, unlock: Bool) async throws {
+    @Test func recoveryRestoresHiddenFilesWhenBatteryRegistryIsUnreadable() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        var snapshot = try await f.saveSnapshot(state: .running, processes: [])
+        try await f.assertHidden()
+        snapshot.starRailBatteryOverride = try await batteryReceipt(f, cap: 30, previousFPS: 120)
+        let pendingSnapshot = snapshot
+        try await BlockingIO.run { try LaunchJournal(paths: f.paths).write(pendingSnapshot) }
+        try await writeRegistry(f, bytes: Data([0xff]))
+
+        let manager = f.manager()
+        _ = await manager.reattachAll()
+        try await f.assertOriginalRestored()
+        let pending = try #require(try await f.journal())
+        #expect(pending.hides.isEmpty)
+        #expect(pending.starRailBatteryOverride == snapshot.starRailBatteryOverride)
+        try await f.assertLocksHeld()
+
+        try await writeRegistry(f, fps: 30)
+        try await manager.recoverIfNeeded(game: f.game.id)
+        #expect(try await readRegistry(f) == registryText(.global, fps: 120))
+        #expect(try await f.journal() == nil)
+    }
+
+    @Test(arguments: [RegistryPublicationRace.edit, .remove])
+    func restoreRejectsRegistryEditOrRemovalBeforePublication(race: RegistryPublicationRace) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try await writeRegistry(f, fps: 30)
+        let receipt = try await batteryReceipt(f, cap: 30, previousFPS: 120)
+        let external = Data(String(decoding: registryText(.global, fps: 30), as: UTF8.self)
+            .replacingOccurrences(of: "00000012", with: "00000034").utf8)
+        let fileOps = RegistryPublicationRaceFileOps()
+        fileOps.arm {
+            let fs = try ContainedFileSystem(root: f.prefix)
+            switch race {
+            case .edit: try fs.writeAtomically(external, to: Self.registry)
+            case .remove: try fs.removeFile(at: Self.registry)
+            }
+        }
+        let registry = StarRailBatteryRegistry(paths: f.paths, inspector: f.inspector, fileOps: fileOps)
+        await #expect(throws: LauncherError.self) {
+            try await registry.restore(receipt, game: f.game, bundleID: f.bundle.id.rawValue,
+                prefix: f.prefix, wineBinary: f.bundle.wineBinary)
+        }
+        switch race {
+        case .edit: #expect(try await readRegistry(f) == external)
+        case .remove:
+            #expect(try await BlockingIO.run {
+                try ContainedFileSystem(root: f.prefix).itemType(at: Self.registry)
+            } == nil)
+        }
+
+        try await registry.restore(receipt, game: f.game, bundleID: f.bundle.id.rawValue,
+            prefix: f.prefix, wineBinary: f.bundle.wineBinary)
+        switch race {
+        case .edit:
+            let restored = Data(String(decoding: registryText(.global, fps: 120), as: UTF8.self)
+                .replacingOccurrences(of: "00000012", with: "00000034").utf8)
+            #expect(try await readRegistry(f) == restored)
+        case .remove:
+            #expect(try await BlockingIO.run {
+                try ContainedFileSystem(root: f.prefix).itemType(at: Self.registry)
+            } == nil)
+        }
+    }
+
+    @Test func capAppliesWhen120OptionIsOff() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try await configure(f, cap: 30, unlock: false)
+        try await writeRegistry(f, fps: 90)
+        let manager = f.manager(powerSourceProbe: ManagerPowerSource(true)), events = ManagerEvents()
+        f.spawner.afterSpawn { f.inspector.update { $0.processes = [f.gameProcess]; $0.alive = [f.gameProcess.identity] } }
+        let consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        #expect(f.preparation.calls.first?.starRailFrameRate == nil)
+        #expect(try await readRegistry(f) == registryText(.global, fps: 30))
+        #expect(try await f.journal()?.starRailBatteryOverride?.previousFPS == [Self.model: 90])
+        try await f.end(manager)
+        await consumer.value
+        #expect(try await readRegistry(f) == registryText(.global, fps: 90))
+    }
+
+    @Test func disabledPreferenceNeverProbesAndKeepsNormalPreparation() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try await configure(f, cap: nil, unlock: true)
+        try await writeRegistry(f, fps: 60)
+        let power = ManagerPowerSource(true), manager = f.manager(powerSourceProbe: power), events = ManagerEvents()
+        f.spawner.fail()
+        let consumer = await f.consume(manager, events: events)
+        await consumer.value
+        #expect(power.reads.withLock { $0 } == 0)
+        #expect(f.preparation.calls.first?.starRailFrameRate == .unlock120)
+        #expect(!(await events.values).contains { if case .note(.batteryFrameLimit) = $0 { true } else { false } })
+        #expect(try await readRegistry(f) == registryText(.global, fps: 60))
+    }
+
+    private func configure(_ f: ManagerFixture, cap: Int?, unlock: Bool) async throws {
         try await BlockingIO.run {
             try GlobalLaunchSettingsStore(paths: f.paths).save(.init(sessionLogsEnabled: false, gameModeEnabled: false, batteryFrameLimit: cap))
             var settings = LaunchSettings.defaults(for: f.game.id)
@@ -158,11 +274,50 @@ import RuntimeManager
         try await BlockingIO.run { try ContainedFileSystem(root: f.prefix).readFile(at: Self.registry, maxBytes: 4096) }
     }
 
+    private func batteryReceipt(_ f: ManagerFixture, cap: Int, previousFPS: Double) async throws -> StarRailBatteryOverride {
+        try await BlockingIO.run {
+            StarRailBatteryOverride(cap: cap, prefixIdentity: try ContainedFileSystem(root: f.prefix).rootIdentity(),
+                previousFPS: [Self.model: previousFPS])
+        }
+    }
+
     private func registryText(_ region: Region, fps: Int?, malformed: Bool = false) -> Data {
         let key = region == .global ? #"Software\\Cognosphere\\Star Rail"# : #"Software\\miHoYo\\崩坏：星穹铁道"#
         let value = if let fps {
             "\"\(Self.model)\"=hex:" + "{\"FPS\":\(fps)}".utf8.map { String(format: "%02x", $0) }.joined(separator: ",") + ",00\n"
         } else { malformed ? "\"\(Self.model)\"=hex:00\n" : "" }
         return Data(("WINE REGISTRY Version 2\n\n[\(key)] 100\n#time=1234\n" + value + "\"Other\"=dword:00000012\n").utf8)
+    }
+}
+
+enum RegistryPublicationRace: Sendable { case edit, remove }
+
+private final class RegistryPublicationRaceFileOps: FileOps, Sendable {
+    private let callback = Mutex<(@Sendable () throws -> Void)?>(nil)
+
+    func arm(_ body: @escaping @Sendable () throws -> Void) { callback.withLock { $0 = body } }
+
+    func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int {
+        try SystemFileOps().write(descriptor, bytes: bytes)
+    }
+
+    func synchronize(_ descriptor: Int32, durable: Bool) throws {
+        try SystemFileOps().synchronize(descriptor, durable: durable)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+        let body = callback.withLock { value -> (@Sendable () throws -> Void)? in
+            let result = value; value = nil; return result
+        }
+        try body?()
+    }
+
+    func rename(from source: String, in sourceDirectory: Int32, to destination: String,
+        in destinationDirectory: Int32, exclusive: Bool) throws {
+        try SystemFileOps().rename(from: source, in: sourceDirectory, to: destination,
+            in: destinationDirectory, exclusive: exclusive)
+    }
+
+    func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
+        try SystemFileOps().unlink(name, in: directory, isDirectory: isDirectory)
     }
 }

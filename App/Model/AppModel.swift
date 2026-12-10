@@ -190,6 +190,11 @@ final class AppModel {
 
     @ObservationIgnored let paths: AppPaths
     @ObservationIgnored let operatingSystemVersion: OperatingSystemVersion
+    /// Advisory setup policy only. LaunchManager samples its own probe again
+    /// immediately before every fresh launch.
+    @ObservationIgnored let runtimeSetupPowerSourceProbe: any PowerSourceProbing
+    @ObservationIgnored let runtimeSetupPowerObservation = RuntimeSetupPowerObservation()
+    var runtimeSetupOnBattery: Bool?
     // Observed: the setup sheet can open before startup loads it and must refresh when it arrives.
     var manifest: RuntimeManifest?
     var runtimeCatalog: RuntimeCatalogSnapshot?
@@ -351,6 +356,7 @@ final class AppModel {
         didSet {
             updateGameplayDeliveryPolicy()
             if oldValue.downloadWhilePlaying != globalLaunchSettings.downloadWhilePlaying { downloadWhilePlayingChanged() }
+            if oldValue.batteryFrameLimit != globalLaunchSettings.batteryFrameLimit { refreshRuntimeSetupPowerSource() }
         }
     }
     var wishHistoryExportingGame: String?
@@ -426,8 +432,11 @@ final class AppModel {
         updateQueueStore: (any UpdateQueuePersisting)? = nil, updateQueueLog: EventLog? = nil,
         updateQueuePowerAssertion: (any UpdateQueuePowerAsserting)? = nil,
         updateQueueSignals: (@MainActor () -> (network: Bool, onAC: Bool?, idle: TimeInterval, available: Bool))? = nil,
+        runtimeSetupPowerSourceProbe: any PowerSourceProbing = SystemPowerSourceProbe(),
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
         self.operatingSystemVersion = operatingSystemVersion
+        self.runtimeSetupPowerSourceProbe = runtimeSetupPowerSourceProbe
+        self.runtimeSetupOnBattery = nil
         self.updateQueuePowerAssertion = updateQueuePowerAssertion
         self.updateQueueStore = updateQueueStore
         self.updateQueueLog = updateQueueLog
@@ -661,6 +670,7 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true; isStarting = true
+        refreshRuntimeSetupPowerSource()
         if defaults?.data(forKey: LanguageRestartContinuation.defaultsKey) != nil { setLanguageRestart(UUID()) }
         startArtStartup()
         let eventsHydration = hydrateGameEvents()

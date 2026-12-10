@@ -62,6 +62,20 @@ import LauncherCore
         #expect(try StarRailBatteryRegistry.restoring(restored, region: .mainlandChina, cap: 60, previous: previous) == nil)
     }
 
+    @Test func batteryRegistryRejectsRewriteThatExceedsPayloadLimit() throws {
+        let json = #"{"FPS":120,"Path":""# + String(repeating: "/", count: 600_000) + #""}"#
+        #expect(json.utf8.count + 1 <= StarRailFrameRate.maximumPayloadBytes)
+        let original = """
+        WINE REGISTRY Version 2
+        [Software\\\\Cognosphere\\\\Star Rail] 123
+        "GraphicsSettings_Model_h123"=\(binary(json))
+
+        """
+        #expect(throws: LauncherError.self) {
+            _ = try StarRailBatteryRegistry.plan(Data(original.utf8), region: .global, cap: 30)
+        }
+    }
+
     private func binary(_ json: String) -> String {
         "hex:" + (Array(json.utf8) + [0]).map { String(format: "%02x", $0) }.joined(separator: ",")
     }

@@ -66,6 +66,36 @@ import Launch
         #expect(!plan.items.contains { $0.id == Crypt32Fix.componentID })
     }
 
+    @Test(arguments: ["genshin", "genshin-cn"])
+    func genshinBatteryPlayDoesNotRequireFPSHelper(game: String) async throws {
+        func check(onBattery: Bool?, cap: Int?, expectsHelper: Bool) async throws {
+            let (model, fake, manifest) = try fixture(game, patches: false, runtimeSetupOnBattery: onBattery)
+            let bundle = try #require(manifest.defaultBundle(for: .dxmt))
+            try publish(bundle.id.rawValue, fake: fake, manifest: manifest)
+            await model.refreshRuntimes()
+
+            model.globalLaunchSettings.genshinFpsRiskAcknowledged = true
+            model.globalLaunchSettings.batteryFrameLimit = cap
+            var settings = model.launchSettings(for: game)
+            settings.unlockFPS = true
+            model.launchSettingsCache[game] = settings
+            model.setRosetta(.installed)
+            let games = PreviewGameServices(states: [game: GameState(status: .installed(tag: "1"))])
+            model.setGameRecord(game, try await games.record(game))
+            model.setGameState(game, GameState(status: .installed(tag: "1")))
+
+            #expect(model.runtimeSetupPlan(for: game)?.items.map(\.id) ==
+                (expectsHelper ? [GenshinFps.componentID] : nil))
+            #expect(model.primaryGameAction(game) == (expectsHelper ? .setUpRuntimes : .play))
+            #expect(model.launchSettings(for: game).unlockFPS)
+        }
+
+        try await check(onBattery: true, cap: 30, expectsHelper: false)
+        try await check(onBattery: false, cap: 30, expectsHelper: true)
+        try await check(onBattery: nil, cap: 30, expectsHelper: true)
+        try await check(onBattery: true, cap: nil, expectsHelper: true)
+    }
+
     @Test(arguments: ["genshin-cn", "zzz-cn"], [RuntimeBackend.dxmt, .d3dmetal])
     func installedWineCorrectionIsOmittedAndDxmtNeverNeedsIt(game: String, backend: RuntimeBackend) async throws {
         let (model, fake, manifest) = try fixture(game, backend: backend, patches: false, historicalWine: true)
@@ -364,7 +394,8 @@ import Launch
     }
 
     private func fixture(_ game: String, backend: RuntimeBackend = .dxmt, patches: Bool = true,
-        historicalWine: Bool = false, notifications: any GameNotificationCenter = EmptyGameNotificationCenter()) throws -> (AppModel, FakeRuntimeServices, RuntimeManifest) {
+        historicalWine: Bool = false, notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
+        runtimeSetupOnBattery: Bool? = nil) throws -> (AppModel, FakeRuntimeServices, RuntimeManifest) {
         let manifest: RuntimeManifest
         if historicalWine {
             let url = try #require(Bundle(for: RuntimeSetupResources.self).url(forResource: "runtime-catalog-r3", withExtension: "json"))
@@ -375,7 +406,8 @@ import Launch
         }
         let fake = FakeRuntimeServices()
         let model = AppModel(paths: AppPaths(root: URL(fileURLWithPath: "/inert/Setup")), manifest: manifest,
-            services: fake, defaults: nil, notifications: notifications, notificationIsFrontmost: { false })
+            services: fake, defaults: nil, notifications: notifications, notificationIsFrontmost: { false },
+            runtimeSetupPowerSourceProbe: SetupPowerSource(onBattery: runtimeSetupOnBattery))
         for definition in GameDefinition.all {
             var settings = LaunchSettings.defaults(for: definition.id)
             settings.backend = backend; settings.compatibilityPatches = patches
@@ -417,6 +449,11 @@ private enum SetupRestartOutcome: Equatable {
 }
 
 private final class RuntimeSetupResources {}
+
+private struct SetupPowerSource: PowerSourceProbing {
+    let onBattery: Bool?
+    func isOnBattery() -> Bool? { onBattery }
+}
 
 @MainActor private func setupWait(_ condition: @escaping @MainActor () -> Bool) async throws {
     while !condition() {

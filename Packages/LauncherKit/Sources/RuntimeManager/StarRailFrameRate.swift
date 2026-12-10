@@ -26,6 +26,7 @@ public enum StarRailFrameRate: Sendable, Equatable {
         object["FPS"] = number
         guard var result = try? JSONSerialization.data(withJSONObject: object) else { return nil }
         if payload.last == 0 { result.append(0) }
+        guard result.count <= maximumPayloadBytes else { return nil }
         return result
     }
     static func currentFPS(_ payload: Data) -> Double? {

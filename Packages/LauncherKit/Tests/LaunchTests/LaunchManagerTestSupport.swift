@@ -326,6 +326,11 @@ extension ManagerFixture {
 final class ManagerJournalFileOps: FileOps, Sendable {
     private let failAfter = Mutex<Int?>(nil)
     private let failNextDelete = Mutex(false)
+    private struct PublicationHook: Sendable {
+        var remaining: Int
+        let body: @Sendable () throws -> Void
+    }
+    private let publicationHook = Mutex<PublicationHook?>(nil)
     private struct DeletionSync {
         var armed = false
         var parent: (device: dev_t, inode: ino_t)?
@@ -339,6 +344,9 @@ final class ManagerJournalFileOps: FileOps, Sendable {
     var deletionSyncSuccesses: Int { deletionSync.withLock { $0.successes } }
     func arm(afterPublications: Int = 0) { failAfter.withLock { $0 = afterPublications } }
     func armDelete() { failNextDelete.withLock { $0 = true } }
+    func afterPublication(after precedingPublications: Int = 0, _ body: @escaping @Sendable () throws -> Void) {
+        publicationHook.withLock { $0 = PublicationHook(remaining: precedingPublications, body: body) }
+    }
     func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int {
         try SystemFileOps().write(descriptor, bytes: bytes)
     }
@@ -365,6 +373,17 @@ final class ManagerJournalFileOps: FileOps, Sendable {
             throw LauncherError.io("injected launch journal publication failure")
         }
         try SystemFileOps().rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
+        guard destination == "launch-session.json" else { return }
+        let hook = publicationHook.withLock { state -> (@Sendable () throws -> Void)? in
+            guard var value = state else { return nil }
+            if value.remaining > 0 {
+                value.remaining -= 1; state = value
+                return nil
+            }
+            state = nil
+            return value.body
+        }
+        try hook?()
     }
     func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
         if name == "launch-session.json", failNextDelete.withLock({ let value = $0; $0 = false; return value }) {

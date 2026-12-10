@@ -8,9 +8,14 @@ package struct StarRailBatteryOverride: Codable, Equatable, Sendable {
     package let cap: Int
     package let prefixIdentity: FileSystemIdentity
     package let previousFPS: [String: Double]
+    /// The staged inode becomes `user.reg` only if the atomic rename lands.
+    /// Older receipts omit it and retain the conservative compare-and-restore behavior.
+    package let publishedRegistryIdentity: ContainedFileSystem.OwnedFileIdentity?
 
-    package init(cap: Int, prefixIdentity: FileSystemIdentity, previousFPS: [String: Double]) {
+    package init(cap: Int, prefixIdentity: FileSystemIdentity, previousFPS: [String: Double],
+        publishedRegistryIdentity: ContainedFileSystem.OwnedFileIdentity? = nil) {
         self.cap = cap; self.prefixIdentity = prefixIdentity; self.previousFPS = previousFPS
+        self.publishedRegistryIdentity = publishedRegistryIdentity
     }
 
     package func validate() throws {
@@ -30,14 +35,16 @@ package struct StarRailBatteryRegistry: Sendable {
     private static let registryLimit = 64 << 20
     private let paths: AppPaths
     private let inspector: any ProcessInspector
+    private let fileOps: any FileOps
     private let serverProbe = WineServerProbe()
 
-    package init(paths: AppPaths, inspector: any ProcessInspector) {
-        self.paths = paths; self.inspector = inspector
+    package init(paths: AppPaths, inspector: any ProcessInspector, fileOps: any FileOps = SystemFileOps()) {
+        self.paths = paths; self.inspector = inspector; self.fileOps = fileOps
     }
 
     package func apply(game: GameDefinition, bundleID: String, prefix: URL, wineBinary: URL, cap: Int,
-        checkpoint: @escaping @Sendable (StarRailBatteryOverride) throws -> Void)
+        checkpoint: @escaping @Sendable (StarRailBatteryOverride) throws -> Void,
+        retire: @escaping @Sendable (StarRailBatteryOverride) throws -> Void)
         async throws -> (outcome: StarRailFrameRateOutcome, override: StarRailBatteryOverride?) {
         try await withIdlePrefix(game: game, bundleID: bundleID, prefix: prefix, wineBinary: wineBinary) { fs in
             let original: Data
@@ -51,19 +58,35 @@ package struct StarRailBatteryRegistry: Sendable {
                 return (.unreadable, nil)
             }
             guard let bytes = plan.bytes else { return (plan.outcome, nil) }
-            let receipt = StarRailBatteryOverride(cap: cap, prefixIdentity: try fs.rootIdentity(), previousFPS: plan.previous)
-            try checkpoint(receipt)
+            let prefixIdentity = try fs.rootIdentity()
+            var receipt: StarRailBatteryOverride?
+            var checkpointAttempted = false, checkpointed = false, published = false
             do {
-                try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: fs, wineBinary: wineBinary,
-                    runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
-                guard try fs.readFile(at: Self.registry, maxBytes: Self.registryLimit) == original else { return (.unreadable, receipt) }
-                try fs.writeLaunchAtomically(bytes, to: Self.registry)
+                try fs.writeLaunchAtomically(bytes, to: Self.registry, preparePublication: { stagedIdentity in
+                    let intent = StarRailBatteryOverride(cap: cap, prefixIdentity: prefixIdentity, previousFPS: plan.previous,
+                        publishedRegistryIdentity: stagedIdentity)
+                    receipt = intent; checkpointAttempted = true
+                    try checkpoint(intent)
+                    checkpointed = true
+                }, validatePublication: {
+                    try PrefixShellFolders.requireIdle(prefix: prefix, prefixFS: fs, wineBinary: wineBinary,
+                        runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe)
+                    guard try fs.readFile(at: Self.registry, maxBytes: Self.registryLimit) == original else {
+                        throw LauncherError.io("Star Rail registry changed before publication")
+                    }
+                }, didPublish: { published = true })
                 return (.applied, receipt)
             } catch {
+                if !published, let receipt, checkpointAttempted {
+                    // A failed retirement aborts the launch. The staged inode in
+                    // the durable intent still proves that the live registry was not ours.
+                    try retire(receipt)
+                }
                 try Task.checkCancellation()
+                if checkpointAttempted && !checkpointed { throw error }
                 // A rename can succeed before its directory sync fails. Keep
                 // the intent so verified end can reconcile whatever persisted.
-                return (.unreadable, receipt)
+                return (.unreadable, published ? receipt : nil)
             }
         }
     }
@@ -76,9 +99,20 @@ package struct StarRailBatteryRegistry: Sendable {
                 throw LauncherError.io("Star Rail battery override prefix changed")
             }
             if try fs.itemType(at: Self.registry) != nil {
+                if let published = receipt.publishedRegistryIdentity,
+                   try fs.regularFileIdentity(at: Self.registry) != published {
+                    // A staged write that never landed, or a later replacement,
+                    // cannot authorize changing the current registry.
+                    try fs.synchronizeParentDirectory(of: Self.registry)
+                    return
+                }
                 let bytes = try fs.readFile(at: Self.registry, maxBytes: Self.registryLimit)
                 if let restored = try Self.restoring(bytes, region: game.region, cap: receipt.cap, previous: receipt.previousFPS) {
-                    try fs.writeLaunchAtomically(restored, to: Self.registry)
+                    try fs.writeLaunchAtomically(restored, to: Self.registry, validatePublication: {
+                        guard try fs.readFile(at: Self.registry, maxBytes: Self.registryLimit) == bytes else {
+                            throw LauncherError.io("Star Rail registry changed before restoration")
+                        }
+                    })
                     return
                 }
             }
@@ -95,7 +129,7 @@ package struct StarRailBatteryRegistry: Sendable {
             throw LauncherError.io("Invalid Star Rail battery override prefix")
         }
         return try await BlockingIO.run {
-            let root = try ContainedFileSystem(root: paths.root)
+            let root = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
             let lock = try await PrefixManager.acquireLock(fs: root, prefix: path)
             defer { withExtendedLifetime(lock) {} }
             guard let fs = try root.pinDirectoryIfPresent(at: path) else { throw LauncherError.io("Star Rail prefix is missing") }

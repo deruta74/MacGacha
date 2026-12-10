@@ -932,11 +932,18 @@ public struct ContainedFileSystem: Sendable, Hashable {
 
     /// Per-game session ownership permits concurrent writes with an unrelated
     /// download. Operation sweeps must never treat these as operation-owned.
-    package func writeLaunchAtomically(_ data: Data, to path: SafeRelativePath) throws {
-        try writeAtomically(data, to: path, temporaryPrefix: ".macgacha-launch-write-")
+    package func writeLaunchAtomically(_ data: Data, to path: SafeRelativePath,
+        preparePublication: ((OwnedFileIdentity) throws -> Void)? = nil,
+        validatePublication: (() throws -> Void)? = nil,
+        didPublish: (() -> Void)? = nil) throws {
+        try writeAtomically(data, to: path, temporaryPrefix: ".macgacha-launch-write-",
+            preparePublication: preparePublication, validatePublication: validatePublication, didPublish: didPublish)
     }
 
-    private func writeAtomically(_ data: Data, to path: SafeRelativePath, temporaryPrefix: String) throws {
+    private func writeAtomically(_ data: Data, to path: SafeRelativePath, temporaryPrefix: String,
+        preparePublication: ((OwnedFileIdentity) throws -> Void)? = nil,
+        validatePublication: (() throws -> Void)? = nil,
+        didPublish: (() -> Void)? = nil) throws {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         guard let parent = try directory(Array(path.components.dropLast()), create: true) else {
             throw LauncherError.io("Cannot open destination directory")
@@ -952,7 +959,16 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try synchronize(fd)
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         try checkRegularDestination(name, parent: parent, display: display(path.components))
+        if let preparePublication {
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+                throw LauncherError.io("Cannot inspect staged launch file")
+            }
+            try preparePublication(OwnedFileIdentity(info))
+        }
+        try validatePublication?()
         try fileOps.rename(from: temporary, in: parent, to: name, in: parent, exclusive: false)
+        didPublish?()
         try synchronize(parent)
     }
 

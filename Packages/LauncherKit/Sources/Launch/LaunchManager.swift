@@ -461,6 +461,17 @@ public actor LaunchManager {
                         var checkpoint = snapshot
                         checkpoint.starRailBatteryOverride = receipt
                         try LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead).write(checkpoint)
+                    } retire: { receipt in
+                        let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
+                        guard var checkpoint = try journal.read(game: snapshot.game), checkpoint.sessionID == snapshot.sessionID else {
+                            throw LauncherError.io("Cannot retire Star Rail battery override ownership")
+                        }
+                        guard checkpoint.starRailBatteryOverride == receipt else {
+                            if checkpoint.starRailBatteryOverride == nil { return }
+                            throw LauncherError.io("Star Rail battery override ownership changed")
+                        }
+                        checkpoint.starRailBatteryOverride = nil
+                        try journal.write(checkpoint)
                     }
                     context.session.starRailBatteryOverride = result.override
                     frameRate = result.outcome
@@ -868,15 +879,19 @@ public actor LaunchManager {
         if context.finalization == nil {
             do {
                 if let receipt = context.session.starRailBatteryOverride {
-                    var snapshot = context.session
-                    guard context.hasEnded, let game = GameDefinition.find(snapshot.game) else {
-                        throw LauncherError.busy("Cannot verify Star Rail battery override recovery")
+                    do {
+                        var snapshot = context.session
+                        guard context.hasEnded, let game = GameDefinition.find(snapshot.game) else {
+                            throw LauncherError.busy("Cannot verify Star Rail battery override recovery")
+                        }
+                        try await StarRailBatteryRegistry(paths: paths, inspector: inspector).restore(receipt, game: game,
+                            bundleID: snapshot.bundleID, prefix: snapshot.prefix, wineBinary: snapshot.wineBinary)
+                        snapshot.starRailBatteryOverride = nil
+                        try await persist(snapshot, clearingBatteryOverride: receipt)
+                        context.session = snapshot
+                    } catch {
+                        note(context, "Star Rail battery override recovery remains pending")
                     }
-                    try await StarRailBatteryRegistry(paths: paths, inspector: inspector).restore(receipt, game: game,
-                        bundleID: snapshot.bundleID, prefix: snapshot.prefix, wineBinary: snapshot.wineBinary)
-                    snapshot.starRailBatteryOverride = nil
-                    try await persist(snapshot, clearingBatteryOverride: receipt)
-                    context.session = snapshot
                 }
                 let original = context.session
                 let (session, outcome) = try await BlockingIO.run {
@@ -886,6 +901,12 @@ public actor LaunchManager {
                     return (snapshot, outcome)
                 }
                 context.session = session
+                if session.starRailBatteryOverride != nil {
+                    restored(context, outcome: outcome)
+                    context.continuation?.yield(.restored(outcome))
+                    await pending(context, reason: "Launch recovery could not finish")
+                    return .pending(reason: "Launch recovery could not finish")
+                }
                 if Self.resolved(outcome, session: session) {
                     context.finalization = (session, outcome)
                 } else {
