@@ -340,12 +340,22 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
-        case .frameLimitLeftToGame(let limit, let refreshHz):
-            // Informational, so a hosts-file warning wins.
-            hostsNote ?? String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
-                comment: "Footer note. First argument is the frame limit, second the display refresh rate")
+        case .frameLimitLeftToGame:
+            // Informational, so a hosts-file warning wins. It follows the current display and settings,
+            // so it disappears once the chosen display's refresh rate divides the limit.
+            hostsNote ?? frameLimitNote
         case nil: hostsNote
         }
+    }
+
+    /// The frame-limit note for the display the game would use now, or nil when the limit divides its refresh rate.
+    private var frameLimitNote: String? {
+        guard let limit = model.launchSettings(for: game.id).frameLimit,
+            !model.frameLimitDividesRefresh(for: game.id),
+            let refresh = model.displayRefresh(for: game.id) else { return nil }
+        let refreshHz = Int(refresh.rounded())
+        return String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
+            comment: "Footer note. First argument is the frame limit, second the display refresh rate")
     }
 
     /// What the launch is doing, or why it stopped. Nil when the game isn't launching or running.
