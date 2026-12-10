@@ -194,11 +194,11 @@ private struct DownloadSettings: View {
 private struct SpeedField: View {
     let label: LocalizedStringKey
     let value: Double
-    let commit: (Double) -> Void
+    let commit: @MainActor @Sendable (Double) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField(label, value: Binding(get: { value }, set: commit),
+            TextField(label, value: Binding(get: { value }, set: { commit($0) }),
                       format: .number.precision(.fractionLength(0...1)))
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
