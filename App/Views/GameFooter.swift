@@ -347,6 +347,10 @@ struct GameFooter: View {
     /// The battery frame limit this launch applied, or that it couldn't apply to this game.
     private var batteryNote: String? {
         guard let battery = model.batteryFrameLimitNotes[game.id] else { return nil }
+        // Genshin's cap stays the game's own. MacGacha only leaves the unlock off for the session.
+        if battery.applied, GameDefinition.find(game.id)?.family == .genshin {
+            return String(localized: "On battery, the frame-rate unlock is off for this session, so the game uses its own limit")
+        }
         return battery.applied
             ? String(localized: "On battery, the frame rate is limited to \(battery.cap) FPS for this session",
                 comment: "Footer note; the argument is the frame-rate cap")

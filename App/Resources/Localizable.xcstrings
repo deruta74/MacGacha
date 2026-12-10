@@ -26285,6 +26285,88 @@
         }
       }
     },
+    "On battery, the frame-rate unlock is off for this session, so the game uses its own limit" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Akkubetrieb ist die FPS-Freischaltung in dieser Sitzung aus, das Spiel nutzt sein eigenes Limit"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con batería, el desbloqueo de FPS está desactivado en esta sesión, así que el juego usa su propio límite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur batterie, le déblocage des FPS est désactivé pour cette session, le jeu utilise sa propre limite"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saat pakai baterai, buka batas FPS mati untuk sesi ini, jadi game memakai batasnya sendiri"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動のため、このセッションでは FPS 上限解除がオフになり、ゲーム独自の上限が使われます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 중이므로 이번 세션에서는 FPS 제한 해제가 꺼지고 게임 자체 제한이 적용됩니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na bateria, o desbloqueio de FPS está desligado nesta sessão, então o jogo usa o próprio limite"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "От батареи снятие ограничения FPS в этой сессии выключено, игра использует свой лимит"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขณะใช้แบตเตอรี่ การปลดล็อก FPS ปิดอยู่ในเซสชันนี้ เกมจึงใช้ขีดจำกัดของตัวเอง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Від батареї зняття обмеження FPS у цій сесії вимкнено, гра використовує власний ліміт"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi dùng pin, mở khóa FPS bị tắt trong phiên này nên trò chơi dùng giới hạn riêng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时，本次游戏关闭了 FPS 解锁，游戏使用自身的帧率上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時，本次遊戲關閉了 FPS 解鎖，遊戲使用自身的影格率上限"
+          }
+        }
+      }
+    },
     "Open Log" : {
       "localizations" : {
         "de" : {
