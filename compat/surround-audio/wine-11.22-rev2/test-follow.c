@@ -1,0 +1,453 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* MacGacha — https://github.com/deruta74/MacGacha */
+/* Fake CoreAudio. No audio frameworks are linked and no device is opened. */
+#include <AudioUnit/AudioUnit.h>
+#include <CoreAudio/CoreAudio.h>
+#include <os/lock.h>
+#include <assert.h>
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef unsigned int UINT32;
+typedef unsigned char BYTE;
+typedef size_t SIZE_T;
+typedef int BOOL;
+typedef int EDataFlow;
+typedef int64_t REFERENCE_TIME;
+enum { eRender, eCapture, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_SHAREMODE_EXCLUSIVE };
+enum { MEM_COMMIT, PAGE_READWRITE, MEM_RELEASE };
+enum { WAVE_FORMAT_EXTENSIBLE = 0xfffe, KSAUDIO_SPEAKER_7POINT1_SURROUND = 0x63f,
+    KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = 3 };
+#pragma pack(push, 2)
+typedef struct {
+    unsigned short wFormatTag, nChannels;
+    unsigned nSamplesPerSec, nAvgBytesPerSec;
+    unsigned short nBlockAlign, wBitsPerSample, cbSize;
+} WAVEFORMATEX;
+typedef struct {
+    WAVEFORMATEX Format;
+    struct { unsigned short wValidBitsPerSample; } Samples;
+    UInt32 dwChannelMask;
+    __int128 SubFormat;
+} WAVEFORMATEXTENSIBLE;
+#pragma pack(pop)
+
+#define min(a,b) ((a) < (b) ? (a) : (b))
+#define FAILED(x) ((x) < 0)
+struct coreaudio_stream {
+    os_unfair_lock lock;
+    AudioUnit unit, mixer_unit, spatial_mixer, spatial_mixers[3];
+    AudioDeviceID dev_id, follow_buffer_device, spatial_device;
+    BOOL follows_default_output, follow_muted, playing;
+    UINT32 follow_callback_frames, follow_device_frames, bufsize_frames, lcl_offs_frames, wri_offs_frames, held_frames;
+    Float64 spatial_position;
+    float *spatial_buffer;
+    UInt32 spatial_frames;
+    int getbuf_last, flow, share;
+    BYTE *local_buffer;
+    AudioStreamBasicDescription dev_desc;
+    WAVEFORMATEX *fmt;
+};
+
+static unsigned allocations;
+static int fail_alloc;
+static unsigned long zero_bits;
+#define GetCurrentProcess() 0
+static int NtAllocateVirtualMemory(int process, void **buffer, unsigned long bits, SIZE_T *size,
+                                   int allocation, int protection)
+{
+    if (fail_alloc) return 1;
+    *buffer = malloc(*size);
+    if (*buffer) ++allocations;
+    return !*buffer;
+}
+static int NtFreeVirtualMemory(int process, void **buffer, SIZE_T *size, int kind)
+{
+    free(*buffer);
+    *buffer = NULL;
+    --allocations;
+    return 0;
+}
+
+struct fake_device { UInt32 channels, frames; Float64 rate; UInt32 transport; };
+static const struct fake_device devices[] = {
+    {2, 128, 48000, kAudioDeviceTransportTypeBuiltIn},
+    {2, 1024, 96000, kAudioDeviceTransportTypeBluetooth},
+    {8, 2048, 44100, kAudioDeviceTransportTypeUSB}
+};
+static AudioDeviceID current_device = 1;
+static unsigned topology_queries[4], live_units, tracking_enables, fake_mixer_renders;
+static int fail_mixer, fail_current_property, fail_rate;
+struct fake_unit {
+    OSType subtype;
+    AudioDeviceID pinned;
+    UInt32 mixer_type;
+    Float64 time;
+    AURenderCallbackStruct callback;
+};
+static OSStatus fake_property(AudioObjectID id, const AudioObjectPropertyAddress *a,
+                              UInt32 qualifier_size, const void *qualifier, UInt32 *size, void *data)
+{
+    const struct fake_device *d;
+    if (a->mSelector == kAudioHardwarePropertyDefaultOutputDevice)
+    {
+        *(AudioDeviceID *)data = current_device;
+        return noErr;
+    }
+    assert(id > 0 && id <= sizeof(devices) / sizeof(devices[0]));
+    d = &devices[id - 1];
+    switch (a->mSelector)
+    {
+    case kAudioDevicePropertyNominalSampleRate:
+        if (fail_rate) return kAudioHardwareBadDeviceError;
+        *(Float64 *)data = d->rate;
+        break;
+    case kAudioDevicePropertyBufferFrameSize: *(UInt32 *)data = d->frames; break;
+    case kAudioDevicePropertyTransportType: *(UInt32 *)data = d->transport; break;
+    case kAudioDevicePropertyStreamConfiguration:
+        ++topology_queries[id];
+        *(AudioBufferList *)data = (AudioBufferList){1, {{d->channels, 0, NULL}}};
+        break;
+    default: assert(0);
+    }
+    return noErr;
+}
+static OSStatus fake_property_size(AudioObjectID id, const AudioObjectPropertyAddress *a,
+                                   UInt32 qualifier_size, const void *qualifier, UInt32 *size)
+{
+    assert(a->mSelector == kAudioDevicePropertyStreamConfiguration);
+    *size = sizeof(AudioBufferList);
+    return noErr;
+}
+static Boolean fake_has(AudioObjectID id, const AudioObjectPropertyAddress *a)
+{
+    assert(a->mSelector == kAudioDevicePropertyDataSource);
+    return FALSE;
+}
+static AudioComponent fake_find(AudioComponent unused, const AudioComponentDescription *desc)
+{
+    assert(desc->componentSubType == kAudioUnitSubType_SpatialMixer);
+    return fail_mixer ? NULL : (AudioComponent)(uintptr_t)desc->componentSubType;
+}
+static OSStatus fake_new(AudioComponent component, AudioUnit *unit)
+{
+    struct fake_unit *u = calloc(1, sizeof(*u));
+    assert(u);
+    ++live_units;
+    u->subtype = (OSType)(uintptr_t)component;
+    u->time = -1;
+    *unit = (AudioUnit)u;
+    return noErr;
+}
+static OSStatus fake_dispose(AudioUnit unit)
+{
+    assert(unit && live_units);
+    --live_units;
+    free(unit);
+    return noErr;
+}
+static AudioUnit get_audiounit(EDataFlow flow, AudioDeviceID device, BOOL follows)
+{
+    AudioUnit unit;
+    OSType subtype = follows ? kAudioUnitSubType_DefaultOutput : kAudioUnitSubType_HALOutput;
+    assert(!fake_new((AudioComponent)(uintptr_t)subtype, &unit));
+    if (!follows) ((struct fake_unit *)unit)->pinned = device;
+    return unit;
+}
+static OSStatus fake_set(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope,
+                         AudioUnitElement element, const void *data, UInt32 size)
+{
+    struct fake_unit *u = (struct fake_unit *)unit;
+    assert(element == 0 && property != kAudioOutputUnitProperty_CurrentDevice);
+    if (property == kAudioUnitProperty_SetRenderCallback) u->callback = *(const AURenderCallbackStruct *)data;
+    if (property == kAudioUnitProperty_SpatialMixerOutputType) u->mixer_type = *(const UInt32 *)data;
+    if (property == kAudioUnitProperty_SpatialMixerEnableHeadTracking)
+    {
+        assert(u->mixer_type == kSpatialMixerOutputType_Headphones && *(const UInt32 *)data == 1);
+        ++tracking_enables;
+    }
+    if (property == kAudioUnitProperty_StreamFormat)
+    {
+        const AudioStreamBasicDescription *f = data;
+        assert(f->mChannelsPerFrame == (u->subtype == kAudioUnitSubType_SpatialMixer &&
+                                       scope == kAudioUnitScope_Input ? 8 : 2));
+        assert(f->mSampleRate == 48000 && f->mFormatFlags & kAudioFormatFlagIsNonInterleaved);
+    }
+    return noErr;
+}
+static OSStatus fake_get(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope,
+                         AudioUnitElement element, void *data, UInt32 *size)
+{
+    struct fake_unit *u = (struct fake_unit *)unit;
+    if (property == kAudioOutputUnitProperty_CurrentDevice)
+    {
+        if (fail_current_property) return kAudioUnitErr_InvalidProperty;
+        *(AudioDeviceID *)data = u->pinned ? u->pinned : current_device;
+        return noErr;
+    }
+    assert(property == kAudioUnitProperty_SpatialMixerEnableHeadTracking && tracking_enables > 0);
+    *(UInt32 *)data = 1;
+    return noErr;
+}
+static OSStatus fake_info(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope,
+                          AudioUnitElement element, UInt32 *size, Boolean *writable)
+{
+    assert(property == kAudioUnitProperty_SpatialMixerEnableHeadTracking);
+    *size = sizeof(UInt32);
+    *writable = TRUE;
+    return noErr;
+}
+static OSStatus fake_init(AudioUnit unit) { assert(unit); return noErr; }
+
+static OSStatus fake_render(AudioUnit unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
+                             UInt32 bus, UInt32 frames, AudioBufferList *data)
+{
+    struct fake_unit *u = (struct fake_unit *)unit;
+    float input[8][4096];
+    struct { UInt32 count; AudioBuffer buffers[8]; } list = {8, {{0}}};
+    assert(u->callback.inputProc && time->mSampleTime > u->time && frames <= 4096);
+    ++fake_mixer_renders;
+    u->time = time->mSampleTime;
+    for (unsigned ch = 0; ch < 8; ++ch) list.buffers[ch] = (AudioBuffer){1, frames * sizeof(float), input[ch]};
+    assert(!u->callback.inputProc(u->callback.inputProcRefCon, flags, time, 0, frames, (AudioBufferList *)&list));
+    for (unsigned i = 0; i < frames; ++i)
+    {
+        float sample = 0.01f; /* simulate a nonzero DSP tail, even with silent input */
+        for (unsigned ch = 0; ch < 8; ++ch) sample += input[ch][i];
+        ((float *)data->mBuffers[0].mData)[i] = ((float *)data->mBuffers[1].mData)[i] = sample;
+    }
+    return noErr;
+}
+
+static int ca_get_audiodesc(AudioStreamBasicDescription *out, const WAVEFORMATEX *fmt)
+{
+    *out = (AudioStreamBasicDescription){.mSampleRate = fmt->nSamplesPerSec,
+        .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat,
+        .mBytesPerFrame = fmt->nBlockAlign, .mBytesPerPacket = fmt->nBlockAlign,
+        .mFramesPerPacket = 1, .mChannelsPerFrame = fmt->nChannels, .mBitsPerChannel = fmt->wBitsPerSample};
+    return 0;
+}
+static void ca_silence_buffer(AudioBufferList *data, struct coreaudio_stream *stream, UINT32 start, UINT32 frames)
+{
+    memset((BYTE *)data->mBuffers[0].mData + start * stream->fmt->nBlockAlign, 0, frames * stream->fmt->nBlockAlign);
+}
+static void convert_to_canonical(struct coreaudio_stream *stream, const BYTE *source, AudioBufferList *data,
+                                 UInt32 frames, UInt32 offset)
+{
+    assert(0); /* Neither the plain nor virtual follow path uses the stock discrete mixer. */
+}
+
+#define AudioObjectGetPropertyData fake_property
+#define AudioObjectGetPropertyDataSize fake_property_size
+#define AudioObjectHasProperty fake_has
+#define AudioComponentFindNext fake_find
+#define AudioComponentInstanceNew fake_new
+#define AudioComponentInstanceDispose fake_dispose
+#define AudioUnitSetProperty fake_set
+#define AudioUnitGetProperty fake_get
+#define AudioUnitGetPropertyInfo fake_info
+#define AudioUnitInitialize fake_init
+#define AudioUnitUninitialize fake_init
+#define AudioUnitRender fake_render
+#include "macgacha-follow.h"
+#include "macgacha-surround.h"
+#include "macgacha-spatial.h"
+
+static void create_ring(struct coreaudio_stream *stream)
+{
+    SIZE_T size = stream->bufsize_frames * stream->fmt->nBlockAlign;
+    assert(!NtAllocateVirtualMemory(0, (void **)&stream->local_buffer, 0, &size, 0, 0));
+}
+static void submit_impulse(struct coreaudio_stream *stream, unsigned channel)
+{
+    float *sample = (float *)(stream->local_buffer + stream->wri_offs_frames * stream->fmt->nBlockAlign);
+    assert(!stream->held_frames && stream->wri_offs_frames == stream->lcl_offs_frames);
+    memset(sample, 0, stream->fmt->nBlockAlign);
+    sample[channel] = 1;
+    stream->held_frames = 1;
+    stream->wri_offs_frames = (stream->wri_offs_frames + 1) % stream->bufsize_frames;
+}
+static void release_ring(struct coreaudio_stream *stream)
+{
+    SIZE_T size = 0;
+    NtFreeVirtualMemory(0, (void **)&stream->local_buffer, &size, MEM_RELEASE);
+    assert(!allocations);
+}
+static void plain_follow(void)
+{
+    WAVEFORMATEX fmt = {.nSamplesPerSec = 48000, .nBlockAlign = 8, .nChannels = 2};
+    struct coreaudio_stream stream = {.follows_default_output = TRUE, .playing = TRUE,
+        .bufsize_frames = 128, .fmt = &fmt, .dev_id = 1};
+    const AudioDeviceID route[] = {1, 2, 3, 1};
+    const UInt32 expected[] = {128, 512, 2230, 3000};
+    current_device = 1;
+    stream.unit = get_audiounit(eRender, 1, TRUE);
+    create_ring(&stream);
+    ca_follow_set_muted(&stream, TRUE);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp time = {0};
+        float samples[] = {-1, -1};
+        AudioBufferList output = {1, {{2, sizeof(samples), samples}}};
+        current_device = route[i];
+        fail_current_property = i == 2; /* system default also works when the unit property is absent */
+        submit_impulse(&stream, 0);
+        if (i == 3)
+        {
+            float *oversize = malloc(3000 * fmt.nBlockAlign);
+            AudioBufferList large = {1, {{2, 3000 * fmt.nBlockAlign, oversize}}};
+            assert(oversize && !ca_render_cb(&stream, &flags, &time, 0, 3000, &large));
+            free(oversize);
+            submit_impulse(&stream, 0);
+        }
+        assert(ca_follow_render_route(&stream) == current_device && stream.bufsize_frames == expected[i]);
+        assert(!ca_render_cb(&stream, &flags, &time, 0, 1, &output));
+        assert(!samples[0] && !samples[1] && !stream.held_frames);
+        ca_follow_set_muted(&stream, FALSE);
+        submit_impulse(&stream, 1);
+        assert(!ca_render_cb(&stream, &flags, &time, 0, 1, &output));
+        assert(!samples[0] && samples[1] == 1 && !stream.held_frames);
+        ca_follow_set_muted(&stream, TRUE);
+    }
+    fake_dispose(stream.unit);
+    release_ring(&stream);
+}
+static void wrapped_ring_with_loan(void)
+{
+    WAVEFORMATEX fmt = {.nSamplesPerSec = 48000, .nBlockAlign = 32, .nChannels = 8};
+    struct coreaudio_stream stream = {.bufsize_frames = 128, .held_frames = 5,
+        .lcl_offs_frames = 126, .wri_offs_frames = 3, .fmt = &fmt};
+    create_ring(&stream);
+    for (unsigned i = 0; i < 5; ++i)
+        memset(stream.local_buffer + ((126 + i) % 128) * fmt.nBlockAlign, i + 1, fmt.nBlockAlign);
+    BYTE *old = stream.local_buffer;
+    stream.getbuf_last = 1;
+    ca_follow_grow_ring(&stream, 1024);
+    assert(stream.local_buffer == old && stream.lcl_offs_frames == 126);
+    stream.getbuf_last = 0;
+    fail_alloc = 1;
+    ca_follow_grow_ring(&stream, 1024);
+    assert(stream.local_buffer == old);
+    fail_alloc = 0;
+    ca_follow_grow_ring(&stream, 1024);
+    assert(stream.bufsize_frames == 1024 && stream.local_buffer != old && stream.held_frames == 5);
+    assert(stream.lcl_offs_frames == 0 && stream.wri_offs_frames == 5);
+    for (unsigned i = 0; i < 5; ++i)
+        for (unsigned j = 0; j < 32; ++j) assert(stream.local_buffer[i * 32 + j] == i + 1);
+    ca_follow_grow_ring(&stream, CA_FOLLOW_MAX_FRAMES + 1);
+    assert(stream.bufsize_frames == 1024);
+    release_ring(&stream);
+}
+static void spatial_follow(void)
+{
+    WAVEFORMATEXTENSIBLE format = {.Format.nSamplesPerSec = 48000};
+    struct coreaudio_stream stream = {.flow = eRender, .share = AUDCLNT_SHAREMODE_SHARED, .dev_id = 1,
+        .playing = TRUE, .bufsize_frames = 128, .fmt = &format.Format};
+    const AudioDeviceID route[] = {1, 2, 3, 1, 2};
+    const UInt32 capacity[] = {128, 512, 2230, 2230, 2230};
+    const int mixer_type[] = {kSpatialMixerOutputType_BuiltInSpeakers, kSpatialMixerOutputType_Headphones,
+        -1, kSpatialMixerOutputType_BuiltInSpeakers, kSpatialMixerOutputType_Headphones};
+    WAVEFORMATEXTENSIBLE original;
+    current_device = 1;
+    macgacha_surround_mix_format(&format, 2);
+    original = format;
+    unsetenv("MACGACHA_SURROUND");
+    assert(!macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    assert(!macgacha_spatial_start(&stream) && !stream.unit);
+    setenv("MACGACHA_SURROUND", "1", 1);
+    assert(macgacha_surround_endpoint_prefix(eRender, 2) == sizeof(MACGACHA_SURROUND_ENDPOINT) - 1);
+    assert(!macgacha_surround_endpoint_prefix(eRender, 8));
+    stream.share = AUDCLNT_SHAREMODE_EXCLUSIVE;
+    assert(!macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    stream.share = AUDCLNT_SHAREMODE_SHARED;
+    current_device = 3;
+    assert(macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    assert(!macgacha_spatial_follows(&stream, "discrete"));
+    current_device = 1;
+    stream.follows_default_output = TRUE;
+    assert(macgacha_spatial_start(&stream) == TRUE);
+    create_ring(&stream);
+    struct fake_unit *output = (struct fake_unit *)stream.unit;
+    assert(output->subtype == kAudioUnitSubType_DefaultOutput && !output->pinned);
+    for (unsigned i = 0; i < sizeof(route) / sizeof(route[0]); ++i)
+    {
+        AudioTimeStamp time = {0}; /* device sample clock can reset */
+        current_device = route[i];
+        macgacha_spatial_refresh(&stream, ca_follow_render_route(&stream));
+        assert(stream.bufsize_frames == capacity[i]);
+        assert(stream.unit == (AudioUnit)output && output->callback.inputProc);
+        assert(!memcmp(&format, &original, sizeof(format)));
+        if (mixer_type[i] >= 0)
+            assert(stream.spatial_mixer && ((struct fake_unit *)stream.spatial_mixer)->mixer_type == (UInt32)mixer_type[i]);
+        else
+            assert(!stream.spatial_mixer);
+        for (unsigned ch = 0; ch < 8; ++ch)
+        {
+            float left = -1, right = -1;
+            struct { UInt32 count; AudioBuffer buffers[2]; } data = {2, {{1, 4, &left}, {1, 4, &right}}};
+            AudioUnitRenderActionFlags flags = 0;
+            /* A muted stream stays muted on each new default, including the DSP tail. */
+            ca_follow_set_muted(&stream, TRUE);
+            submit_impulse(&stream, ch);
+            assert(!output->callback.inputProc(&stream, &flags, &time, 0, 1, (AudioBufferList *)&data));
+            assert(!left && !right && !stream.held_frames);
+            flags = 0;
+            ca_follow_set_muted(&stream, FALSE);
+            submit_impulse(&stream, ch);
+            assert(!output->callback.inputProc(&stream, &flags, &time, 0, 1, (AudioBufferList *)&data));
+            assert(left > 0 || right > 0); /* no input channel disappears on the 8-channel device */
+            assert(!stream.held_frames);
+        }
+    }
+    float left[4097], right[4097];
+    struct { UInt32 count; AudioBuffer buffers[2]; } data = {2, {{1, sizeof(left), left}, {1, sizeof(right), right}}};
+    AudioTimeStamp time = {0};
+    AudioUnitRenderActionFlags flags = 0;
+    unsigned renders = fake_mixer_renders;
+    submit_impulse(&stream, 7);
+    assert(!output->callback.inputProc(&stream, &flags, &time, 0, 4097, (AudioBufferList *)&data));
+    assert(fake_mixer_renders == renders + 2 && left[0] > 1 && right[4096] == 0.01f);
+    assert(stream.follow_callback_frames == 4097 && !stream.held_frames);
+    ca_follow_render_route(&stream);
+    assert(stream.bufsize_frames == 4097);
+    assert(topology_queries[1] >= 2 && topology_queries[2] >= 2 && topology_queries[3] >= 1 && tracking_enables == 1);
+    fake_dispose(stream.unit);
+    macgacha_spatial_dispose(&stream);
+    assert(!live_units);
+    release_ring(&stream);
+
+    /* The old virtual UID remains usable if the default changes before Initialize. */
+    current_device = 3;
+    stream = (struct coreaudio_stream){.flow = eRender, .follows_default_output = TRUE, .fmt = &format.Format};
+    assert(macgacha_spatial_start(&stream) == TRUE && stream.spatial_device == 3 && !stream.spatial_mixer);
+    fake_dispose(stream.unit);
+    macgacha_spatial_dispose(&stream);
+    assert(!live_units);
+
+    /* Mixer setup failure still produces a valid output unit and stereo bridge. */
+    current_device = 2;
+    stream = (struct coreaudio_stream){.flow = eRender, .follows_default_output = TRUE, .fmt = &format.Format};
+    fail_mixer = 1;
+    assert(macgacha_spatial_start(&stream) == TRUE && stream.unit && stream.spatial_buffer && !stream.spatial_mixer);
+    fake_dispose(stream.unit);
+    macgacha_spatial_dispose(&stream);
+    assert(!live_units);
+}
+
+int main(void)
+{
+    plain_follow();
+    wrapped_ring_with_loan();
+    spatial_follow();
+    REFERENCE_TIME latency;
+    assert(ca_follow_latency(2, 192, 96, &latency) && latency == 30000); /* 3 ms at 96 kHz, not 6 */
+    assert(ca_follow_latency(3, 441, 0, &latency) && latency == 100000);
+    fail_rate = 1;
+    assert(!ca_follow_latency(3, 441, 0, &latency)); /* don't report a guessed client-rate value */
+    puts("PASS: fake default-output stereo and virtual 7.1 handoffs, ring growth, mute and latency");
+    return 0;
+}
