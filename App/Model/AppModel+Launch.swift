@@ -306,7 +306,9 @@ import RuntimeManager
             case .surroundUnavailable: launchNotes[id] = .surroundUnavailable
             case .fpsUnlockUnavailable: launchNotes[id] = .fpsUnlockUnavailable
             case .hostsFileRedirects(let matches): launchHostsFileRedirects[id] = matches
-            case .frameLimitLeftToGame(let limit, let refreshHz): launchNotes[id] = .frameLimitLeftToGame(limit: limit, refreshHz: refreshHz)
+            // Informational only, so it never replaces a note the player has to act on.
+            case .frameLimitLeftToGame(let limit, let refreshHz):
+                if launchNotes[id] == nil { launchNotes[id] = .frameLimitLeftToGame(limit: limit, refreshHz: refreshHz) }
             }
         case .running:
             launchSlotOwner = id; liveLaunchGames.insert(id)
