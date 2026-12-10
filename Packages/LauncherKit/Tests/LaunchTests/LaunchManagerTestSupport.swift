@@ -98,6 +98,16 @@ final class ManagerInspector: ProcessInspector, Sendable {
     }
 }
 
+final class ManagerPowerSource: PowerSourceProbing, Sendable {
+    let battery: Mutex<Bool?>
+    let reads = Mutex(0)
+    init(_ battery: Bool?) { self.battery = Mutex(battery) }
+    func isOnBattery() -> Bool? {
+        reads.withLock { $0 += 1 }
+        return battery.withLock { $0 }
+    }
+}
+
 final class ManagerSpawner: ProcessSpawner, Sendable {
     struct Call: Sendable { let executable: URL; let outputDiscarded: Bool; let environment: [String: String]; let arguments: [String] }
     private struct State { var calls: [Call] = []; var failure: LauncherError?; var afterSpawn: (@Sendable () throws -> Void)? }
@@ -149,9 +159,12 @@ struct ManagerPrefixProvider: LaunchPrefixProviding {
 final class ManagerPreparation: LaunchPreparing, Sendable {
     private let failure = Mutex<LauncherError?>(nil)
     private let outcome = Mutex(PreparationOutcome())
+    private let requests = Mutex<[PreparationRequest]>([])
+    var calls: [PreparationRequest] { requests.withLock { $0 } }
     func report(_ result: PreparationOutcome) { outcome.withLock { $0 = result } }
     func fail(_ error: LauncherError = .io("injected preparation failure")) { failure.withLock { $0 = error } }
     func ensure(prefix: URL, wineBinary: URL, request: PreparationRequest) async throws -> PreparationOutcome {
+        requests.withLock { $0.append(request) }
         if let error = failure.withLock({ $0 }) { throw error }
         return outcome.withLock { $0 }
     }
@@ -191,27 +204,30 @@ final class ManagerFixture: Sendable {
     let clock = ManagerClock()
     let proxy = ManagerProxy()
     let journalOps = ManagerJournalFileOps()
-    let gameProcess = InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200), executablePath: "/wine/StarRail.exe", arguments: [])
+    var gameProcess: InspectedProcess {
+        InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200), executablePath: "/wine/\(game.executableName)", arguments: [])
+    }
     let serverProcess = InspectedProcess(identity: ProcessIdentity(pid: 23457, startTime: 200), executablePath: "/bundle/bin/wineserver", arguments: [])
-    let game = GameDefinition.all.first { $0.id == "starrail" }!
+    let game: GameDefinition
     let hiddenPath = try! SafeRelativePath("StarRail_Data/Plugins/x86_64/vulkan-1.dll")
     let original = Data("original dll".utf8)
 
-    static func make(logsEnabled: Bool = true, initialGame: Bool = true) async throws -> ManagerFixture {
-        try await BlockingIO.run { try ManagerFixture(logsEnabled: logsEnabled, initialGame: initialGame) }
+    static func make(logsEnabled: Bool = true, initialGame: Bool = true, gameID: String = "starrail") async throws -> ManagerFixture {
+        try await BlockingIO.run { try ManagerFixture(logsEnabled: logsEnabled, initialGame: initialGame, gameID: gameID) }
     }
-    private init(logsEnabled: Bool, initialGame: Bool) throws {
+    private init(logsEnabled: Bool, initialGame: Bool, gameID: String) throws {
+        game = try #require(GameDefinition.find(gameID))
         temp = try ManagerTemporaryDirectory(); paths = AppPaths(root: temp.url.appendingPathComponent("store"))
-        installRoot = temp.url.appendingPathComponent("game"); prefix = paths.prefixes.appendingPathComponent("starrail/bundle-a")
+        installRoot = temp.url.appendingPathComponent("game"); prefix = paths.prefixes.appendingPathComponent("\(gameID)-bundle-a")
         let root = paths.runtimes.appendingPathComponent("bundles/bundle-a")
         bundle = InstalledRuntimeBundle(id: try SafeIdentifier("bundle-a"), root: root, wineBinary: root.appendingPathComponent("bin/wine"), digest: testDigest(Data()), source: .download)
         let fs = try ContainedFileSystem(root: temp.url)
         try fs.createDirectory(at: SafeRelativePath("game"))
-        try fs.createDirectory(at: SafeRelativePath("store/Prefixes/starrail/bundle-a/drive_c/windows/system32"))
+        try fs.createDirectory(at: SafeRelativePath("store/Prefixes/\(gameID)-bundle-a/drive_c/windows/system32"))
         try fs.createDirectory(at: SafeRelativePath("store/Runtimes/bundles/bundle-a/bin"))
         try fs.createDirectory(at: SafeRelativePath("store/Runtimes/jadeite"))
         try fs.writeAtomically(original, to: SafeRelativePath("game/\(hiddenPath)"))
-        try fs.writeAtomically(Data("game".utf8), to: SafeRelativePath("game/StarRail.exe"))
+        try fs.writeAtomically(Data("game".utf8), to: SafeRelativePath("game/\(game.executableName)"))
         try GlobalLaunchSettingsStore(paths: paths).save(GlobalLaunchSettings(sessionLogsEnabled: logsEnabled))
         runtime = ManagerRuntimeProvider(selected: LaunchRuntimeSelection(bundle: bundle, componentIDs: ["wine-a", "dxmt-a", "jadeite-a"], componentRoots: [.jadeite: paths.runtimes.appendingPathComponent("jadeite")], compatibilityComponentIDs: [.jadeite: "jadeite-a"]))
         prefixes = ManagerPrefixProvider(prefix: prefix)
@@ -223,7 +239,8 @@ final class ManagerFixture: Sendable {
         runner overrideRunner: (any ProcessRunner)? = nil, runtimes overrideRuntimes: (any LaunchRuntimeProviding)? = nil, clock overrideClock: ManagerClock? = nil, bootSessionUUID: String = ManagerFixture.bootSessionUUID,
         playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
-        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true }) -> LaunchManager {
+        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
+        powerSourceProbe: any PowerSourceProbing = ManagerPowerSource(nil)) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
             proxyFactory: { [proxy] _, log in proxy.start(log: log); return proxy }, baseEnvironment: [:], journalFileOps: overrideJournalOps ?? journalOps, hideHooks: hideHooks, beforeJournalRead: beforeJournalRead, beforeRecoveryRead: beforeRecoveryRead,
@@ -231,7 +248,8 @@ final class ManagerFixture: Sendable {
             playTimeInstant: overrideInstant ?? { [clock = overrideClock ?? clock] in
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
-            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now)
+            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now,
+            powerSourceProbe: powerSourceProbe)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)
@@ -243,7 +261,7 @@ final class ManagerFixture: Sendable {
         clock.advance(by: .seconds(3))
     }
     func journal() async throws -> LaunchSession? {
-        try await BlockingIO.run { try LaunchJournal(paths: self.paths).read(game: "starrail") }
+        try await BlockingIO.run { try LaunchJournal(paths: self.paths).read(game: self.game.id) }
     }
     func assertOriginalRestored() async throws {
         try await BlockingIO.run {
@@ -265,10 +283,10 @@ final class ManagerTemporaryDirectory: Sendable {
 extension ManagerFixture {
     func saveSnapshot(state: LaunchSession.State, processes: [ProcessIdentity], backend: RuntimeBackend = .d3dmetal, metalHUD: Bool = false, hudOptions: LaunchSettings? = nil, sessionLogURL: URL? = nil, gameExecutable: SafeRelativePath? = nil, processGroupIDs: Set<Int32>? = nil) async throws -> LaunchSession {
         try await BlockingIO.run {
-            var settings = hudOptions ?? LaunchSettings.defaults(for: "starrail")
+            var settings = hudOptions ?? LaunchSettings.defaults(for: self.game.id)
             settings.backend = backend
             settings.metalHUD = metalHUD
-            var snapshot = LaunchSession(sessionID: UUID(), game: "starrail", installRoot: self.installRoot,
+            var snapshot = LaunchSession(sessionID: UUID(), game: self.game.id, installRoot: self.installRoot,
                 installIdentity: try ContainedFileSystem(root: self.installRoot).rootIdentity(), prefix: self.prefix,
                 bundleID: self.bundle.id.rawValue, runtimeDigest: self.bundle.digest, wineBinary: self.bundle.wineBinary,
                 wineserver: self.bundle.wineBinary.deletingLastPathComponent().appendingPathComponent("wineserver"),

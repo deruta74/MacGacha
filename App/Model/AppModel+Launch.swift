@@ -49,6 +49,17 @@ import RuntimeManager
         set { setGlobalLaunchPreference(\.gameModeEnabled, to: newValue) }
     }
 
+    var batteryFrameLimit: Int? { globalLaunchSettings.batteryFrameLimit }
+
+    func setBatteryFrameLimit(_ limit: Int?) throws {
+        if let limit, GlobalLaunchSettings.validBatteryFrameLimit(limit) == nil {
+            throw LauncherError.io("Invalid battery frame limit")
+        }
+        var settings = globalLaunchSettings
+        settings.batteryFrameLimit = limit
+        try saveGlobalLaunchSettings(settings)
+    }
+
     func setGlobalLaunchPreference(_ key: WritableKeyPath<GlobalLaunchSettings, Bool>, to value: Bool) {
         var settings = globalLaunchSettings
         settings[keyPath: key] = value
@@ -214,7 +225,7 @@ import RuntimeManager
         // A game started from the Dock menu or a shortcut is the one the launcher opens on next.
         rememberHonkaiServer(for: id)
         defaults?.set(id, forKey: Self.selectedGameKey)
-        launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil
+        launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil; batteryFrameLimitNotes[id] = nil
         launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
         launchObservationGenerations[id] = UUID()
@@ -306,6 +317,7 @@ import RuntimeManager
             case .surroundUnavailable: launchNotes[id] = .surroundUnavailable
             case .fpsUnlockUnavailable: launchNotes[id] = .fpsUnlockUnavailable
             case .hostsFileRedirects(let matches): launchHostsFileRedirects[id] = matches
+            case .batteryFrameLimit(let cap, let applied): batteryFrameLimitNotes[id] = (cap, applied)
             }
         case .running:
             launchSlotOwner = id; liveLaunchGames.insert(id)

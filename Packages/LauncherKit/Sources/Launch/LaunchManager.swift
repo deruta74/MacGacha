@@ -35,6 +35,7 @@ public actor LaunchManager {
     private let playTimeInstant: @Sendable () throws -> (bootSessionUUID: String, seconds: Double)
     private let gameMode: (any GameModeProviding)?
     private let displayProbe: any DisplayProbe
+    private let powerSourceProbe: any PowerSourceProbing
     private let keepsFileIdentity: @Sendable (URL) throws -> Bool
     private let operatingSystemVersion: OperatingSystemVersion
     private let proxyFactory: ProxyFactory
@@ -102,9 +103,11 @@ public actor LaunchManager {
         preparation: any LaunchPreparing, spawner: any ProcessSpawner, inspector: any ProcessInspector,
         runner: any ProcessRunner, clock: any Clock<Duration>, log: EventLog? = nil, displayProbe: any DisplayProbe = SystemDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        powerSourceProbe: any PowerSourceProbing = SystemPowerSourceProbe()) {
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
+        self.powerSourceProbe = powerSourceProbe
         self.playTimeInstant = Self.currentPlayTimeInstant
         self.gameMode = gameMode ?? GameModeHelper(paths: paths)
         self.eventLog = log ?? EventLog(directory: paths.logs)
@@ -136,10 +139,12 @@ public actor LaunchManager {
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         now: @escaping @Sendable () -> Date = Date.init,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        powerSourceProbe: any PowerSourceProbing = SystemPowerSourceProbe()) {
         self.keepsFileIdentity = keepsFileIdentity
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
+        self.powerSourceProbe = powerSourceProbe
         self.playTimeInstant = playTimeInstant
         self.gameMode = gameMode
         self.eventLog = log ?? EventLog(directory: paths.logs)
@@ -291,15 +296,16 @@ public actor LaunchManager {
         do {
             events.yield(.stage(stage))
             guard let recipe else { throw LauncherError.io("Unknown launch game") }
-            let paths = paths, journalFileOps = journalFileOps
-            let (settings, globalSettings, riskRefused) = try await BlockingIO.run {
+            let paths = paths, journalFileOps = journalFileOps, powerSourceProbe = powerSourceProbe
+            let (settings, globalSettings, riskRefused, batteryCap) = try await BlockingIO.run {
                 var settings = try previous?.settings ?? LaunchSettingsStore(paths: paths).load(game.id)
                 var global = try GlobalLaunchSettingsStore(paths: paths).load()
                 if let mode = previous?.gameModeEnabled { global.gameModeEnabled = mode }
                 let refused = GenshinFps.applies(to: game.id) && settings.unlockFPS && !global.genshinFpsRiskAcknowledged
                 // Hand-edited or imported settings cannot bypass the one-time warning.
                 if refused { settings.unlockFPS = false }
-                return (settings, global, refused)
+                let cap = global.batteryFrameLimit.flatMap { powerSourceProbe.isOnBattery() == true ? $0 : nil }
+                return (settings, global, refused, cap)
             }
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
             if let matches = await inspectHostsFile(game.family), matches.totalCount > 0 {
@@ -333,7 +339,7 @@ public actor LaunchManager {
                 event("Surround audio skipped; using normal Wine audio", game: game.id, metadata: ["reason": "unsupportedMacOS"])
             }
             let requiredComponents = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: selection.runtimeProfileID,
-                operatingSystemVersion: operatingSystemVersion)
+                operatingSystemVersion: operatingSystemVersion, batteryFrameLimit: batteryCap)
             attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection, recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents)
             guard !selection.componentIDs.isEmpty else { throw LauncherError.io("The runtime bundle has no pinnable components") }
             let compatibilityIDs = try requiredComponents.map { kind in
@@ -361,7 +367,8 @@ public actor LaunchManager {
             var previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                 runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
-                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
+                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion,
+                batteryFrameLimit: batteryCap)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
                 let lock = try SessionLock.acquire(paths: paths, game: game.id)
@@ -395,7 +402,7 @@ public actor LaunchManager {
                     previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                         wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                         runtimeBundleID: selection.runtimeProfileID, genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged,
-                        operatingSystemVersion: operatingSystemVersion)
+                        operatingSystemVersion: operatingSystemVersion, batteryFrameLimit: batteryCap)
                     event("Game Mode unavailable; using normal Wine", game: game.id, metadata: ["reason": "helperValidationFailed"])
                 }
             }
@@ -443,7 +450,26 @@ public actor LaunchManager {
             let initialized = try await prefixes.createPrefix(game: game.id, bundle: bundle)
             guard initialized.standardizedFileURL == prefix.standardizedFileURL else { throw LauncherError.io("Prefix changed during preparation") }
             let prepared = try await preparation.ensure(prefix: prefix, wineBinary: bundle.wineBinary, request: preview.preparation)
-            if let frameRate = prepared.starRailFrameRate, frameRate == .missing || frameRate == .unreadable {
+            var frameRate = prepared.starRailFrameRate
+            if let batteryCap {
+                var applied = GenshinFps.applies(to: game.id) && settings.unlockFPS
+                if game.family == .starrail {
+                    let snapshot = context.session, beforeJournalRead = beforeJournalRead
+                    let registry = StarRailBatteryRegistry(paths: paths, inspector: inspector)
+                    let result = try await registry.apply(game: game, bundleID: snapshot.bundleID, prefix: prefix,
+                        wineBinary: bundle.wineBinary, cap: batteryCap) { receipt in
+                        var checkpoint = snapshot
+                        checkpoint.starRailBatteryOverride = receipt
+                        try LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead).write(checkpoint)
+                    }
+                    context.session.starRailBatteryOverride = result.override
+                    frameRate = result.outcome
+                    applied = result.outcome == .applied || result.outcome == .unchanged
+                }
+                events.yield(.note(.batteryFrameLimit(cap: batteryCap, applied: applied)))
+                eventLog.post(.info, "launch", "battery", metadata: ["cap": String(batteryCap), "applied": String(applied)])
+            }
+            if let frameRate, frameRate == .missing || frameRate == .unreadable {
                 events.yield(.note(.starRailSettingsMissing))
                 let reason = frameRate == .missing ? "missing" : "unreadable"
                 note(context, "Star Rail frame-rate setting " + reason)
@@ -480,7 +506,8 @@ public actor LaunchManager {
             let displays = displayProbe.connectedDisplays().map(\.id)
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
-                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
+                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion,
+                batteryFrameLimit: batteryCap)
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             if !displays.isEmpty {
                 let selection = resolved.displayFallback ? "fallback" : (settings.display == nil ? "main" : "chosen")
@@ -839,8 +866,19 @@ public actor LaunchManager {
         context.continuation?.yield(.stage(.restore))
         let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead, hideHooks = hideHooks, keepsFileIdentity = keepsFileIdentity
         if context.finalization == nil {
-            let original = context.session
             do {
+                if let receipt = context.session.starRailBatteryOverride {
+                    var snapshot = context.session
+                    guard context.hasEnded, let game = GameDefinition.find(snapshot.game) else {
+                        throw LauncherError.busy("Cannot verify Star Rail battery override recovery")
+                    }
+                    try await StarRailBatteryRegistry(paths: paths, inspector: inspector).restore(receipt, game: game,
+                        bundleID: snapshot.bundleID, prefix: snapshot.prefix, wineBinary: snapshot.wineBinary)
+                    snapshot.starRailBatteryOverride = nil
+                    try await persist(snapshot, clearingBatteryOverride: receipt)
+                    context.session = snapshot
+                }
+                let original = context.session
                 let (session, outcome) = try await BlockingIO.run {
                     var snapshot = original
                     let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
@@ -1024,12 +1062,14 @@ public actor LaunchManager {
         context.continuation?.yield(.restored(.pending(reason: reason)))
     }
     private func stopProxy(_ context: Context) async { await context.proxy?.stop(); context.proxy = nil }
-    private func persist(_ session: LaunchSession) async throws {
+    private func persist(_ session: LaunchSession, clearingBatteryOverride: StarRailBatteryOverride? = nil) async throws {
         let paths = paths, journalFileOps = journalFileOps, beforeJournalRead = beforeJournalRead
         try await BlockingIO.run {
             let journal = LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)
             if let prior = try journal.read(game: session.game), prior.sessionID == session.sessionID {
-                guard prior.hides.allSatisfy({ durable in session.hides.contains { $0.path == durable.path } }) else {
+                guard prior.hides.allSatisfy({ durable in session.hides.contains { $0.path == durable.path } }),
+                    prior.starRailBatteryOverride == nil || prior.starRailBatteryOverride == session.starRailBatteryOverride
+                        || prior.starRailBatteryOverride == clearingBatteryOverride else {
                     throw LauncherError.io("Refusing to replace newer launch recovery ownership")
                 }
             }
@@ -1191,7 +1231,7 @@ public actor LaunchManager {
     }
 
     private static func resolved(_ outcome: RestoreOutcome, session: LaunchSession) -> Bool {
-        guard session.hides.isEmpty else { return false }
+        guard session.hides.isEmpty, session.starRailBatteryOverride == nil else { return false }
         switch outcome {
         case .clean: return true
         case .conflict: return session.state == .recoveryConflict

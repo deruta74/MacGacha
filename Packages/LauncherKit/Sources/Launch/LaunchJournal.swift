@@ -43,7 +43,7 @@ public struct LaunchJournal: Sendable {
     public func delete(game: String) throws {
         try withOwnership { fs in
             if let s = try read(game: game) {
-                guard s.hides.isEmpty, s.state == .done || s.state == .recoveryConflict else {
+                guard s.hides.isEmpty, s.starRailBatteryOverride == nil, s.state == .done || s.state == .recoveryConflict else {
                     throw LauncherError.busy("Launch recovery is not resolved")
                 }
             }

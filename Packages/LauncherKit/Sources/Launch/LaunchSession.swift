@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import LauncherCore
+import RuntimeManager
 
 /// A launch's immutable context. Recovery uses this snapshot, never today's recipe or settings.
 public struct LaunchSession: Codable, Equatable, Sendable {
@@ -32,6 +33,8 @@ public struct LaunchSession: Codable, Equatable, Sendable {
     public let bootSessionUUID: String?
     public let sessionStartTime: UInt64?
     public var hides: [HideEntry]
+    /// Additive compare-and-restore intent; absent in older journals.
+    package var starRailBatteryOverride: StarRailBatteryOverride?
     public var proxyPort: UInt16?
     /// At-most-once best-effort end notification. nil supports older journals.
     public var endLogged: Bool?
@@ -130,6 +133,10 @@ public struct LaunchSession: Codable, Equatable, Sendable {
         }
         try configuration?.validate(game: game)
         try settings.validate()
+        if let starRailBatteryOverride {
+            guard GameDefinition.find(game)?.family == .starrail else { throw LauncherError.journalCorrupt("Unexpected Star Rail battery override") }
+            try starRailBatteryOverride.validate()
+        }
         var originals = Set<String>(), hidden = Set<String>()
         for entry in hides {
             guard entry.size >= 0, entry.sha256.algorithm == .sha256,

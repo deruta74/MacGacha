@@ -6,6 +6,19 @@ import TestSupport
 @testable import LauncherCore
 
 @Suite(.timeLimit(.minutes(1))) struct GlobalLaunchSettingsTests {
+    @Test func batteryFrameLimitDefaultsOffAndRoundTripsAllowedValues() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), store = GlobalLaunchSettingsStore(paths: AppPaths(root: temp.url))
+            for json in ["{}", #"{"batteryFrameLimit":null}"#, #"{"batteryFrameLimit":120}"#] {
+                #expect(try JSONDecoder().decode(GlobalLaunchSettings.self, from: Data(json.utf8)).batteryFrameLimit == nil)
+            }
+            for limit: Int? in [30, 60, nil] {
+                let settings = GlobalLaunchSettings(gameModeEnabled: false, batteryFrameLimit: limit)
+                try store.save(settings)
+                #expect(try store.load() == settings)
+            }
+        }
+    }
     @Test func gameplayDownloadsDefaultOffAndPersistWithIndependentCap() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), store = GlobalLaunchSettingsStore(paths: AppPaths(root: temp.url))

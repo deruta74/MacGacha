@@ -55,6 +55,34 @@ enum WineRegistryText {
         return result
     }
 
+    /// Replace only selected existing binary payloads, preserving all other text,
+    /// including key metadata, value names and untouched continuation lines.
+    static func replacingBinaryValues(in text: String, keyFilter: @escaping (String) -> Bool, nameFilter: (String) -> Bool,
+        maxValueBytes: Int, replace: (String, Data?) throws -> Data?) throws -> Data? {
+        var output = Data()
+        var copiedThrough = text.startIndex
+        try scan(text, keyFilter: keyFilter) { _, name, line, lines in
+            guard nameFilter(name) else { return }
+            let start = line.startIndex
+            let value = readValue(name: name, line: &line, lines: &lines, limit: maxValueBytes)
+            guard let bytes = try replace(name, value.flatMap({ $0.type == 3 ? $0.data : nil })) else { return }
+            output.append(contentsOf: text.utf8[copiedThrough..<start])
+            output.append(contentsOf: "hex:".utf8)
+            for (offset, byte) in bytes.enumerated() {
+                if offset > 0 {
+                    output.append(0x2c)
+                    if offset.isMultiple(of: 24) { output.append(contentsOf: "\\\n  ".utf8) }
+                }
+                output.append(UInt8(hexDigits[Int(byte >> 4)].value))
+                output.append(UInt8(hexDigits[Int(byte & 15)].value))
+            }
+            copiedThrough = line.endIndex
+        }
+        guard copiedThrough != text.startIndex else { return nil }
+        output.append(contentsOf: text.utf8[copiedThrough...])
+        return output
+    }
+
     private static func scan(_ text: String, keyFilter: ((String) -> Bool)?,
         visitValue: (String, String, inout Scalars, inout Scalars) throws -> Void) throws {
         var lines = text.unicodeScalars[...]

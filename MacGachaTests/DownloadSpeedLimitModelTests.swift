@@ -11,6 +11,42 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite @MainActor struct DownloadSpeedLimitModelTests {
+    @Test func batteryLimitIsObservableAndPersistsWithOtherGlobalSettings() async throws {
+        let preferences = SpeedPreferences(), model = try fixture(preferences)
+        #expect(model.batteryFrameLimit == nil)
+        let observed = Mutex(false)
+        withObservationTracking { _ = model.batteryFrameLimit } onChange: { observed.withLock { $0 = true } }
+        for limit: Int? in [30, 60, nil] {
+            try model.setBatteryFrameLimit(limit)
+            #expect(model.batteryFrameLimit == limit)
+            model.gameModeEnabled = false
+            try await model.flushLaunchSettings()
+            let reloaded = try fixture(preferences)
+            await reloaded.reattachOnStart()
+            #expect(reloaded.batteryFrameLimit == limit && !reloaded.gameModeEnabled)
+        }
+        #expect(observed.withLock { $0 })
+    }
+
+    @Test func batteryLimitRefusesInvalidAndRestartChangesAndRollsBackFailedWrites() async throws {
+        let preferences = SpeedPreferences(), model = try fixture(preferences)
+        for invalid in [-1, 0, 59, 120] {
+            #expect(throws: LauncherError.self) { try model.setBatteryFrameLimit(invalid) }
+        }
+        model.setLanguageRestart(UUID())
+        #expect(throws: LauncherError.busy("Application language restart is in progress")) {
+            try model.setBatteryFrameLimit(30)
+        }
+        #expect(model.batteryFrameLimit == nil && preferences.writes == 0)
+        model.setLanguageRestart(nil)
+        try model.setBatteryFrameLimit(30)
+        try await model.flushLaunchSettings()
+        preferences.failWrites = true
+        try model.setBatteryFrameLimit(60)
+        await #expect(throws: LauncherError.self) { try await model.flushLaunchSettings() }
+        #expect(model.batteryFrameLimit == 30)
+    }
+
     @Test func gameplayPreferencesPersistAndReservedLaunchUsesTheSmallerCap() async throws {
         let preferences = SpeedPreferences(), model = try fixture(preferences)
         #expect(!model.downloadWhilePlaying)

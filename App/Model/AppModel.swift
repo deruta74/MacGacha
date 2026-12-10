@@ -340,6 +340,7 @@ final class AppModel {
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
     @ObservationIgnored var playTimeRefreshRevision = UUID()
     var launchNotes: [String: LaunchPresentationNote] = [:]
+    var batteryFrameLimitNotes: [String: (cap: Int, applied: Bool)] = [:]
     var launchHostsFileRedirects: [String: HostsFileRedirects] = [:]
     @ObservationIgnored var launchFailures: [String: LaunchFailureInfo] = [:]
     var recoveryNotices: [RecoveryNotice] = []

@@ -52,7 +52,8 @@ public enum LaunchResolver {
 
     /// Shared with setup availability; checking requirements never needs component files.
     public static func requiredComponents(recipe: LaunchRecipe, settings: LaunchSettings, runtimeBundleID: String?,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> [ComponentKind] {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        batteryFrameLimit: Int? = nil) -> [ComponentKind] {
         var required: [ComponentKind] = []
         if settings.compatibilityPatches {
             switch recipe.wrapper { case .none: break; case .jadeite: required.append(.jadeite); case .steamShim: required.append(.steamShim) }
@@ -62,7 +63,7 @@ public enum LaunchResolver {
             operatingSystemVersion: operatingSystemVersion) {
             required.append(.surroundAudio)
         }
-        if settings.unlockFPS && GenshinFps.applies(to: recipe.game) { required.append(.genshinFps) }
+        if settings.unlockFPS && GenshinFps.applies(to: recipe.game) && batteryFrameLimit == nil { required.append(.genshinFps) }
         return required
     }
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
@@ -70,13 +71,14 @@ public enum LaunchResolver {
         runtimeBundleID: String? = nil, displays: [String] = [],
         gameModeRuntime: GameModeRuntime? = nil, gameModeEnabled: Bool = true,
         genshinFpsRiskAcknowledged: Bool = false,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> ResolvedLaunch {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        batteryFrameLimit: Int? = nil) throws -> ResolvedLaunch {
         guard Recipes.recipe(for: recipe.game) != nil else { throw LauncherError.io("Unknown launch game: \(recipe.game)") }
         try settings.validate(for: recipe.game)
         for url in [installRoot, prefix, wineBinary] { try validateLocalURL(url) }
 
         let requiredComponents = requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: runtimeBundleID,
-            operatingSystemVersion: operatingSystemVersion)
+            operatingSystemVersion: operatingSystemVersion, batteryFrameLimit: batteryFrameLimit)
         let module = componentRoots[.surroundAudio].map { SurroundAudio.modulePath.resolved(against: $0) }
         let surroundActive = requiredComponents.contains(.surroundAudio) && module != nil && gameModeRuntime?.gameID == recipe.game && gameModeRuntime?.surroundModule == module
         let canUseHelper = gameModeRuntime?.surroundModule == nil || SurroundAudio.isSupported(on: operatingSystemVersion)
@@ -173,7 +175,7 @@ public enum LaunchResolver {
         }
         let executable = helper?.wineBinary ?? wineBinary
         let fpsInjector: ResolvedFpsInjector?
-        if settings.unlockFPS, GenshinFps.applies(to: recipe.game), genshinFpsRiskAcknowledged {
+        if requiredComponents.contains(.genshinFps), genshinFpsRiskAcknowledged {
             let root = try requiredRoot(.genshinFps, in: componentRoots)
             fpsInjector = ResolvedFpsInjector(executable: executable,
                 arguments: [WinePath.windowsPath(for: GenshinFps.injectorPath.resolved(against: root)), "--target", String(settings.unlockTarget)],
@@ -186,7 +188,7 @@ public enum LaunchResolver {
             preparation: PreparationRequest(retina: settings.retina, steamShim: steamShim,
                 dxmtExtras: dxmt ? (["winemetal.dll"] + (starRail ? ["nvngx.dll"] : [])) : [], nvidiaKeys: dxmt && starRail,
                 crypt32Native: requiredComponents.contains(.crypt32Fix),
-                starRailFrameRate: offersStarRailUnlock(recipe.game) ? (settings.unlockFPS ? .unlock120 : .restore) : nil,
+                starRailFrameRate: offersStarRailUnlock(recipe.game) && batteryFrameLimit == nil ? (settings.unlockFPS ? .unlock120 : .restore) : nil,
                 starRailRegion: starRail ? (definition?.region ?? .global) : .global,
                 windowsVersion: definition.flatMap { [.genshin, .zzz, .honkaiImpact, .petitPlanet].contains($0.family) ? .win11 : nil },
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },

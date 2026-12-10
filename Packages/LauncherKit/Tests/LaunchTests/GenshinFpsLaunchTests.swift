@@ -9,6 +9,23 @@ import TestSupport
 @testable import Launch
 
 @Suite(.timeLimit(.minutes(1))) struct GenshinFpsLaunchTests {
+    @Test(arguments: ["genshin", "genshin-cn"])
+    func batterySuppressesEnabledInjectorWithoutChangingSavedUnlock(game: String) async throws {
+        let f = try await FpsLaunchFixture.make(game: game, batteryFrameLimit: 30)
+        let power = ManagerPowerSource(true), events = ManagerEvents(), manager = f.manager(powerSourceProbe: power, includeFpsComponent: false)
+        let consumer = await f.consume(manager, events)
+        await events.wait { if case .note(.batteryFrameLimit(cap: 30, applied: true)) = $0 { true } else { false } }
+        await f.base.clock.waitForSleep(1, duration: .seconds(3))
+        #expect(f.base.spawner.calls.count == 1 && f.spawner.calls.isEmpty)
+        let session = try #require(try await f.journal())
+        #expect(session.settings.unlockFPS && !session.componentIDs.contains(GenshinFps.componentID))
+        #expect(power.reads.withLock { $0 } == 1)
+        await manager.markReady(game: game)
+        try await f.end(manager)
+        await consumer.value
+        #expect(try await BlockingIO.run { try LaunchSettingsStore(paths: f.base.paths).load(game).unlockFPS })
+    }
+
     @Test func failedFirstInjectorJournalWriteKeepsRecoveryOwnership() async throws {
         let f = try await FpsLaunchFixture.make(), manager = f.manager(), events = ManagerEvents()
         f.spawner.afterSpawn { [ops = f.base.journalOps] in ops.arm() }
@@ -199,29 +216,31 @@ private struct FpsLaunchFixture: Sendable {
     let base: ManagerFixture, game: GameDefinition, component: URL, spawner: FpsSpawner
     let probe = FpsProbe()
     static func make(game: String = "genshin", logs: Bool = false, enabled: Bool = true, acknowledged: Bool = true, stub: Bool = true,
-        initialGame: Bool = true, gameMode: Bool = false) async throws -> Self {
+        initialGame: Bool = true, gameMode: Bool = false, batteryFrameLimit: Int? = nil) async throws -> Self {
         let base = try await ManagerFixture.make(logsEnabled: logs, initialGame: initialGame)
         let root = base.paths.runtimes.appendingPathComponent("genshinFps/\(GenshinFps.version)")
         try await BlockingIO.run {
             var settings = LaunchSettings.defaults(for: game); settings.unlockFPS = enabled; settings.compatibilityPatches = false
             try LaunchSettingsStore(paths: base.paths).save(settings, for: game)
             try GlobalLaunchSettingsStore(paths: base.paths).save(GlobalLaunchSettings(sessionLogsEnabled: logs,
-                gameModeEnabled: gameMode, genshinFpsRiskAcknowledged: acknowledged))
+                gameModeEnabled: gameMode, genshinFpsRiskAcknowledged: acknowledged, batteryFrameLimit: batteryFrameLimit))
             let fs = try ContainedFileSystem(root: root); try fs.createRootDurably()
             try fs.writeAtomically(Data("fake injector".utf8), to: GenshinFps.injectorPath)
             if stub { try fs.writeAtomically(Data("fake stub".utf8), to: GenshinFps.stubPath) }
         }
         return Self(base: base, game: GameDefinition.find(game)!, component: root, spawner: FpsSpawner(base.spawner))
     }
-    func manager(gameMode: (any GameModeProviding)? = nil) -> LaunchManager {
+    func manager(gameMode: (any GameModeProviding)? = nil, powerSourceProbe: any PowerSourceProbing = ManagerPowerSource(nil),
+        includeFpsComponent: Bool = true) -> LaunchManager {
         let recipe = LaunchRecipe(game: game.id, recipeVersion: 1, verifiedBuilds: [], executable: try! SafeRelativePath("StarRail.exe"),
             wrapper: .none, blockedHosts: [], hidden: [], copyIfPresent: [], timeoutFix: false, supportsDirectX12: false)
         return LaunchManager(paths: base.paths, runtimes: ManagerRuntimeProvider(selected: LaunchRuntimeSelection(bundle: base.bundle,
-            componentIDs: ["wine-a"], componentRoots: [.genshinFps: component], compatibilityComponentIDs: [.genshinFps: GenshinFps.componentID])),
+            componentIDs: ["wine-a"], componentRoots: includeFpsComponent ? [.genshinFps: component] : [:],
+            compatibilityComponentIDs: includeFpsComponent ? [.genshinFps: GenshinFps.componentID] : [:])),
             prefixes: base.prefixes, preparation: base.preparation, spawner: spawner, inspector: base.inspector,
             runner: base.runner, clock: base.clock, gameMode: gameMode, proxyFactory: { [proxy = base.proxy] _, log in proxy.start(log: log); return proxy },
             journalFileOps: base.journalOps, recipeOverrides: [game.id: recipe], sessionProvenance: { (ManagerFixture.bootSessionUUID, ManagerFixture.sessionStartTime) },
-            fpsInjectorStatus: { [probe] in probe.poll($0) })
+            fpsInjectorStatus: { [probe] in probe.poll($0) }, powerSourceProbe: powerSourceProbe)
     }
     func consume(_ manager: LaunchManager, _ events: ManagerEvents) async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: base.installRoot, gameBuild: "test")

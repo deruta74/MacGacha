@@ -13,9 +13,17 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
     public var autoUpdateDependencies: Bool
     public var notificationsEnabled: Bool
     public var genshinFpsRiskAcknowledged: Bool
+    public var batteryFrameLimit: Int? {
+        didSet { batteryFrameLimit = batteryFrameLimit.flatMap(Self.validBatteryFrameLimit) }
+    }
+
+    public static func validBatteryFrameLimit(_ value: Int) -> Int? {
+        value == 30 || value == 60 ? value : nil
+    }
+
     public init(sessionLogsEnabled: Bool = true, gameModeEnabled: Bool = true, genshinFpsRiskAcknowledged: Bool = false,
         autoUpdateDependencies: Bool = true, wishHistoryEnabled: Bool = false, notificationsEnabled: Bool = true, downloadSpeedLimit: Int64? = nil,
-        downloadWhilePlaying: Bool = false, playingDownloadSpeedLimit: Int64 = 10_000_000) {
+        downloadWhilePlaying: Bool = false, playingDownloadSpeedLimit: Int64 = 10_000_000, batteryFrameLimit: Int? = nil) {
         self.downloadSpeedLimit = downloadSpeedLimit
         self.downloadWhilePlaying = downloadWhilePlaying
         self.playingDownloadSpeedLimit = playingDownloadSpeedLimit
@@ -24,8 +32,9 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
         self.autoUpdateDependencies = autoUpdateDependencies
         self.wishHistoryEnabled = wishHistoryEnabled
         self.notificationsEnabled = notificationsEnabled
+        self.batteryFrameLimit = batteryFrameLimit.flatMap(Self.validBatteryFrameLimit)
     }
-    private enum CodingKeys: CodingKey { case sessionLogsEnabled, gameModeEnabled, genshinFpsRiskAcknowledged, autoUpdateDependencies, wishHistoryEnabled, notificationsEnabled, downloadSpeedLimit, downloadWhilePlaying, playingDownloadSpeedLimit }
+    private enum CodingKeys: CodingKey { case sessionLogsEnabled, gameModeEnabled, genshinFpsRiskAcknowledged, autoUpdateDependencies, wishHistoryEnabled, notificationsEnabled, downloadSpeedLimit, downloadWhilePlaying, playingDownloadSpeedLimit, batteryFrameLimit }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         wishHistoryEnabled = try values.decodeIfPresent(Bool.self, forKey: .wishHistoryEnabled) ?? false
@@ -37,6 +46,7 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
         autoUpdateDependencies = try values.decodeIfPresent(Bool.self, forKey: .autoUpdateDependencies) ?? true
         notificationsEnabled = try values.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
         genshinFpsRiskAcknowledged = try values.decodeIfPresent(Bool.self, forKey: .genshinFpsRiskAcknowledged) ?? false
+        batteryFrameLimit = try values.decodeIfPresent(Int.self, forKey: .batteryFrameLimit).flatMap(Self.validBatteryFrameLimit)
     }
 }
 
