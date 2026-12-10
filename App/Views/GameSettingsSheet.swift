@@ -249,6 +249,10 @@ struct GameSettingsSheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         }
+                        if settings.wrappedValue.supportsPerformanceMeasurement {
+                            PerformanceSection(measure: settings.measurePerformance,
+                                summary: model.performanceSummary(for: game.id))
+                        }
                     case .audio:
                         Section {
                             Toggle("Surround sound", isOn: settings.surroundSound)

@@ -340,8 +340,14 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
-        case nil: hostsNote
+        case nil: performanceNote ?? hostsNote
         }
+    }
+
+    private var performanceNote: String? {
+        model.launchPerformanceUnavailable.contains(game.id)
+            ? String(localized: "Performance couldn't be measured this time because macOS's Metal trace tool isn't available")
+            : nil
     }
 
     /// What the launch is doing, or why it stopped. Nil when the game isn't launching or running.

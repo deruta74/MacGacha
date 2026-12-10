@@ -333,6 +333,89 @@
         }
       }
     },
+    "%@ FPS" : {
+      "comment" : "A measured frame rate, e.g. 48 FPS",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ FPS"
+          }
+        }
+      }
+    },
     "%@ Settings" : {
       "comment" : "Sheet title; the argument is the game's name",
       "localizations" : {
@@ -20861,6 +20944,88 @@
         }
       }
     },
+    "Last session" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letzte Sitzung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Última sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dernière session"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesi terakhir"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前回のセッション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막 세션"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Última sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последняя сессия"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เซสชันล่าสุด"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остання сесія"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên gần nhất"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次游戏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次遊戲"
+          }
+        }
+      }
+    },
     "Less than a minute left" : {
       "comment" : "Estimated time remaining under one minute",
       "localizations" : {
@@ -23651,6 +23816,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "遊戲時的最高速度"
+          }
+        }
+      }
+    },
+    "Measure performance" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leistung messen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medir el rendimiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesurer les performances"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukur performa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パフォーマンスを計測"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "성능 측정"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medir o desempenho"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Измерять производительность"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วัดประสิทธิภาพ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вимірювати продуктивність"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đo hiệu năng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测量性能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測量效能"
           }
         }
       }
@@ -27023,6 +27270,88 @@
         }
       }
     },
+    "Performance couldn't be measured this time because macOS's Metal trace tool isn't available" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Leistung konnte diesmal nicht gemessen werden, weil das Metal-Messwerkzeug von macOS nicht verfügbar ist"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta vez no se pudo medir el rendimiento porque la herramienta de trazas de Metal de macOS no está disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les performances n’ont pas pu être mesurées cette fois, car l’outil de trace Metal de macOS n’est pas disponible"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Performa tidak bisa diukur kali ini karena alat pelacak Metal di macOS tidak tersedia"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS の Metal トレースツールを利用できないため、今回はパフォーマンスを計測できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS의 Metal 추적 도구를 사용할 수 없어 이번에는 성능을 측정하지 못했습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desta vez não foi possível medir o desempenho porque a ferramenta de rastreamento Metal do macOS não está disponível"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этот раз производительность не измерена: инструмент трассировки Metal в macOS недоступен"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ครั้งนี้วัดประสิทธิภาพไม่ได้ เพราะเครื่องมือติดตาม Metal ของ macOS ไม่พร้อมใช้งาน"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цього разу продуктивність не виміряно: інструмент трасування Metal у macOS недоступний"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lần này không đo được hiệu năng vì công cụ theo dõi Metal của macOS không khả dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由于 macOS 的 Metal 跟踪工具不可用，本次未能测量性能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由於 macOS 的 Metal 追蹤工具無法使用，本次未能測量效能"
+          }
+        }
+      }
+    },
     "Petit Planet" : {
       "comment" : "Official localized name of the Petit Planet Global edition",
       "localizations" : {
@@ -29495,6 +29824,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已下載紀錄：%lld。請選擇檔案的儲存位置。"
+          }
+        }
+      }
+    },
+    "Records the frame rate, frame time and GPU time of each session without showing anything over the game. Only the last session is kept, on this Mac." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeichnet Bildrate, Bildzeit und GPU-Zeit jeder Sitzung auf, ohne etwas über dem Spiel anzuzeigen. Nur die letzte Sitzung wird auf diesem Mac gespeichert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registra los FPS, el tiempo de fotograma y el tiempo de GPU de cada sesión sin mostrar nada sobre el juego. Solo se guarda la última sesión, en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enregistre les FPS, le temps d’image et le temps GPU de chaque session sans rien afficher par-dessus le jeu. Seule la dernière session est conservée, sur ce Mac."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mencatat frame rate, waktu frame, dan waktu GPU setiap sesi tanpa menampilkan apa pun di atas game. Hanya sesi terakhir yang disimpan, di Mac ini."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームの上に何も表示せずに、各セッションのフレームレート、フレーム時間、GPU 時間を記録します。保存されるのは前回のセッションのみで、この Mac に保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임 위에 아무것도 표시하지 않고 각 세션의 프레임 속도, 프레임 시간, GPU 시간을 기록합니다. 마지막 세션만 이 Mac에 보관됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registra os FPS, o tempo de quadro e o tempo de GPU de cada sessão sem mostrar nada sobre o jogo. Só a última sessão é guardada, neste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записывает частоту кадров, время кадра и время GPU каждой сессии, ничего не показывая поверх игры. Хранится только последняя сессия, на этом Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บันทึกเฟรมเรต เวลาต่อเฟรม และเวลา GPU ของแต่ละเซสชันโดยไม่แสดงอะไรทับเกม เก็บไว้เฉพาะเซสชันล่าสุดบน Mac เครื่องนี้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записує частоту кадрів, час кадру й час GPU кожної сесії, нічого не показуючи поверх гри. Зберігається лише остання сесія, на цьому Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghi lại tốc độ khung hình, thời gian khung hình và thời gian GPU của mỗi phiên mà không hiển thị gì trên trò chơi. Chỉ phiên gần nhất được giữ trên máy Mac này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记录每次游戏的帧率、帧时间和 GPU 时间，不会在游戏画面上显示任何内容。仅在此 Mac 上保留上次游戏的数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記錄每次遊戲的影格率、影格時間與 GPU 時間，不會在遊戲畫面上顯示任何內容。僅在此 Mac 上保留上次遊戲的資料。"
           }
         }
       }
@@ -34354,6 +34765,88 @@
         }
       }
     },
+    "Slowest second" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langsamste Sekunde"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segundo más lento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seconde la plus lente"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detik paling lambat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最も遅い 1 秒"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가장 느린 1초"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segundo mais lento"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Самая медленная секунда"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วินาทีที่ช้าที่สุด"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найповільніша секунда"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giây chậm nhất"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最慢的一秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最慢的一秒"
+          }
+        }
+      }
+    },
     "Small" : {
       "comment" : "Metal HUD size",
       "localizations" : {
@@ -36654,6 +37147,253 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示器可以休眠。闔上上蓋後，此 Mac 仍會進入睡眠狀態。"
+          }
+        }
+      }
+    },
+    "The display runs at %@ Hz, which %lld FPS doesn't divide evenly, so frames wait for the next refresh. Set the display to a rate that's a multiple of %lld, such as %lld Hz, or change the frame limit." : {
+      "comment" : "First argument is the display refresh rate, the others are the frame limit and twice the frame limit",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Bildschirm läuft mit %1$@ Hz, das ist kein Vielfaches von %2$lld FPS, daher warten Bilder auf die nächste Aktualisierung. Stelle eine Bildwiederholrate ein, die ein Vielfaches von %3$lld ist, etwa %4$lld Hz, oder ändere das Bildratenlimit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla funciona a %1$@ Hz, que no es múltiplo de %2$lld FPS, así que los fotogramas esperan a la siguiente actualización. Pon la pantalla a una frecuencia múltiplo de %3$lld, como %4$lld Hz, o cambia el límite de fotogramas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran tourne à %1$@ Hz, qui n’est pas un multiple de %2$lld FPS, donc les images attendent le rafraîchissement suivant. Réglez l’écran sur une fréquence multiple de %3$lld, comme %4$lld Hz, ou changez la limite de FPS."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layar berjalan pada %1$@ Hz, yang bukan kelipatan %2$lld FPS, sehingga frame menunggu refresh berikutnya. Atur layar ke kelipatan %3$lld, misalnya %4$lld Hz, atau ubah batas frame."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスプレイは %1$@ Hz で動作しており、%2$lld FPS で割り切れないため、フレームが次のリフレッシュを待ちます。ディスプレイを %3$lld の倍数（例: %4$lld Hz）に設定するか、フレームレート上限を変更してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스플레이가 %1$@Hz로 동작하며 %2$lld FPS로 나누어떨어지지 않아 프레임이 다음 새로 고침을 기다립니다. 디스플레이를 %3$lld의 배수(예: %4$lldHz)로 설정하거나 프레임 제한을 바꾸세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A tela funciona a %1$@ Hz, que não é múltiplo de %2$lld FPS, então os quadros esperam a próxima atualização. Ajuste a tela para uma taxa múltipla de %3$lld, como %4$lld Hz, ou mude o limite de quadros."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дисплей работает на %1$@ Гц, это не кратно %2$lld FPS, поэтому кадры ждут следующего обновления экрана. Выберите частоту, кратную %3$lld, например %4$lld Гц, или измените лимит кадров."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จอแสดงผลทำงานที่ %1$@ Hz ซึ่งไม่ใช่ผลคูณของ %2$lld FPS เฟรมจึงต้องรอการรีเฟรชครั้งถัดไป ตั้งจอเป็นค่าที่เป็นผลคูณของ %3$lld เช่น %4$lld Hz หรือเปลี่ยนการจำกัดเฟรม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дисплей працює на %1$@ Гц, це не кратно %2$lld FPS, тому кадри чекають наступного оновлення екрана. Виберіть частоту, кратну %3$lld, наприклад %4$lld Гц, або змініть ліміт кадрів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình chạy ở %1$@ Hz, không chia hết cho %2$lld FPS nên khung hình phải chờ lần làm mới tiếp theo. Đặt màn hình ở tần số là bội của %3$lld, như %4$lld Hz, hoặc đổi giới hạn khung hình."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器以 %1$@ Hz 运行，无法被 %2$lld FPS 整除，因此帧需要等待下一次刷新。请将显示器设为 %3$lld 的倍数（如 %4$lld Hz），或更改帧率上限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示器以 %1$@ Hz 運作，無法被 %2$lld FPS 整除，因此影格需要等待下一次更新。請將顯示器設為 %3$lld 的倍數（如 %4$lld Hz），或變更影格率上限。"
+          }
+        }
+      }
+    },
+    "The frame rate stayed below the limit while the GPU had time to spare, so the game or Wine was the bottleneck." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Bildrate blieb unter dem Limit, obwohl die GPU Reserven hatte. Der Engpass lag also beim Spiel oder bei Wine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los FPS se quedaron por debajo del límite aunque a la GPU le sobraba tiempo, así que el cuello de botella fue el juego o Wine."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les FPS sont restés sous la limite alors que le GPU avait de la marge, le goulot d’étranglement était donc le jeu ou Wine."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frame rate tetap di bawah batas sementara GPU masih punya waktu luang, jadi hambatannya ada di game atau Wine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU には余裕があったのにフレームレートが上限を下回りました。ボトルネックはゲームか Wine です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU에 여유가 있었는데도 프레임 속도가 제한보다 낮았으므로 병목은 게임 또는 Wine입니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os FPS ficaram abaixo do limite enquanto a GPU tinha folga, então o gargalo foi o jogo ou o Wine."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Частота кадров оставалась ниже лимита, хотя у GPU был запас, значит узкое место в игре или Wine."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เฟรมเรตต่ำกว่าขีดจำกัดทั้งที่ GPU ยังว่าง คอขวดจึงอยู่ที่เกมหรือ Wine"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Частота кадрів трималася нижче ліміту, хоча GPU мав запас, тож вузьке місце в грі або Wine."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tốc độ khung hình thấp hơn giới hạn dù GPU vẫn còn dư, nên điểm nghẽn là trò chơi hoặc Wine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU 仍有余力，但帧率低于上限，因此瓶颈在游戏或 Wine。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU 仍有餘力，但影格率低於上限，因此瓶頸在遊戲或 Wine。"
+          }
+        }
+      }
+    },
+    "The GPU was busy for almost the whole frame. Lower the graphics quality or resolution for a higher frame rate." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GPU war fast das ganze Bild über ausgelastet. Senke Grafikqualität oder Auflösung für eine höhere Bildrate."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La GPU estuvo ocupada casi todo el fotograma. Baja la calidad gráfica o la resolución para obtener más FPS."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le GPU était occupé presque toute la durée de l’image. Baissez la qualité graphique ou la résolution pour gagner des FPS."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU sibuk hampir sepanjang frame. Turunkan kualitas grafis atau resolusi untuk frame rate yang lebih tinggi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU がフレームのほぼ全時間使われていました。フレームレートを上げるには、画質か解像度を下げてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU가 프레임 거의 전체 동안 사용 중이었습니다. 프레임 속도를 높이려면 그래픽 품질이나 해상도를 낮추세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A GPU ficou ocupada quase o quadro inteiro. Reduza a qualidade gráfica ou a resolução para ter mais FPS."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU был занят почти весь кадр. Для более высокой частоты кадров снизьте качество графики или разрешение."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU ทำงานเกือบตลอดทั้งเฟรม ลดคุณภาพกราฟิกหรือความละเอียดเพื่อให้เฟรมเรตสูงขึ้น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU був зайнятий майже весь кадр. Для вищої частоти кадрів знизьте якість графіки або роздільну здатність."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU bận gần như suốt cả khung hình. Hãy giảm chất lượng đồ họa hoặc độ phân giải để có tốc độ khung hình cao hơn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU 几乎在整个帧时间内都处于忙碌状态。降低画质或分辨率可提高帧率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU 幾乎在整個影格時間內都處於忙碌狀態。降低畫質或解析度可提高影格率。"
           }
         }
       }
