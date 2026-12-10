@@ -48,6 +48,32 @@ import Testing
         #expect(result.summary == nil)
     }
 
+    @Test func reapedLeaderCannotLeaveAHelperInItsOwnedProcessGroup() async throws {
+        let temp = try await BlockingIO.run { try ManagerTemporaryDirectory() }
+        let fs = try ContainedFileSystem(root: temp.url)
+        let marker = try SafeRelativePath("helper-ready")
+        let ready = try SafeRelativePath("helper-pid")
+        let payload = String(decoding: try PerformanceTests.fixture(pid: 123), as: UTF8.self)
+        let spawner = TraceProcessSpy(script: """
+            ( trap '' HUP TERM; printf ready > "$1"; exec /bin/sleep 60 ) &
+            helper=$!
+            while [ ! -f "$1" ]; do :; done
+            printf '%s' "$helper" > "$2"
+            printf '%s' "$3"
+            exit 0
+            """, scriptArguments: [marker.resolved(against: temp.url).path,
+                ready.resolved(against: temp.url).path, payload])
+        let trace = try await SystemPerformanceTracer.start(spawner, 123, nil)
+        let spawn = try #require(spawner.call.withLock { $0 })
+        defer { _ = kill(-spawn.identity.pid, SIGKILL) }
+
+        let result = try await finishAfterReady(trace, fs: fs, ready: ready)
+
+        #expect(result.exitReason == .exit(0))
+        #expect(result.summary?.truncated == false)
+        #expect(try await processGroupDisappears(spawn.identity.pid))
+    }
+
     private func finishAfterReady(_ trace: PerformanceTrace, fs: ContainedFileSystem, ready: SafeRelativePath) async throws -> PerformanceTraceResult {
         do {
             let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(5))
@@ -57,6 +83,16 @@ import Testing
             }
         } catch { _ = await trace.finish(); throw error }
         return await trace.finish()
+    }
+
+    private func processGroupDisappears(_ group: Int32) async throws -> Bool {
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
+        while true {
+            errno = 0
+            if kill(-group, 0) == -1, errno == ESRCH { return true }
+            if clock.now >= deadline { return false }
+            try await clock.sleep(for: .milliseconds(10))
+        }
     }
 }
 

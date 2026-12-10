@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Darwin
+import DownloadEngine
 import Foundation
 import LauncherCore
 import RuntimeManager
@@ -48,6 +49,108 @@ import TestSupport
         #expect(attempts.withLock { $0 } == 1)
         #expect(try await PerformanceHistoryStore(paths: f.paths).load().isEmpty)
         try await f.assertOriginalRestored()
+    }
+
+    @Test func tracerShutdownPrecedesBlockedPlayTimeEndCheckpoint() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        try await configure(f, enabled: true)
+        let tracer = FakeTracer(), blockEnd = Mutex(false), playTime = BlockingTestGate()
+        defer { playTime.release() }
+        let manager = f.manager(playTimeInstant: {
+            if blockEnd.withLock({ $0 }) { playTime.block() }
+            let elapsed = f.clock.now.offset.components
+            return (ManagerFixture.bootSessionUUID,
+                Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+        }, performanceAvailability: .init { true }, startPerformanceTrace: tracer.start)
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        await manager.markReady(game: "starrail")
+        await events.waitForReady()
+        blockEnd.withLock { $0 = true }
+        try await f.end(manager)
+        try await playTime.entered.wait()
+        #expect(tracer.finishCount == 1)
+        playTime.release()
+        await consumer.value
+    }
+
+    @Test func blockedDisplayLookupCannotDelayRestoreOrSummary() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        try await configure(f, enabled: true)
+        let tracer = FakeTracer(seconds: 31), display = BlockingPerformanceDisplayProbe()
+        defer { display.gate.release() }
+        let manager = f.manager(displayProbe: display, performanceAvailability: .init { true },
+            startPerformanceTrace: tracer.start)
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        await manager.markReady(game: "starrail")
+        await events.waitForReady()
+        try await display.gate.entered.wait()
+        tracer.allowFinish.signal()
+        try await f.end(manager)
+        await consumer.value
+        await f.waitForRestore(manager)
+        try await f.assertOriginalRestored()
+        let summary = try #require(try await PerformanceHistoryStore(paths: f.paths).load()["starrail"])
+        #expect(summary.displayRefreshHz == nil)
+        try await BlockingIO.run {
+            let lock = try SessionLock.acquire(paths: f.paths, game: "starrail")
+            let fs = try ContainedFileSystem(root: f.paths.root)
+            let pins = try f.runtime.selected.componentIDs.map {
+                try InstallLock(fs: fs, path: SafeRelativePath("Runtimes/.pin-\($0).lock"))
+            }
+            withExtendedLifetime((lock, pins)) {}
+        }
+    }
+
+    enum LifecycleCase: CaseIterable, Sendable {
+        case disabled, unavailable, sigterm, sigkill
+
+        var enabled: Bool { self != .disabled }
+        var available: Bool { self != .unavailable }
+        var result: PerformanceTraceResult.ExitReason? {
+            switch self {
+            case .disabled, .unavailable: nil
+            case .sigterm: .signal(SIGTERM)
+            case .sigkill: .signal(SIGKILL)
+            }
+        }
+    }
+
+    @Test(arguments: LifecycleCase.allCases)
+    func lifecycleMetadataContainsOnlyMeasurementStateAndTypedExit(LifecycleCase scenario: LifecycleCase) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        try await configure(f, enabled: scenario.enabled)
+        let eventLog = EventLog(directory: f.paths.logs)
+        let tracer = FakeTracer(seconds: scenario.result == nil ? 0 : 31,
+            exitReason: scenario.result ?? .unavailable)
+        let manager = f.manager(log: eventLog,
+            performanceAvailability: .init { scenario.available }, startPerformanceTrace: tracer.start)
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        await manager.markReady(game: "starrail")
+        await events.waitForReady()
+        tracer.allowFinish.signal()
+        try await f.end(manager)
+        await consumer.value
+        await manager.waitForSupervision(game: "starrail")
+        await manager.flushLogs()
+
+        let records = try await lifecycleRecords(f)
+        let ended = try #require(records.first { $0.message == "Session ended" })
+        let baseKeys: Set<String> = ["game", "outcome", "playID", "playSeconds"]
+        let expectedMeasurementKeys: Set<String> = scenario.result == nil
+            ? ["measured"] : ["measured", "tracerExit"]
+        #expect(Set(ended.metadata.keys) == baseKeys.union(expectedMeasurementKeys))
+        #expect(ended.metadata["measured"] == String(scenario.result != nil))
+        #expect(ended.metadata["tracerExit"] == scenario.result?.label)
+
+        let unavailable = records.filter { $0.message == "Performance measurement unavailable" }
+        if scenario == .unavailable {
+            #expect(unavailable.count == 1)
+            let record = try #require(unavailable.first)
+            #expect(record.metadata == ["game": "starrail", "measured": "false"])
+        } else { #expect(unavailable.isEmpty) }
     }
 
     enum End: CaseIterable, Sendable { case normal, beforeReady, observerCancelled, watchFailure, short }
@@ -176,6 +279,25 @@ import TestSupport
             try LaunchSettingsStore(paths: f.paths).save(settings, for: "starrail")
         }
     }
+
+    private func lifecycleRecords(_ f: ManagerFixture) async throws -> [EventLog.Record] {
+        try await BlockingIO.run {
+            let bytes = try ContainedFileSystem(root: f.paths.root)
+                .readFile(at: SafeRelativePath("Logs/macgacha.log"), maxBytes: 1 << 20)
+            return try bytes.split(separator: 10).map {
+                try JSONDecoder().decode(EventLog.Record.self, from: Data($0))
+            }.filter { $0.category == "launch" }
+        }
+    }
+}
+
+private struct BlockingPerformanceDisplayProbe: DisplayProbe {
+    let gate = BlockingTestGate()
+    func connectedDisplays() -> [ConnectedDisplay] { [] }
+    func refreshHz(forGamePID pid: Int32) -> Double? {
+        gate.block()
+        return 144
+    }
 }
 
 private final class FakeTracer: Sendable {
@@ -187,9 +309,11 @@ private final class FakeTracer: Sendable {
     private let didFinish = Mutex(0)
     var finishCount: Int { didFinish.withLock { $0 } }
     private let seconds: Double
+    private let exitReason: PerformanceTraceResult.ExitReason
 
-    init(seconds: Double = 0) {
+    init(seconds: Double = 0, exitReason: PerformanceTraceResult.ExitReason = .signal(SIGTERM)) {
         self.seconds = seconds
+        self.exitReason = exitReason
         if seconds == 0 { allowFinish.signal() }
     }
 
@@ -202,7 +326,7 @@ private final class FakeTracer: Sendable {
             _ = try? await self.allowFinish.wait()
             self.didFinish.withLock { $0 += 1 }
             return PerformanceTraceResult(summary: self.seconds == 0 ? nil : PerformanceTests.summary(seconds: self.seconds, cap: cap),
-                exitReason: .signal(SIGTERM))
+                exitReason: self.exitReason)
         }
     }
 }

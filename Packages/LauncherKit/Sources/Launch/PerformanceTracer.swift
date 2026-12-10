@@ -88,19 +88,29 @@ package enum SystemPerformanceTracer {
         var exit: PerformanceTraceResult.ExitReason?
         let clock = ContinuousClock()
         var deadline: ContinuousClock.Instant?
+        var groupKillSent = false
         while true {
             if exit == nil { exit = reap(child, options: WNOHANG) }
             if deadline == nil, exit != nil || stop.withLock({ $0 }) || ioFailed {
                 // An unreaped direct child still owns this PID. Never signal
-                // the PID (or group) after waitpid relinquishes that ownership.
+                // it after waitpid relinquishes that ownership. A helper that
+                // retains stdout is handled group-only at the drain deadline.
                 if exit == nil { signal(SIGTERM, to: child) }
                 deadline = clock.now.advanced(by: .seconds(2))
             }
             if exit != nil, eof { break }
-            if let deadline, clock.now >= deadline {
+            if let shutdownDeadline = deadline, clock.now >= shutdownDeadline {
                 if exit == nil {
                     signal(SIGKILL, to: child)
                     exit = reap(child, options: 0)
+                }
+                if !eof, !groupKillSent {
+                    // Reaping retires the leader PID, but the group remains
+                    // ours while an inherited writer keeps this pipe open.
+                    signalGroup(SIGKILL, group: child.pid)
+                    groupKillSent = true
+                    deadline = clock.now.advanced(by: .seconds(2))
+                    continue
                 }
                 break
             }
@@ -127,6 +137,10 @@ package enum SystemPerformanceTracer {
 
     private static func signal(_ number: Int32, to child: ProcessIdentity) {
         if kill(-child.pid, number) == -1 { _ = kill(child.pid, number) }
+    }
+
+    private static func signalGroup(_ number: Int32, group: Int32) {
+        _ = kill(-group, number)
     }
 
     private static func reap(_ child: ProcessIdentity, options: Int32) -> PerformanceTraceResult.ExitReason? {
