@@ -340,8 +340,17 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
-        case nil: hostsNote
+        case nil: batteryNote ?? hostsNote
         }
+    }
+
+    /// The battery frame limit this launch applied, or that it couldn't apply to this game.
+    private var batteryNote: String? {
+        guard let battery = model.batteryFrameLimitNotes[game.id] else { return nil }
+        return battery.applied
+            ? String(localized: "On battery, the frame rate is limited to \(battery.cap) FPS for this session",
+                comment: "Footer note; the argument is the frame-rate cap")
+            : String(localized: "On battery, MacGacha can't lower this game's frame rate")
     }
 
     /// What the launch is doing, or why it stopped. Nil when the game isn't launching or running.

@@ -242,9 +242,15 @@ private struct UpdateSettings: View {
 
 private struct GameSettings: View {
     @Environment(AppModel.self) private var model
+    /// Turning the limit back on offers the value it had before.
+    @State private var lastBatteryLimit = 60
+
+    private func setBatteryLimit(_ limit: Int?) {
+        do { try model.setBatteryFrameLimit(limit) } catch { model.show(error) }
+    }
 
     var body: some View {
-        SettingsPane(height: 340) {
+        SettingsPane(height: 460) {
             Section {
                 Toggle("Game Mode for games", isOn: Binding(
                     get: { model.gameModeEnabled },
@@ -252,6 +258,25 @@ private struct GameSettings: View {
                 ))
             } footer: {
                 SettingsFooter("macOS gives a full-screen game priority on the CPU and GPU and lowers latency for AirPods and controllers. Takes effect the next time you play.")
+            }
+            Section {
+                Toggle("Lower frame rate on battery", isOn: Binding(
+                    get: { model.batteryFrameLimit != nil },
+                    set: { on in
+                        if !on, let current = model.batteryFrameLimit { lastBatteryLimit = current }
+                        setBatteryLimit(on ? lastBatteryLimit : nil)
+                    }
+                ))
+                if let limit = model.batteryFrameLimit {
+                    Picker("Frame limit on battery", selection: Binding(get: { limit }, set: { setBatteryLimit($0) })) {
+                        ForEach([30, 60], id: \.self) { fps in
+                            Text(fps.formatted()).tag(fps)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            } footer: {
+                SettingsFooter("Applies when a game starts on battery power. Works for Honkai: Star Rail and turns off the Genshin Impact frame-rate unlock. Other games keep their own limit.")
             }
             Section {
                 Toggle("Notifications", isOn: Binding(

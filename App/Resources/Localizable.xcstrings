@@ -4386,6 +4386,88 @@
         }
       }
     },
+    "Applies when a game starts on battery power. Works for Honkai: Star Rail and turns off the Genshin Impact frame-rate unlock. Other games keep their own limit." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gilt, wenn ein Spiel im Akkubetrieb startet. Wirkt bei Honkai Star Rail und schaltet die FPS-Freischaltung für Genshin Impact ab. Andere Spiele behalten ihr eigenes Limit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se aplica cuando un juego se inicia con batería. Funciona en Honkai Star Rail y desactiva el desbloqueo de FPS de Genshin Impact. Los demás juegos mantienen su propio límite."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’applique quand un jeu démarre sur batterie. Fonctionne avec Honkai Star Rail et désactive le déblocage des FPS de Genshin Impact. Les autres jeux gardent leur propre limite."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Berlaku saat game dimulai dengan daya baterai. Berfungsi untuk Honkai Star Rail dan mematikan buka batas FPS Genshin Impact. Game lain tetap memakai batasnya sendiri."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動でゲームを起動したときに適用されます。崩壊：スターレイルで有効で、原神の FPS 上限解除はオフになります。ほかのゲームは独自の上限のままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리로 게임을 시작할 때 적용됩니다. 붕괴 스타레일에서 작동하며 원신 FPS 제한 해제를 끕니다. 다른 게임은 자체 제한을 유지합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vale quando um jogo é iniciado na bateria. Funciona em Honkai Star Rail e desliga o desbloqueio de FPS de Genshin Impact. Os outros jogos mantêm o próprio limite."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действует, когда игра запускается от батареи. Работает в Honkai Star Rail и отключает снятие ограничения FPS в Genshin Impact. Остальные игры сохраняют свой лимит."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "มีผลเมื่อเริ่มเกมขณะใช้แบตเตอรี่ ใช้ได้กับ Honkai Star Rail และปิดการปลดล็อก FPS ของ Genshin Impact เกมอื่นยังใช้ขีดจำกัดของตัวเอง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Діє, коли гра запускається від батареї. Працює в Honkai Star Rail і вимикає зняття обмеження FPS у Genshin Impact. Інші ігри зберігають власний ліміт."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Áp dụng khi trò chơi khởi động bằng pin. Hoạt động với Honkai Star Rail và tắt mở khóa FPS của Genshin Impact. Các trò chơi khác giữ giới hạn riêng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在使用电池启动游戏时生效。适用于崩坏：星穹铁道，并会关闭原神 FPS 解锁。其他游戏保持各自的上限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在使用電池啟動遊戲時生效。適用於崩壞：星穹鐵道，並會關閉原神 FPS 解鎖。其他遊戲維持各自的上限。"
+          }
+        }
+      }
+    },
     "Apply" : {
       "localizations" : {
         "de" : {
@@ -14677,6 +14759,88 @@
         }
       }
     },
+    "Frame limit on battery" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildratenlimit im Akkubetrieb"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Límite de FPS con batería"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite de FPS sur batterie"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batas frame rate saat pakai baterai"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動時のフレームレート上限"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 시 프레임 제한"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite de FPS na bateria"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лимит кадров от батареи"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จำกัดเฟรมเรตเมื่อใช้แบตเตอรี่"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ліміт кадрів від батареї"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giới hạn khung hình khi dùng pin"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时的帧率上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時的影格率上限"
+          }
+        }
+      }
+    },
     "Frame time" : {
       "comment" : "Metal HUD element: time between frames",
       "localizations" : {
@@ -22094,6 +22258,88 @@
         }
       }
     },
+    "Lower frame rate on battery" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildrate im Akkubetrieb senken"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reducir los FPS con batería"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réduire les FPS sur batterie"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turunkan frame rate saat pakai baterai"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動時はフレームレートを下げる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 시 프레임 속도 낮추기"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reduzir os FPS na bateria"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снижать частоту кадров от батареи"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลดเฟรมเรตเมื่อใช้แบตเตอรี่"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знижувати частоту кадрів від батареї"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giảm tốc độ khung hình khi dùng pin"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时降低帧率"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時降低影格率"
+          }
+        }
+      }
+    },
     "MacGacha is waiting to download %@" : {
       "localizations" : {
         "de" : {
@@ -25870,6 +26116,171 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的較早工作階段日誌"
+          }
+        }
+      }
+    },
+    "On battery, MacGacha can't lower this game's frame rate" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Akkubetrieb kann MacGacha die Bildrate dieses Spiels nicht senken"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con batería, MacGacha no puede reducir los FPS de este juego"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur batterie, MacGacha ne peut pas réduire les FPS de ce jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saat pakai baterai, MacGacha tidak bisa menurunkan frame rate game ini"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動中でも、MacGacha はこのゲームのフレームレートを下げられません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 중에도 MacGacha는 이 게임의 프레임 속도를 낮출 수 없습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na bateria, o MacGacha não consegue reduzir os FPS deste jogo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "От батареи MacGacha не может снизить частоту кадров этой игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขณะใช้แบตเตอรี่ MacGacha ลดเฟรมเรตของเกมนี้ไม่ได้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Від батареї MacGacha не може знизити частоту кадрів цієї гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi dùng pin, MacGacha không thể giảm tốc độ khung hình của trò chơi này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时，MacGacha 无法降低此游戏的帧率"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時，MacGacha 無法降低此遊戲的影格率"
+          }
+        }
+      }
+    },
+    "On battery, the frame rate is limited to %lld FPS for this session" : {
+      "comment" : "Footer note; the argument is the frame-rate cap",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Akkubetrieb ist die Bildrate in dieser Sitzung auf %lld FPS begrenzt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con batería, los FPS están limitados a %lld en esta sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur batterie, les FPS sont limités à %lld pour cette session"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saat pakai baterai, frame rate dibatasi %lld FPS untuk sesi ini"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動のため、このセッションは %lld FPS に制限されています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 중이므로 이번 세션은 %lld FPS로 제한됩니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na bateria, os FPS estão limitados a %lld nesta sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "От батареи частота кадров в этой сессии ограничена %lld FPS"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขณะใช้แบตเตอรี่ เฟรมเรตในเซสชันนี้ถูกจำกัดที่ %lld FPS"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Від батареї частоту кадрів у цій сесії обмежено до %lld FPS"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi dùng pin, tốc độ khung hình phiên này bị giới hạn ở %lld FPS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时，本次游戏的帧率限制为 %lld FPS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時，本次遊戲的影格率限制為 %lld FPS"
           }
         }
       }
