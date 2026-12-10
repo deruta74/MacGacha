@@ -8,9 +8,9 @@ import LauncherCore
 
 @Suite struct DisplayProbeTests {
     @Test func onlineEnumerationKeepsSleepingDisplayBeforeSelectedMonitor() throws {
-        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "Main", isMain: true)
+        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "Main", isMain: true, refreshHz: 119.88)
         let sleeping = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "", isMain: false)
-        let awake = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000003", name: "Awake", isMain: false)
+        let awake = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000003", name: "Awake", isMain: false, refreshHz: 144)
         let follower = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000004", name: "Mirror", isMain: false)
         let requested = Mutex<[SystemDisplayProbe.DisplayList]>([])
         let probe = SystemDisplayProbe { list in
@@ -23,15 +23,22 @@ import LauncherCore
         let displays = probe.connectedDisplays()
         #expect(requested.withLock { $0 } == [.online])
         #expect(displays == [main, sleeping, awake])
+        #expect(displays.map(\.refreshHz) == [119.88, nil, 144])
         var settings = LaunchSettings.defaults(for: "genshin")
         settings.compatibilityPatches = false
         settings.display = DisplayChoice(id: awake.id, name: awake.name)
         let resolved = try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: "genshin")), settings: settings,
             installRoot: URL(fileURLWithPath: "/games"), prefix: URL(fileURLWithPath: "/prefix"),
             wineBinary: URL(fileURLWithPath: "/runtime/wine"), proxyPort: 1, componentRoots: [:],
-            baseEnvironment: [:], displays: displays.map(\.id))
+            baseEnvironment: [:], displays: displays)
         #expect(resolved.arguments == [#"Z:\games\GenshinImpact.exe"#, "-monitor", "3"])
         #expect(!resolved.displayFallback)
+    }
+
+    @Test func unavailableModeRatesAreUnknown() {
+        for refresh in [nil as Double?, 0, -1, .nan, .infinity] {
+            #expect(ConnectedDisplay(id: "main", name: "", isMain: true, refreshHz: refresh).refreshHz == nil)
+        }
     }
 
     @Test func mirrorSourceIsKeptWhileItsFollowersAreExcluded() {

@@ -360,7 +360,7 @@ public actor LaunchManager {
             }
             var previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
-                runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
+                runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays(), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
@@ -427,11 +427,13 @@ public actor LaunchManager {
             if logsEnabled {
                 let clock = clock
                 context.log = try await BlockingIO.run {
-                    try SessionLog.create(paths: paths, game: game.id, header: ["recipe": game.id,
+                    var loggedSettings = settings
+                    loggedSettings.display = nil // Saved display names and UUIDs are private.
+                    return try SessionLog.create(paths: paths, game: game.id, header: ["recipe": game.id,
                         "recipeVersion": String(recipe.recipeVersion), "gameBuild": gameBuild, "backend": settings.backend.rawValue,
                         "runtimeBundle": bundle.id.rawValue, "runtimeProfile": selection.runtimeProfileID,
                         "runtimeDigest": bundle.digest.hex, "componentIDs": ids.joined(separator: ","),
-                        "settings": String(describing: settings)], now: Date(), timeZone: .current, maxBytes: 64 << 20,
+                        "settings": String(describing: loggedSettings)], now: Date(), timeZone: .current, maxBytes: 64 << 20,
                         ticker: ClockSessionLogTicker(clock: clock), launchSettings: settings)
                 }
                 context.lifecycleLog = context.log.map(SessionLifecycleLog.init)
@@ -477,11 +479,19 @@ public actor LaunchManager {
             }
             context.proxy = try await proxyFactory(preview.blockedHosts, logger)
             context.session.proxyPort = context.proxy?.port
-            let displays = displayProbe.connectedDisplays().map(\.id)
+            let displays = displayProbe.connectedDisplays()
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
+            // The initial settings dump precedes preparation; record the actual spawn decision here.
+            note(context, "settings: backendFrameLimitApplied=\(resolved.frameLimit.backendLimit != nil)")
+            if case .game(let limit, let refreshHz) = resolved.frameLimit {
+                events.yield(.note(.frameLimitLeftToGame(limit: limit, refreshHz: refreshHz)))
+                eventLog.post(.info, "launch", "Frame limit left to game", metadata: [
+                    "limit": String(limit), "refreshHz": String(refreshHz)
+                ])
+            }
             if !displays.isEmpty {
                 let selection = resolved.displayFallback ? "fallback" : (settings.display == nil ? "main" : "chosen")
                 note(context, "display=\(selection)")

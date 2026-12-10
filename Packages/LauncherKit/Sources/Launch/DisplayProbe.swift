@@ -8,7 +8,21 @@ public struct ConnectedDisplay: Sendable, Equatable, Hashable {
     public let id: String
     public let name: String
     public let isMain: Bool
-    public init(id: String, name: String, isMain: Bool) { self.id = id; self.name = name; self.isMain = isMain }
+    public let refreshHz: Double?
+
+    public init(id: String, name: String, isMain: Bool, refreshHz: Double? = nil) {
+        self.id = id; self.name = name; self.isMain = isMain
+        self.refreshHz = refreshHz.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
+    /// The first display in Wine's main-first order is also its fallback.
+    public static func selection(in displays: [Self], for choice: DisplayChoice?) -> (index: Int, isFallback: Bool)? {
+        guard !displays.isEmpty else { return nil }
+        let matched = choice.flatMap { choice in
+            displays.firstIndex { $0.id.caseInsensitiveCompare(choice.id) == .orderedSame }
+        }
+        return (matched ?? 0, choice != nil && matched == nil)
+    }
 }
 
 public protocol DisplayProbe: Sendable {
@@ -48,7 +62,8 @@ public struct SystemDisplayProbe: DisplayProbe {
             if mirrors { continue }
             guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
                 let name = CFUUIDCreateString(nil, uuid) else { return [] }
-            candidates.append((ConnectedDisplay(id: name as String, name: "", isMain: id == main), false))
+            let refreshHz = CGDisplayCopyDisplayMode(id).map { $0.refreshRate }
+            candidates.append((ConnectedDisplay(id: name as String, name: "", isMain: id == main, refreshHz: refreshHz), false))
         }
         return candidates
     }

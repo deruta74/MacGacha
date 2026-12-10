@@ -114,7 +114,7 @@ import Testing
         let launch = try LaunchResolver.resolve(recipe: recipe, settings: settings,
             installRoot: URL(filePath: "/games/Honkai Impact 3rd"), prefix: URL(filePath: "/prefix"),
             wineBinary: URL(filePath: "/runtime/bin/wine"), proxyPort: 1234, componentRoots: [.steamShim: shim],
-            baseEnvironment: [:], runtimeBundleID: bundle, displays: ["main"], genshinFpsRiskAcknowledged: true)
+            baseEnvironment: [:], runtimeBundleID: bundle, displays: [ConnectedDisplay(id: "main", name: "", isMain: true)], genshinFpsRiskAcknowledged: true)
         #expect(launch.arguments == [#"C:\windows\system32\steam.exe"#, #"Z:\games\Honkai Impact 3rd\BH3.exe"#, "-monitor", "1"])
         #expect(launch.environment["WINEESYNC"] == (backend == .d3dmetal ? "1" : nil))
         #expect(launch.environment["WINEMSYNC"] == (backend == .dxmt ? "1" : nil))

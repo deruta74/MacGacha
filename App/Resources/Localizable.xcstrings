@@ -2084,6 +2084,90 @@
         }
       }
     },
+    "%lld FPS doesn't divide this display's %lld Hz, so the game's own frame limit applied" : {
+      "comment" : "Footer note. First argument is the frame limit, second the display refresh rate",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS ist kein Teiler der %2$lld Hz dieses Bildschirms, daher galt das Bildratenlimit des Spiels"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS no divide los %2$lld Hz de esta pantalla, así que se aplicó el límite de fotogramas del propio juego"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS ne divise pas les %2$lld Hz de cet écran, la limite d'images du jeu s'est donc appliquée"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS tidak membagi rata %2$lld Hz layar ini, jadi batas frame rate milik game yang dipakai"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPSはこのディスプレイの%2$lld Hzを割り切れないため、ゲーム自体のフレームレート上限が適用されました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS는 이 디스플레이의 %2$lld Hz를 나누어떨어지게 하지 않아 게임 자체의 프레임 제한이 적용되었습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS não divide os %2$lld Hz desta tela, então valeu o limite de quadros do próprio jogo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS не делит %2$lld Гц этого дисплея нацело, поэтому действовало ограничение кадров самой игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS หาร %2$lld Hz ของจอนี้ไม่ลงตัว จึงใช้การจำกัดเฟรมเรตของตัวเกมแทน"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS не ділить %2$lld Гц цього дисплея націло, тому діяло обмеження кадрів самої гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS không chia hết %2$lld Hz của màn hình này nên giới hạn khung hình của chính game đã được áp dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS 无法整除此显示器的 %2$lld Hz，因此使用了游戏自身的帧率上限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld FPS 無法整除此顯示器的 %2$lld Hz，因此使用了遊戲本身的幀率上限"
+          }
+        }
+      }
+    },
     "/etc/hosts redirects this game's servers, so it may fail to connect" : {
       "comment" : "Footer note. /etc/hosts is a file path, keep it unchanged",
       "localizations" : {
@@ -38951,6 +39035,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "散熱狀態"
+          }
+        }
+      }
+    },
+    "This display runs at %@ Hz, which %lld FPS doesn't divide evenly, so the graphics layer would hold frames longer and the game would run slower. MacGacha leaves the limit to the game on this display. Changes apply the next time you press Play." : {
+      "comment" : "First argument is the display refresh rate, second is the frame limit",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Bildschirm läuft mit %1$@ Hz, und %2$lld FPS ist kein Teiler davon. Die Grafikschicht würde Bilder länger halten und das Spiel liefe langsamer. Auf diesem Bildschirm überlässt MacGacha das Limit dem Spiel. Änderungen gelten ab dem nächsten Klick auf „Spiel starten“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta pantalla funciona a %1$@ Hz, que %2$lld FPS no divide de forma exacta, así que la capa gráfica retendría los fotogramas más tiempo y el juego iría más lento. En esta pantalla, MacGacha deja el límite al juego. Los cambios se aplican la próxima vez que pulses Comenzar juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet écran fonctionne à %1$@ Hz, que %2$lld FPS ne divise pas exactement. La couche graphique garderait les images plus longtemps et le jeu tournerait plus lentement. Sur cet écran, MacGacha laisse la limite au jeu. Les modifications s'appliquent la prochaine fois que vous cliquez sur Démarrer."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layar ini berjalan pada %1$@ Hz, yang tidak habis dibagi %2$lld FPS, jadi lapisan grafis akan menahan frame lebih lama dan game berjalan lebih lambat. Di layar ini MacGacha menyerahkan batasnya ke game. Perubahan berlaku saat kamu menekan Mulai Main berikutnya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このディスプレイは%1$@ Hzで動作しており、%2$lld FPSでは割り切れないため、グラフィックスレイヤーがフレームを長く保持してゲームが遅くなります。このディスプレイではMacGachaは上限をゲームに任せます。変更は次に「ゲーム開始」を押したときに適用されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 디스플레이는 %1$@ Hz로 작동하며 %2$lld FPS로 나누어떨어지지 않아, 그래픽 레이어가 프레임을 더 오래 유지해 게임이 느려집니다. 이 디스플레이에서는 MacGacha가 제한을 게임에 맡깁니다. 변경 사항은 다음에 '게임 시작'을 누를 때 적용됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tela funciona a %1$@ Hz, que %2$lld FPS não divide exatamente, então a camada gráfica seguraria os quadros por mais tempo e o jogo ficaria mais lento. Nesta tela, o MacGacha deixa o limite com o jogo. As alterações valem na próxima vez que você clicar em Começar Jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот дисплей работает на %1$@ Гц, а %2$lld FPS не делит эту частоту нацело, поэтому графический слой задерживал бы кадры и игра шла бы медленнее. На этом дисплее MacGacha оставляет ограничение самой игре. Изменения вступят в силу при следующем нажатии «Начать игру»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จอนี้ทำงานที่ %1$@ Hz ซึ่ง %2$lld FPS หารไม่ลงตัว เลเยอร์กราฟิกจึงจะค้างเฟรมนานขึ้นและเกมจะช้าลง บนจอนี้ MacGacha จะปล่อยให้เกมจำกัดเฟรมเอง การเปลี่ยนแปลงจะมีผลเมื่อคุณกด “เริ่มเกม” ครั้งถัดไป"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей дисплей працює на %1$@ Гц, а %2$lld FPS не ділить цю частоту націло, тому графічний шар затримував би кадри і гра йшла б повільніше. На цьому дисплеї MacGacha залишає обмеження самій грі. Зміни набудуть чинності після наступного натискання «Почати гру»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình này chạy ở %1$@ Hz, không chia hết cho %2$lld FPS, nên lớp đồ họa sẽ giữ khung hình lâu hơn và game sẽ chạy chậm hơn. Trên màn hình này MacGacha để game tự giới hạn. Thay đổi có hiệu lực vào lần tới bạn nhấn Bắt Đầu Game."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此显示器的刷新率为 %1$@ Hz，%2$lld FPS 无法将其整除，图形层会让每帧停留更久，游戏会变慢。在此显示器上，MacGacha 将帧率上限交给游戏自身。更改将在下次点击“开始游戏”时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此顯示器的更新率為 %1$@ Hz，%2$lld FPS 無法將其整除，圖形層會讓每幀停留更久，遊戲會變慢。在此顯示器上，MacGacha 將幀率上限交給遊戲本身。變更將在下次按下「開始遊戲」時生效。"
           }
         }
       }

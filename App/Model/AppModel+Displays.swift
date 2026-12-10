@@ -10,8 +10,19 @@ import Launch
     func refreshConnectedDisplays() {
         let names = displayNames()
         connectedDisplays = displayProbe.connectedDisplays().map {
-            ConnectedDisplay(id: $0.id, name: names[$0.id] ?? $0.name, isMain: $0.isMain)
+            ConnectedDisplay(id: $0.id, name: names[$0.id] ?? $0.name, isMain: $0.isMain, refreshHz: $0.refreshHz)
         }
+    }
+
+    func displayRefresh(for gameID: String) -> Double? {
+        let choice = launchSettings(for: gameID).display
+        guard let display = ConnectedDisplay.selection(in: connectedDisplays, for: choice) else { return nil }
+        return connectedDisplays[display.index].refreshHz
+    }
+
+    func frameLimitDividesRefresh(for gameID: String) -> Bool {
+        guard let limit = launchSettings(for: gameID).frameLimit else { return true }
+        return FrameLimitPolicy.backendCapApplies(limit: limit, refreshHz: displayRefresh(for: gameID))
     }
 }
 

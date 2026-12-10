@@ -331,15 +331,30 @@ struct GameSettingsSheet: View {
 
     private var graphicsFooter: String {
         var text = String(localized: "The frame limit is set in the graphics layer, not in the game. Changes apply the next time you press Play.")
+        if let mismatch = frameLimitMismatch {
+            let hz = mismatch.refreshHz.formatted(.number.precision(.fractionLength(0...1)))
+            text = String(localized: "This display runs at \(hz) Hz, which \(mismatch.limit) FPS doesn't divide evenly, so the graphics layer would hold frames longer and the game would run slower. MacGacha leaves the limit to the game on this display. Changes apply the next time you press Play.",
+                comment: "First argument is the display refresh rate, second is the frame limit")
+        }
         if offersDirectX12, settings.wrappedValue.backend != .d3dmetal {
             text = String(localized: "DirectX 12 needs D3DMetal. \(text)", comment: "The argument is the general note about graphics settings")
         }
         return text
     }
 
+    /// The saved display (or the main one) and a frame limit that wouldn't divide its refresh rate.
+    private var frameLimitMismatch: (limit: Int, refreshHz: Double)? {
+        let value = settings.wrappedValue
+        guard let limit = value.frameLimit,
+            let selected = ConnectedDisplay.selection(in: model.connectedDisplays, for: value.display),
+            let refresh = model.connectedDisplays[selected.index].refreshHz,
+            !FrameLimitPolicy.backendCapApplies(limit: limit, refreshHz: refresh) else { return nil }
+        return (limit, refresh)
+    }
+
     private var unlockFooter: String {
         let value = settings.wrappedValue
-        if value.unlockFPS, let limit = value.frameLimit, limit < value.unlockTarget {
+        if value.unlockFPS, let limit = value.frameLimit, limit < value.unlockTarget, frameLimitMismatch == nil {
             return String(localized: "The frame limit is \(limit) FPS, so the game won't go above it. Set the limit to 120 or Off to play at 120 FPS.",
                 comment: "The argument is the current frame limit")
         }
@@ -350,7 +365,7 @@ struct GameSettingsSheet: View {
         let value = settings.wrappedValue
         let on = genshinFpsUnlock.wrappedValue
         return VStack(alignment: .leading, spacing: 4) {
-            if on, let limit = value.frameLimit, limit < value.unlockTarget {
+            if on, let limit = value.frameLimit, limit < value.unlockTarget, frameLimitMismatch == nil {
                 Text("The frame limit is \(limit) FPS, so the game won't go above it. Raise the limit or set it to Off.",
                     comment: "The argument is the current frame limit")
             }
