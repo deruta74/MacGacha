@@ -208,74 +208,89 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      uid = CFStringCreateWithCStringNoCopy(NULL, device, kCFStringEncodingUTF8, kCFAllocatorNull);
  
      size = sizeof(id);
-@@ -1298,6 +1256,21 @@
+@@ -732,22 +690,6 @@
+         WARN("Failed to get device ID for UID %s\n", device);
+ 
+     return id;
+-}
+-
+-static AudioDeviceID stream_output_device(const char *device, EDataFlow flow, AUDCLNT_SHAREMODE share,
+-                                          const WAVEFORMATEX *fmt, BOOL *follows_default_output)
+-{
+-    AudioDeviceID default_device;
+-
+-    /* Some games keep their old endpoint UID when rebuilding shared audio.
+-     * The optional follow driver must choose the default for these streams
+-     * even when the requested physical endpoint is no longer the default. */
+-    *follows_default_output = flow == eRender && share == AUDCLNT_SHAREMODE_SHARED
+-                              && fmt->nChannels > 0 && fmt->nChannels <= 2;
+-    if (*follows_default_output && (default_device = get_default_output()) != kAudioObjectUnknown)
+-        return default_device;
+-
+-    return dev_id_from_device(device);
+ }
+ 
+ static UINT ca_channel_layout_to_channel_mask(const AudioChannelLayout *layout)
+@@ -1298,181 +1240,22 @@
      return S_OK;
  }
  
-+#include "macgacha-spatial.h"
-+
-+/* Only producer/control calls take route_lock. CoreAudio's render thread
-+ * records slice sizes under the ring lock without querying hardware. */
-+static void ca_service_render_route(struct coreaudio_stream *stream)
-+{
-+    AudioDeviceID device;
-+
-+    if (!stream->follows_default_output && !stream->spatial_buffer) return;
-+    os_unfair_lock_lock(&stream->route_lock);
-+    device = stream->follows_default_output ? ca_follow_render_route(stream) : stream->dev_id;
-+    macgacha_spatial_refresh(stream, device);
-+    os_unfair_lock_unlock(&stream->route_lock);
-+}
-+
- static NTSTATUS unix_create_stream(void *args)
- {
-     struct create_stream_params *params = args;
-@@ -1305,6 +1278,7 @@
-     struct coreaudio_stream *stream;
-     AURenderCallbackStruct input;
-     OSStatus sc;
-+    int spatial;
-     SIZE_T size;
- 
-     params->result = S_OK;
-@@ -1316,6 +1290,12 @@
- 
-     stream->fmt = clone_format(params->fmt);
-     if(!stream->fmt){
-+        params->result = E_OUTOFMEMORY;
-+        goto end;
-+    }
-+
-+    if (!(stream->channel_gains = malloc(stream->fmt->nChannels * sizeof(float))))
-+    {
-         params->result = E_OUTOFMEMORY;
-         goto end;
-     }
-@@ -1332,6 +1312,12 @@
-     stream->share = params->share;
-     stream->dev_id = stream_output_device(params->device, stream->flow, stream->share,
-                                           stream->fmt, &stream->follows_default_output);
-+    if (macgacha_spatial_follows(stream, params->device))
-+    {
-+        AudioDeviceID device = get_default_output();
-+        stream->follows_default_output = TRUE;
-+        if (device != kAudioObjectUnknown) stream->dev_id = device;
-+    }
-     TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
-           stream->flow == eRender ? "render" : "capture", stream->share,
-           stream->fmt->nChannels, stream->dev_id, stream->follows_default_output);
-@@ -1350,40 +1336,54 @@
-     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
-         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
- 
+-static NTSTATUS unix_create_stream(void *args)
+-{
+-    struct create_stream_params *params = args;
+-    unsigned int min_period_frames, max_period_frames;
+-    struct coreaudio_stream *stream;
+-    AURenderCallbackStruct input;
+-    OSStatus sc;
+-    SIZE_T size;
+-
+-    params->result = S_OK;
+-
+-    if (!(stream = calloc(1, sizeof(*stream)))) {
+-        params->result = E_OUTOFMEMORY;
+-        return STATUS_SUCCESS;
+-    }
+-
+-    stream->fmt = clone_format(params->fmt);
+-    if(!stream->fmt){
+-        params->result = E_OUTOFMEMORY;
+-        goto end;
+-    }
+-
+-    stream->period_frames = muldiv(params->period, stream->fmt->nSamplesPerSec, 10000000);
+-    if (stream->period_frames == 0)
+-    {
+-        params->result = E_INVALIDARG;
+-        goto end;
+-    }
+-
+-    stream->flow = params->flow;
+-    stream->flags = params->flags;
+-    stream->share = params->share;
+-    stream->dev_id = stream_output_device(params->device, stream->flow, stream->share,
+-                                          stream->fmt, &stream->follows_default_output);
+-    TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
+-          stream->flow == eRender ? "render" : "capture", stream->share,
+-          stream->fmt->nChannels, stream->dev_id, stream->follows_default_output);
+-
+-    if (FAILED(params->result = get_device_period_frame_range(stream->dev_id, stream->flow,
+-                                                              &min_period_frames,
+-                                                              &max_period_frames)))
+-        goto end;
+-
+-    stream->period_frames = max(min_period_frames, min(stream->period_frames, max_period_frames));
+-    stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
+-    if (FAILED(params->result = set_device_period_frame_size(stream->dev_id, stream->flow, stream->period_frames)))
+-        goto end;
+-
+-    stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
+-    if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
+-        stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
+-
 -    if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output))){
 -        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
-+    spatial = macgacha_spatial_start(stream);
-+    if (spatial < 0)
-+    {
-+        params->result = osstatus_to_hresult(spatial);
-         goto end;
-     }
+-        goto end;
+-    }
 -
 -    params->result = ca_setup_audiounit(stream->dev_id, stream->flow, stream->share, stream->unit,
 -                                        stream->fmt, &stream->dev_desc, &stream->mixer_unit,
@@ -296,48 +311,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -    if(sc != noErr){
 -        WARN("Couldn't set callback: %x\n", (int)sc);
 -        params->result = osstatus_to_hresult(sc);
-+    if (!spatial)
-+    {
-+        if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output))){
-+            params->result = AUDCLNT_E_DEVICE_INVALIDATED;
-+            goto end;
-+        }
-+
-+        params->result = ca_setup_audiounit(stream->dev_id, stream->flow, stream->share, stream->unit,
-+                                            stream->fmt, &stream->dev_desc, &stream->mixer_unit,
-+                                            &stream->converter);
-+        if(FAILED(params->result)) goto end;
-+
-+        input.inputProcRefCon = stream;
-+        if(stream->flow == eCapture){
-+            input.inputProc = ca_capture_cb;
-+            sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
-+                                      kAudioUnitScope_Output, 1, &input, sizeof(input));
-+        }else{
-+            AudioComponentInstance input_unit = stream->mixer_unit ? stream->mixer_unit : stream->unit;
-+            input.inputProc = ca_render_cb;
-+            sc = AudioUnitSetProperty(input_unit, kAudioUnitProperty_SetRenderCallback,
-+                                      kAudioUnitScope_Input, 0, &input, sizeof(input));
-+        }
-+        if(sc != noErr){
-+            WARN("Couldn't set callback: %x\n", (int)sc);
-+            params->result = osstatus_to_hresult(sc);
-+            goto end;
-+        }
-+
-+        sc = AudioUnitInitialize(stream->unit);
-+        if(sc != noErr){
-+            WARN("Couldn't initialize: %x\n", (int)sc);
-+            params->result = osstatus_to_hresult(sc);
-+            goto end;
-+        }
-+    }
-+
-+    if (stream->follows_default_output && !ca_follow_init_ring(stream))
-+    {
-+        params->result = E_INVALIDARG;
-         goto end;
-     }
+-        goto end;
+-    }
 -
 -    sc = AudioUnitInitialize(stream->unit);
 -    if(sc != noErr){
@@ -346,30 +321,115 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -        goto end;
 -    }
 -
-     size = stream->bufsize_frames * stream->fmt->nBlockAlign;
-     if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
-                                &size, MEM_COMMIT, PAGE_READWRITE)){
-@@ -1454,7 +1454,11 @@
- end:
-     if(FAILED(params->result)){
-         if(stream->converter) AudioConverterDispose(stream->converter);
-+        if (stream->listening_for_device)
-+            AudioUnitRemovePropertyListenerWithUserData(stream->unit, kAudioOutputUnitProperty_CurrentDevice,
-+                                                        ca_follow_device_changed, stream);
-         if(stream->unit) AudioComponentInstanceDispose(stream->unit);
-+        macgacha_spatial_dispose(stream);
-         if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
-         free(stream->resamp_buffer);
-         free(stream->wrap_buffer);
-@@ -1464,6 +1468,7 @@
-             NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
-                                 &size, MEM_RELEASE);
-         }
-+        free(stream->channel_gains);
-         free(stream->fmt);
-         free(stream);
-     } else {
-@@ -1488,9 +1493,13 @@
+-    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
+-    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
+-                               &size, MEM_COMMIT, PAGE_READWRITE)){
+-        params->result = E_OUTOFMEMORY;
+-        goto end;
+-    }
+-    silence_buffer(stream, stream->local_buffer, stream->bufsize_frames);
+-
+-    if(stream->flow == eCapture){
+-        UInt32 max_frames, converter_input_bytes, converter_input_frames, property_size;
+-
+-        property_size = sizeof(max_frames);
+-        sc = AudioUnitGetProperty(stream->unit, kAudioUnitProperty_MaximumFramesPerSlice,
+-                                  kAudioUnitScope_Global, 0, &max_frames, &property_size);
+-        if(sc != noErr){
+-            WARN("Couldn't get maximum frames per slice: %x\n", (int)sc);
+-            params->result = osstatus_to_hresult(sc);
+-            goto end;
+-        }
+-
+-        if(!stream->fmt->nBlockAlign || stream->period_frames > UINT_MAX / stream->fmt->nBlockAlign){
+-            params->result = E_OUTOFMEMORY;
+-            goto end;
+-        }
+-
+-        converter_input_bytes = stream->period_frames * stream->fmt->nBlockAlign;
+-        property_size = sizeof(converter_input_bytes);
+-        sc = AudioConverterGetProperty(stream->converter, kAudioConverterPropertyCalculateInputBufferSize,
+-                                       &property_size, &converter_input_bytes);
+-        if(sc != noErr){
+-            WARN("Couldn't get converter input buffer size: %x\n", (int)sc);
+-            params->result = osstatus_to_hresult(sc);
+-            goto end;
+-        }
+-        converter_input_frames = converter_input_bytes / stream->fmt->nBlockAlign +
+-                                 !!(converter_input_bytes % stream->fmt->nBlockAlign);
+-
+-        stream->cap_bufsize_frames = muldiv(params->duration, stream->dev_desc.mSampleRate, 10000000);
+-        stream->cap_bufsize_frames = max(stream->cap_bufsize_frames, max_frames);
+-        stream->cap_bufsize_frames = max(stream->cap_bufsize_frames, converter_input_frames);
+-
+-        if(!stream->cap_bufsize_frames ||
+-           stream->cap_bufsize_frames > UINT_MAX / stream->fmt->nBlockAlign){
+-            params->result = E_OUTOFMEMORY;
+-            goto end;
+-        }
+-
+-        stream->cap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
+-        stream->wrap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
+-        stream->resamp_buffer = malloc(stream->period_frames * stream->fmt->nBlockAlign);
+-        if(!stream->cap_buffer || !stream->wrap_buffer || !stream->resamp_buffer){
+-            params->result = E_OUTOFMEMORY;
+-            goto end;
+-        }
+-    }
+-
+-    /* we play audio continuously because AudioOutputUnitStart sometimes takes
+-     * a while to return */
+-    sc = AudioOutputUnitStart(stream->unit);
+-    if(sc != noErr){
+-        WARN("Unit failed to start: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
+-    params->result = S_OK;
+-
+-end:
+-    if(FAILED(params->result)){
+-        if(stream->converter) AudioConverterDispose(stream->converter);
+-        if(stream->unit) AudioComponentInstanceDispose(stream->unit);
+-        if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
+-        free(stream->resamp_buffer);
+-        free(stream->wrap_buffer);
+-        free(stream->cap_buffer);
+-        if(stream->local_buffer){
+-            size = 0;
+-            NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
+-                                &size, MEM_RELEASE);
+-        }
+-        free(stream->fmt);
+-        free(stream);
+-    } else {
+-        *params->channel_count = params->fmt->nChannels;
+-        *params->stream = (stream_handle)(UINT_PTR)stream;
+-    }
+-
+-    return STATUS_SUCCESS;
+-}
++#include "macgacha-spatial.h"
++
++/* Only producer/control calls take route_lock. CoreAudio's render thread
++ * records slice sizes under the ring lock without querying hardware. */
++static void ca_service_render_route(struct coreaudio_stream *stream)
++{
++    AudioDeviceID device;
++
++    if (!stream->follows_default_output && !stream->spatial_buffer) return;
++    os_unfair_lock_lock(&stream->route_lock);
++    device = stream->follows_default_output ? ca_follow_render_route(stream) : stream->dev_id;
++    macgacha_spatial_refresh(stream, device);
++    os_unfair_lock_unlock(&stream->route_lock);
++}
++
++#include "macgacha-stream.h"
+ 
+ static NTSTATUS unix_release_stream( void *args )
+ {
+@@ -1488,9 +1271,13 @@
  
      if(stream->unit){
          AudioOutputUnitStop(stream->unit);
@@ -383,7 +443,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
      if(stream->converter) AudioConverterDispose(stream->converter);
      free(stream->resamp_buffer);
-@@ -1506,6 +1515,7 @@
+@@ -1506,6 +1293,7 @@
          NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer,
                              &size, MEM_RELEASE);
      }
@@ -391,7 +451,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      free(stream->fmt);
      free(stream);
      params->result = S_OK;
-@@ -1537,6 +1547,12 @@
+@@ -1537,34 +1325,13 @@
  
      params->fmt->Samples.wValidBitsPerSample = params->fmt->Format.wBitsPerSample;
      params->fmt->Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
@@ -402,9 +462,37 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +            macgacha_surround_mix_format(params->fmt, channels);
 +    }
      params->result = S_OK;
+-    return STATUS_SUCCESS;
+-}
+-
+-static NTSTATUS unix_is_format_supported(void *args)
+-{
+-    struct is_format_supported_params *params = args;
+-    AudioStreamBasicDescription dev_desc;
+-    AudioConverterRef converter;
+-    AudioComponentInstance unit, mixer_unit = NULL;
+-    BOOL follows_default_output;
+-    const AudioDeviceID dev_id = stream_output_device(params->device, params->flow, params->share,
+-                                                       params->fmt_in, &follows_default_output);
+-
+-    unit = get_audiounit(params->flow, dev_id, follows_default_output);
+-    if (!unit)
+-    {
+-        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
+-        return STATUS_SUCCESS;
+-    }
+-
+-    converter = NULL;
+-    params->result = ca_setup_audiounit(dev_id, params->flow, params->share, unit, params->fmt_in,
+-                                        &dev_desc, &mixer_unit, &converter);
+-    AudioComponentInstanceDispose(unit);
+-    if(mixer_unit) AudioComponentInstanceDispose(mixer_unit);
+-    if(converter) AudioConverterDispose(converter);
+-
      return STATUS_SUCCESS;
  }
-@@ -1679,6 +1695,7 @@
+ 
+@@ -1679,6 +1446,7 @@
              break;
          }
  
@@ -412,7 +500,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          ca_wrap_buffer(stream->local_buffer,
                         stream->wri_offs_frames * stream->fmt->nBlockAlign,
                         stream->bufsize_frames * stream->fmt->nBlockAlign,
-@@ -1695,124 +1712,46 @@
+@@ -1695,124 +1463,46 @@
      }
  }
  
@@ -556,7 +644,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1843,29 +1782,7 @@
+@@ -1843,29 +1533,7 @@
      }
  }
  
@@ -587,10 +675,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static NTSTATUS unix_stop(void *args)
  {
-@@ -1914,107 +1831,6 @@
-     return STATUS_SUCCESS;
- }
+@@ -1911,107 +1579,6 @@
+     }
  
+     os_unfair_lock_unlock(&stream->lock);
+-    return STATUS_SUCCESS;
+-}
+-
 -static NTSTATUS unix_get_render_buffer(void *args)
 -{
 -    struct get_render_buffer_params *params = args;
@@ -689,13 +780,10 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -
 -    os_unfair_lock_unlock(&stream->lock);
 -
--    return STATUS_SUCCESS;
--}
--
- static NTSTATUS unix_get_capture_buffer(void *args)
- {
-     struct get_capture_buffer_params *params = args;
-@@ -2219,6 +2035,20 @@
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -2219,6 +1786,20 @@
      struct get_prop_value_params *params = args;
      const PROPERTYKEY *prop = params->prop;
  
@@ -716,7 +804,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(IsEqualPropertyKey(*prop, DEVPKEY_Device_InstanceId)){
          DWORD vid = 0, pid = 0;
  
-@@ -2246,40 +2076,6 @@
+@@ -2246,40 +1827,6 @@
      }
  
      params->result = E_NOTIMPL;
@@ -853,7 +941,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-spatial.h
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,505 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha surround audio — https://github.com/deruta74/MacGacha */
 +/* Unix-only. Included after Wine's stream, format and render helpers. */
@@ -1024,10 +1112,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    }
 +}
 +
-+static AudioStreamBasicDescription macgacha_spatial_format(struct coreaudio_stream *stream, UInt32 channels)
++static AudioStreamBasicDescription macgacha_spatial_format(AudioStreamBasicDescription fmt, UInt32 channels)
 +{
-+    AudioStreamBasicDescription fmt = stream->dev_desc;
-+
 +    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
 +    fmt.mBytesPerFrame = fmt.mBytesPerPacket = sizeof(float);
 +    fmt.mChannelsPerFrame = channels;
@@ -1040,7 +1126,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        kAudioUnitManufacturer_Apple, 0, 0};
 +    AudioComponent component = AudioComponentFindNext(NULL, &desc);
 +    AudioUnit mixer = NULL;
-+    AudioStreamBasicDescription input = macgacha_spatial_format(stream, 8), output = macgacha_spatial_format(stream, 2);
++    AudioStreamBasicDescription input = macgacha_spatial_format(stream->dev_desc, 8), output = macgacha_spatial_format(stream->dev_desc, 2);
 +    AudioChannelLayout layout = {0};
 +    AURenderCallbackStruct callback = {macgacha_spatial_pull, stream};
 +    UInt32 value;
@@ -1248,10 +1334,10 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        time.mSampleTime += frames;
 +    }
 +
-+    /* The mixer may have a tail even if its input is muted. */
++    /* A running output unit can emit a mixer tail after Stop or master mute. */
 +    os_unfair_lock_lock(&stream->lock);
 +    stream->spatial_busy_mixer = NULL;
-+    if (stream->stream_muted)
++    if (!stream->playing || stream->stream_muted)
 +    {
 +        for (i = 0; i < 2; ++i) memset(data->mBuffers[i].mData, 0, nframes * sizeof(float));
 +        silent = TRUE;
@@ -1263,54 +1349,83 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return noErr;
 +}
 +
-+static BOOL macgacha_spatial_follows(struct coreaudio_stream *stream, const char *endpoint)
++static BOOL macgacha_spatial_follows(EDataFlow flow, AUDCLNT_SHAREMODE share, AudioDeviceID device,
++                                     const WAVEFORMATEX *fmt, const char *endpoint)
 +{
 +    UInt32 channels;
 +
-+    if (!macgacha_surround_enabled() || stream->flow != eRender || stream->share != AUDCLNT_SHAREMODE_SHARED ||
-+        stream->fmt->nChannels <= 2) return FALSE;
++    if (!macgacha_surround_enabled() || flow != eRender || share != AUDCLNT_SHAREMODE_SHARED ||
++        fmt->nChannels <= 2) return FALSE;
 +    /* Once the virtual format has been offered, a switch before Initialize
 +     * must not turn the negotiated virtual stream into a discrete stream. */
 +    return macgacha_surround_device(endpoint) != endpoint ||
-+           (stream->dev_id == get_default_output() &&
-+            !macgacha_surround_device_channels(stream->dev_id, &channels) &&
-+            macgacha_surround_spatial_candidate(1, channels, stream->fmt->nChannels));
++           (device == get_default_output() &&
++            !macgacha_surround_device_channels(device, &channels) &&
++            macgacha_surround_spatial_candidate(1, channels, fmt->nChannels));
++}
++
++/* FALSE selects Wine's ordinary setup, TRUE selects the spatial bridge,
++ * and a negative Audio Unit status rejects the request on both API paths. */
++static int macgacha_spatial_input(EDataFlow flow, AUDCLNT_SHAREMODE share, AudioDeviceID device,
++                                  BOOL follows, const WAVEFORMATEX *fmt, AudioStreamBasicDescription *input)
++{
++    UInt32 device_channels;
++    OSStatus status;
++
++    if (!macgacha_surround_enabled() || flow != eRender || fmt->nChannels <= 2)
++        return FALSE;
++    if (!follows)
++    {
++        status = macgacha_surround_device_channels(device, &device_channels);
++        if (status) return status < 0 ? status : kAudioUnitErr_FailedInitialization;
++        if (!macgacha_surround_spatial_candidate(1, device_channels, fmt->nChannels))
++            return FALSE;
++        if (share == AUDCLNT_SHAREMODE_SHARED && device != get_default_output())
++            return kAudioUnitErr_FailedInitialization;
++    }
++    /* Reject unsupported virtual formats instead of silently dropping channels. */
++    if (fmt->wFormatTag != WAVE_FORMAT_EXTENSIBLE || fmt->cbSize < 22 ||
++        fmt->nChannels != 8 || ((const WAVEFORMATEXTENSIBLE *)fmt)->dwChannelMask != 0x63f ||
++        FAILED(ca_get_audiodesc(input, fmt)) || input->mFormatID != kAudioFormatLinearPCM ||
++        !(input->mFormatFlags & kAudioFormatFlagIsFloat) || input->mBitsPerChannel != 32 ||
++        input->mBytesPerFrame != 8 * sizeof(float) || input->mBytesPerPacket != 8 * sizeof(float) ||
++        input->mFramesPerPacket != 1 || (input->mFormatFlags & kAudioFormatFlagIsNonInterleaved))
++        return kAudioUnitErr_FormatNotSupported;
++
++    return TRUE;
++}
++
++/* Probe and Initialize must negotiate the same stereo bridge with the unit. */
++static OSStatus macgacha_spatial_output(AudioUnit unit, AudioStreamBasicDescription input, BOOL follows)
++{
++    AudioStreamBasicDescription output = macgacha_spatial_format(input, 2);
++    AudioChannelLayout layout = {0};
++    OSStatus status;
++
++    status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input,
++                                  0, &output, sizeof(output));
++    if (status) return status;
++    layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
++    status = AudioUnitSetProperty(unit, kAudioUnitProperty_AudioChannelLayout, kAudioUnitScope_Input,
++                                 0, &layout, sizeof(layout));
++    /* DefaultOutput may use its explicit stereo format without a writable layout. */
++    return follows ? noErr : status;
 +}
 +
 +static int macgacha_spatial_start(struct coreaudio_stream *stream)
 +{
-+    AudioStreamBasicDescription input = {0}, output;
-+    AudioChannelLayout layout = {0};
++    AudioStreamBasicDescription input = {0};
 +    AURenderCallbackStruct callback = {macgacha_spatial_render, stream};
-+    UInt32 device_channels = 0;
 +    OSStatus status;
 +    const char *stage = "output";
 +
-+    if (!macgacha_surround_enabled() || stream->flow != eRender || stream->fmt->nChannels <= 2)
-+        return FALSE;
-+    if (!stream->follows_default_output)
-+    {
-+        status = macgacha_surround_device_channels(stream->dev_id, &device_channels);
-+        if (status) return status < 0 ? status : kAudioUnitErr_FailedInitialization;
-+        if (!macgacha_surround_spatial_candidate(1, device_channels, stream->fmt->nChannels))
-+            return FALSE;
-+        if (stream->share == AUDCLNT_SHAREMODE_SHARED && stream->dev_id != get_default_output())
-+            return kAudioUnitErr_FailedInitialization;
-+    }
-+    /* Reject unsupported virtual formats instead of silently dropping channels. */
-+    if (stream->fmt->wFormatTag != WAVE_FORMAT_EXTENSIBLE || stream->fmt->cbSize < 22 ||
-+        stream->fmt->nChannels != 8 || ((WAVEFORMATEXTENSIBLE *)stream->fmt)->dwChannelMask != 0x63f ||
-+        FAILED(ca_get_audiodesc(&input, stream->fmt)) || input.mFormatID != kAudioFormatLinearPCM ||
-+        !(input.mFormatFlags & kAudioFormatFlagIsFloat) || input.mBitsPerChannel != 32 ||
-+        input.mBytesPerFrame != 8 * sizeof(float) || input.mBytesPerPacket != 8 * sizeof(float) ||
-+        input.mFramesPerPacket != 1 || (input.mFormatFlags & kAudioFormatFlagIsNonInterleaved))
-+        return kAudioUnitErr_FormatNotSupported;
++    int spatial = macgacha_spatial_input(stream->flow, stream->share, stream->dev_id,
++                                        stream->follows_default_output, stream->fmt, &input);
++    if (spatial != TRUE) return spatial;
 +
 +    if (!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output)))
 +        return kAudioUnitErr_FailedInitialization;
 +    stream->dev_desc = input; /* Wine's ring always retains the unchanged interleaved 7.1 format. */
-+    output = macgacha_spatial_format(stream, 2);
-+    layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
 +    /* A new device/SRC can ask for more frames without recreating this graph.
 +     * Reserve bounded conversion scratch once, off the real-time thread. */
 +    stream->spatial_frames = CA_FOLLOW_MAX_FRAMES;
@@ -1319,13 +1434,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    if (!(stream->spatial_buffer = malloc(stream->spatial_frames * 8 * sizeof(float)))) goto failed;
 +
 +#define MACGACHA_AU_STEP(label, expression) do { stage = label; status = (expression); if (status) goto failed; } while (0)
-+    MACGACHA_AU_STEP("output-format", AudioUnitSetProperty(stream->unit, kAudioUnitProperty_StreamFormat,
-+        kAudioUnitScope_Input, 0, &output, sizeof(output)));
-+    /* DefaultOutput already has an explicit two-channel input format.
-+     * Some units do not implement a writable layout property. */
-+    status = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_AudioChannelLayout,
-+                                  kAudioUnitScope_Input, 0, &layout, sizeof(layout));
-+    if (status && !stream->follows_default_output) { stage = "output-layout"; goto failed; }
++    MACGACHA_AU_STEP("output-format", macgacha_spatial_output(stream->unit, input, stream->follows_default_output));
 +    MACGACHA_AU_STEP("output-callback", AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
 +        kAudioUnitScope_Input, 0, &callback, sizeof(callback)));
 +    MACGACHA_AU_STEP("initialize-output", AudioUnitInitialize(stream->unit));
@@ -1909,6 +2018,299 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    }
 +
 +    os_unfair_lock_unlock(&stream->lock);
++
++    return STATUS_SUCCESS;
++}
++
++#endif
+--- /dev/null
++++ b/dlls/winecoreaudio.drv/macgacha-stream.h
+@@ -0,0 +1,290 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
++#ifndef MACGACHA_STREAM_H
++#define MACGACHA_STREAM_H
++
++static AudioDeviceID stream_output_device(const char *device, EDataFlow flow, AUDCLNT_SHAREMODE share,
++                                          const WAVEFORMATEX *fmt, BOOL *follows_default_output)
++{
++    AudioDeviceID default_device, physical;
++
++    /* Some games keep their old endpoint UID when rebuilding shared audio.
++     * The optional follow driver must choose the default for these streams
++     * even when the requested physical endpoint is no longer the default. */
++    *follows_default_output = flow == eRender && share == AUDCLNT_SHAREMODE_SHARED
++                              && fmt->nChannels > 0 && fmt->nChannels <= 2;
++    if (*follows_default_output && (default_device = get_default_output()) != kAudioObjectUnknown)
++        return default_device;
++
++    physical = dev_id_from_device(device);
++    if (macgacha_spatial_follows(flow, share, physical, fmt, device))
++    {
++        default_device = get_default_output();
++        *follows_default_output = TRUE;
++        if (default_device != kAudioObjectUnknown) return default_device;
++    }
++    return physical;
++}
++
++static HRESULT macgacha_spatial_result(OSStatus status)
++{
++    if (!status) return S_OK;
++    if (status == kAudioUnitErr_FormatNotSupported) return AUDCLNT_E_UNSUPPORTED_FORMAT;
++    return osstatus_to_hresult(status);
++}
++
++static NTSTATUS unix_is_format_supported(void *args)
++{
++    struct is_format_supported_params *params = args;
++    AudioStreamBasicDescription dev_desc;
++    AudioConverterRef converter;
++    AudioComponentInstance unit, mixer_unit = NULL;
++    BOOL follows_default_output;
++    const AudioDeviceID dev_id = stream_output_device(params->device, params->flow, params->share,
++                                                       params->fmt_in, &follows_default_output);
++
++    int spatial;
++
++    if (dev_id == kAudioObjectUnknown)
++    {
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    spatial = macgacha_spatial_input(params->flow, params->share, dev_id, follows_default_output,
++                                     params->fmt_in, &dev_desc);
++    if (spatial < 0)
++    {
++        params->result = macgacha_spatial_result(spatial);
++        return STATUS_SUCCESS;
++    }
++    unit = get_audiounit(params->flow, dev_id, follows_default_output);
++    if (!unit)
++    {
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++
++    converter = NULL;
++    if (spatial)
++    {
++        OSStatus status = macgacha_spatial_output(unit, dev_desc, follows_default_output);
++        params->result = macgacha_spatial_result(status);
++    }
++    else
++        params->result = ca_setup_audiounit(dev_id, params->flow, params->share, unit, params->fmt_in,
++                                            &dev_desc, &mixer_unit, &converter);
++    AudioComponentInstanceDispose(unit);
++    if(mixer_unit) AudioComponentInstanceDispose(mixer_unit);
++    if(converter) AudioConverterDispose(converter);
++
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS unix_create_stream(void *args)
++{
++    struct create_stream_params *params = args;
++    unsigned int min_period_frames, max_period_frames;
++    struct coreaudio_stream *stream;
++    AURenderCallbackStruct input;
++    OSStatus sc;
++    int spatial;
++    SIZE_T size;
++
++    params->result = S_OK;
++
++    if (!(stream = calloc(1, sizeof(*stream)))) {
++        params->result = E_OUTOFMEMORY;
++        return STATUS_SUCCESS;
++    }
++
++    if (params->fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && params->fmt->cbSize < 22)
++    {
++        params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
++        goto end;
++    }
++    stream->fmt = clone_format(params->fmt);
++    if(!stream->fmt){
++        params->result = E_OUTOFMEMORY;
++        goto end;
++    }
++
++    if (!(stream->channel_gains = malloc(stream->fmt->nChannels * sizeof(float))))
++    {
++        params->result = E_OUTOFMEMORY;
++        goto end;
++    }
++
++    stream->period_frames = muldiv(params->period, stream->fmt->nSamplesPerSec, 10000000);
++    if (stream->period_frames == 0)
++    {
++        params->result = E_INVALIDARG;
++        goto end;
++    }
++
++    stream->flow = params->flow;
++    stream->flags = params->flags;
++    stream->share = params->share;
++    stream->dev_id = stream_output_device(params->device, stream->flow, stream->share,
++                                          stream->fmt, &stream->follows_default_output);
++    TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
++          stream->flow == eRender ? "render" : "capture", stream->share,
++          stream->fmt->nChannels, stream->dev_id, stream->follows_default_output);
++
++    if (FAILED(params->result = get_device_period_frame_range(stream->dev_id, stream->flow,
++                                                              &min_period_frames,
++                                                              &max_period_frames)))
++        goto end;
++
++    stream->period_frames = max(min_period_frames, min(stream->period_frames, max_period_frames));
++    stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
++    if (FAILED(params->result = set_device_period_frame_size(stream->dev_id, stream->flow, stream->period_frames)))
++        goto end;
++
++    stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
++    if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
++        stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
++
++    spatial = macgacha_spatial_start(stream);
++    if (spatial < 0)
++    {
++        params->result = macgacha_spatial_result(spatial);
++        goto end;
++    }
++    if (!spatial)
++    {
++        if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output))){
++            params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++            goto end;
++        }
++
++        params->result = ca_setup_audiounit(stream->dev_id, stream->flow, stream->share, stream->unit,
++                                            stream->fmt, &stream->dev_desc, &stream->mixer_unit,
++                                            &stream->converter);
++        if(FAILED(params->result)) goto end;
++
++        input.inputProcRefCon = stream;
++        if(stream->flow == eCapture){
++            input.inputProc = ca_capture_cb;
++            sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
++                                      kAudioUnitScope_Output, 1, &input, sizeof(input));
++        }else{
++            AudioComponentInstance input_unit = stream->mixer_unit ? stream->mixer_unit : stream->unit;
++            input.inputProc = ca_render_cb;
++            sc = AudioUnitSetProperty(input_unit, kAudioUnitProperty_SetRenderCallback,
++                                      kAudioUnitScope_Input, 0, &input, sizeof(input));
++        }
++        if(sc != noErr){
++            WARN("Couldn't set callback: %x\n", (int)sc);
++            params->result = osstatus_to_hresult(sc);
++            goto end;
++        }
++
++        sc = AudioUnitInitialize(stream->unit);
++        if(sc != noErr){
++            WARN("Couldn't initialize: %x\n", (int)sc);
++            params->result = osstatus_to_hresult(sc);
++            goto end;
++        }
++    }
++
++    if (stream->follows_default_output && !ca_follow_init_ring(stream))
++    {
++        params->result = E_INVALIDARG;
++        goto end;
++    }
++    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
++    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
++                               &size, MEM_COMMIT, PAGE_READWRITE)){
++        params->result = E_OUTOFMEMORY;
++        goto end;
++    }
++    silence_buffer(stream, stream->local_buffer, stream->bufsize_frames);
++
++    if(stream->flow == eCapture){
++        UInt32 max_frames, converter_input_bytes, converter_input_frames, property_size;
++
++        property_size = sizeof(max_frames);
++        sc = AudioUnitGetProperty(stream->unit, kAudioUnitProperty_MaximumFramesPerSlice,
++                                  kAudioUnitScope_Global, 0, &max_frames, &property_size);
++        if(sc != noErr){
++            WARN("Couldn't get maximum frames per slice: %x\n", (int)sc);
++            params->result = osstatus_to_hresult(sc);
++            goto end;
++        }
++
++        if(!stream->fmt->nBlockAlign || stream->period_frames > UINT_MAX / stream->fmt->nBlockAlign){
++            params->result = E_OUTOFMEMORY;
++            goto end;
++        }
++
++        converter_input_bytes = stream->period_frames * stream->fmt->nBlockAlign;
++        property_size = sizeof(converter_input_bytes);
++        sc = AudioConverterGetProperty(stream->converter, kAudioConverterPropertyCalculateInputBufferSize,
++                                       &property_size, &converter_input_bytes);
++        if(sc != noErr){
++            WARN("Couldn't get converter input buffer size: %x\n", (int)sc);
++            params->result = osstatus_to_hresult(sc);
++            goto end;
++        }
++        converter_input_frames = converter_input_bytes / stream->fmt->nBlockAlign +
++                                 !!(converter_input_bytes % stream->fmt->nBlockAlign);
++
++        stream->cap_bufsize_frames = muldiv(params->duration, stream->dev_desc.mSampleRate, 10000000);
++        stream->cap_bufsize_frames = max(stream->cap_bufsize_frames, max_frames);
++        stream->cap_bufsize_frames = max(stream->cap_bufsize_frames, converter_input_frames);
++
++        if(!stream->cap_bufsize_frames ||
++           stream->cap_bufsize_frames > UINT_MAX / stream->fmt->nBlockAlign){
++            params->result = E_OUTOFMEMORY;
++            goto end;
++        }
++
++        stream->cap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
++        stream->wrap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
++        stream->resamp_buffer = malloc(stream->period_frames * stream->fmt->nBlockAlign);
++        if(!stream->cap_buffer || !stream->wrap_buffer || !stream->resamp_buffer){
++            params->result = E_OUTOFMEMORY;
++            goto end;
++        }
++    }
++
++    /* we play audio continuously because AudioOutputUnitStart sometimes takes
++     * a while to return */
++    sc = AudioOutputUnitStart(stream->unit);
++    if(sc != noErr){
++        WARN("Unit failed to start: %x\n", (int)sc);
++        params->result = osstatus_to_hresult(sc);
++        goto end;
++    }
++
++    params->result = S_OK;
++
++end:
++    if(FAILED(params->result)){
++        if(stream->converter) AudioConverterDispose(stream->converter);
++        if (stream->listening_for_device)
++            AudioUnitRemovePropertyListenerWithUserData(stream->unit, kAudioOutputUnitProperty_CurrentDevice,
++                                                        ca_follow_device_changed, stream);
++        if(stream->unit) AudioComponentInstanceDispose(stream->unit);
++        macgacha_spatial_dispose(stream);
++        if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
++        free(stream->resamp_buffer);
++        free(stream->wrap_buffer);
++        free(stream->cap_buffer);
++        if(stream->local_buffer){
++            size = 0;
++            NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
++                                &size, MEM_RELEASE);
++        }
++        free(stream->channel_gains);
++        free(stream->fmt);
++        free(stream);
++    } else {
++        *params->channel_count = params->fmt->nChannels;
++        *params->stream = (stream_handle)(UINT_PTR)stream;
++    }
 +
 +    return STATUS_SUCCESS;
 +}

@@ -49,7 +49,10 @@ ring reserves the negotiated capacity plus 65,536 **client-rate** frames,
 the largest converted device estimate accepted. Ring addresses and size
 stay stable through output switches and outstanding buffer loans.
 
-An oversized pull consumes the available PCM and fills the shortfall with
+A spatial pull above 65,536 client frames returns
+`kAudioUnitErr_TooManyFramesToProcess` before reading PCM or recording
+the pull. Padding stays unchanged. Within that bound, a pull larger
+than the client capacity consumes the available PCM and fills the shortfall with
 silence. The render path records its size and the output unit's last
 notified device ID. Producer service emits a Wine warning outside the
 render callback. The tag is unknown if the unit cannot supply its ID,
@@ -59,16 +62,18 @@ callback accesses only stream state to capture the observation.
 A 4,800-frame queue feeding repeated 8,192-frame pulls can still underrun
 by 3,392 frames per full pull. TN2321 documents a global-scope AUHAL
 setter for the device I/O buffer size. The macOS 27 SDK describes the
-property on the AudioDevice and gives its legal range. Neither reference
-guarantees isolation from other apps, so this component leaves the
-device buffer setting alone. MaximumFramesPerSlice declares processing
+property on the AudioDevice and gives its legal range. Rev 2 adds no
+device buffer-size write during a handoff. Stream creation retains Wine’s existing period write to
+`kAudioDevicePropertyBufferFrameSize` on the selected device. If the
+write fails, initialization fails. MaximumFramesPerSlice declares processing
 capacity. Lowering it in isolation can produce TooManyFramesToProcess.
 [Apple TN2321](https://developer.apple.com/library/archive/technotes/tn2321/_index.html)
 
 Master, session-channel and stream-channel gains are applied to the
 stream samples before spatial rendering, downmix or the stock mixer.
 Capture gain is applied after resampling. No gain is written to a
-physical device. A master mute also suppresses any spatial mixer tail.
+physical device. Both master mute and Stop silence the final spatial
+output, including any mixer tail.
 The render callback does not allocate.
 The follow path reads device and stream latency from a single
 device snapshot and converts their sum with that device's nominal rate, not
@@ -97,14 +102,16 @@ MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-2.zip` | 275,359 | `36c0017febdc8569dbc0ff14d5f9f537d0dcf800c46de392aa9d6ae3d9ca8bba` |
-| `x86_64-unix/winecoreaudio.so` | 112,368 | `3083b6b1c5cb6e4c2915ac4a860e11abe340e44f806d58415bd8625545987161` |
+| `surround-audio-wine-11.22-2.zip` | 279,887 | `ee619735c64617011b9eface53b8f768bde11d9bcc8d481665ab48c9f114fc41` |
+| `x86_64-unix/winecoreaudio.so` | 112,496 | `73a8411f85a33bf5b13320365a3146611abf43ac142cfee101cdee2ff76da0e0` |
 
-The ZIP expands to 1,043,278 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,065,876 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 2 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
 input bytes and synthetic dyld loading. The fake-AudioUnit harness covers
+IsFormatSupported and Initialize after removal of a saved virtual
+endpoint’s original device, stopped mixer tails, the spatial pull cutoff,
 live route transitions, cached capacity, observed same-ID pulls,
 WinMM-style queue depth, Unix pre-start padding and drain, mixer
 lease/retry, stream-only gain and latency without opening devices.

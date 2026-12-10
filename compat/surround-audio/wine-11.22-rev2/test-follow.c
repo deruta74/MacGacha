@@ -2,6 +2,7 @@
 /* MacGacha — https://github.com/deruta74/MacGacha */
 /* Fake CoreAudio. No audio frameworks are linked and no device is opened. */
 #include <AudioUnit/AudioUnit.h>
+#include <AudioToolbox/AudioConverter.h>
 #include <CoreAudio/CoreAudio.h>
 #include <os/lock.h>
 #include <assert.h>
@@ -22,6 +23,7 @@ enum { S_OK, E_FAIL = -1, E_OUTOFMEMORY = -2 };
 #define WARN(...) do { if (0) fprintf(stderr, __VA_ARGS__); } while (0)
 static HRESULT osstatus_to_hresult(OSStatus status) { return E_FAIL; }
 typedef int EDataFlow;
+typedef int AUDCLNT_SHAREMODE;
 typedef int64_t REFERENCE_TIME;
 enum { eRender, eCapture, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_SHAREMODE_EXCLUSIVE };
 enum { MEM_COMMIT, PAGE_READWRITE, MEM_RELEASE };
@@ -47,6 +49,10 @@ struct coreaudio_stream {
     os_unfair_lock lock;
     AudioUnit unit, mixer_unit, spatial_mixer, spatial_busy_mixer, spatial_mixers[3];
     AudioDeviceID dev_id, spatial_device;
+    unsigned period_frames, cap_bufsize_frames;
+    REFERENCE_TIME period;
+    BYTE *cap_buffer, *wrap_buffer, *resamp_buffer;
+    AudioConverterRef converter;
     UInt32 spatial_device_channels, spatial_type, spatial_pulled, spatial_pull_limit;
     uint64_t spatial_probe_at, spatial_retry_at[3];
     UInt32 spatial_failed_slots, spatial_mixer_slot, spatial_retries[3];
@@ -123,6 +129,7 @@ static uint64_t fake_now;
 static unsigned topology_queries[4], live_units, tracking_enables, fake_mixer_renders;
 static int fail_mixer, fail_current_property, fail_rate, fail_after_first_pull;
 static unsigned physical_property_writes;
+static BOOL reject_output_format;
 static OSStatus __attribute__((unused)) fake_set_device_property(AudioObjectID id,
         const AudioObjectPropertyAddress *property, UInt32 qualifier_size, const void *qualifier,
         UInt32 size, const void *data)
@@ -245,6 +252,7 @@ static OSStatus fake_dispose(AudioUnit unit)
 static AudioUnit get_audiounit(EDataFlow flow, AudioDeviceID device, BOOL follows)
 {
     AudioUnit unit;
+    if (!device && !follows) return NULL;
     OSType subtype = follows ? kAudioUnitSubType_DefaultOutput : kAudioUnitSubType_HALOutput;
     assert(!fake_new((AudioComponent)(uintptr_t)subtype, &unit));
     if (!follows) ((struct fake_unit *)unit)->pinned = device;
@@ -266,6 +274,8 @@ static OSStatus fake_set(AudioUnit unit, AudioUnitPropertyID property, AudioUnit
     }
     if (property == kAudioUnitProperty_StreamFormat)
     {
+        if (reject_output_format && u->subtype == kAudioUnitSubType_DefaultOutput)
+            return kAudioUnitErr_FormatNotSupported;
         const AudioStreamBasicDescription *f = data;
         assert(f->mChannelsPerFrame == (u->subtype == kAudioUnitSubType_SpatialMixer &&
                                        scope == kAudioUnitScope_Input ? 8 : 2));
@@ -449,6 +459,114 @@ static void release_ring(struct coreaudio_stream *stream)
     free(stream->channel_gains);
     assert(!allocations);
 }
+/* Compile the driver's two stream entry points against a removable UID and
+ * fake device operations. No CoreAudio frameworks or Wine runtime are linked. */
+typedef uintptr_t stream_handle, UINT_PTR;
+enum { E_INVALIDARG = -8, AUDCLNT_E_DEVICE_INVALIDATED = -9, AUDCLNT_E_UNSUPPORTED_FORMAT = -10 };
+struct is_format_supported_params {
+    const char *device;
+    EDataFlow flow;
+    AUDCLNT_SHAREMODE share;
+    const WAVEFORMATEX *fmt_in;
+    HRESULT result;
+};
+struct create_stream_params {
+    const char *device;
+    EDataFlow flow;
+    AUDCLNT_SHAREMODE share;
+    unsigned flags;
+    REFERENCE_TIME duration, period;
+    const WAVEFORMATEX *fmt;
+    unsigned *channel_count;
+    stream_handle *stream;
+    HRESULT result;
+};
+static AudioDeviceID saved_headphones;
+static AudioDeviceID dev_id_from_device(const char *uid)
+{
+    return !strcmp(macgacha_surround_device(uid), "headphones") ? saved_headphones : kAudioObjectUnknown;
+}
+static WAVEFORMATEX *clone_format(const WAVEFORMATEX *fmt)
+{
+    size_t size = fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE ? sizeof(WAVEFORMATEXTENSIBLE) : sizeof(*fmt);
+    WAVEFORMATEX *copy = malloc(size);
+    assert(copy);
+    memcpy(copy, fmt, size);
+    copy->cbSize = size - sizeof(*fmt);
+    return copy;
+}
+static HRESULT get_device_period_frame_range(AudioDeviceID device, EDataFlow flow, unsigned *lo, unsigned *hi)
+{
+    if (!device || device != current_device) return AUDCLNT_E_DEVICE_INVALIDATED;
+    *lo = 64;
+    *hi = 4096;
+    return S_OK;
+}
+static HRESULT set_device_period_frame_size(AudioDeviceID device, EDataFlow flow, unsigned frames)
+{
+    assert(device == current_device && frames >= 64 && frames <= 4096);
+    return S_OK;
+}
+static HRESULT ca_setup_audiounit(AudioDeviceID device, EDataFlow flow, AUDCLNT_SHAREMODE share,
+    AudioUnit unit, const WAVEFORMATEX *fmt, AudioStreamBasicDescription *desc, AudioUnit *mixer, AudioConverterRef *converter)
+{
+    assert(0 && "a saved virtual surround stream must use spatial format validation");
+    return E_FAIL;
+}
+static OSStatus unexpected_capture(void *user, AudioUnitRenderActionFlags *flags,
+    const AudioTimeStamp *ts, UInt32 bus, UInt32 frames, AudioBufferList *data)
+{
+    abort();
+}
+#define ca_capture_cb unexpected_capture
+#define TRACE(...) ((void)0)
+#define max(a,b) ((a) > (b) ? (a) : (b))
+#define muldiv(a,b,c) (((uint64_t)(a) * (b)) / (c))
+#define AudioConverterDispose(c) abort()
+#define AudioConverterGetProperty(c,p,s,d) ((void)(s), (void)(d), kAudioUnitErr_InvalidProperty)
+#define AudioOutputUnitStart fake_init
+#define AudioUnitRemovePropertyListenerWithUserData(u,p,f,c) ((void)0)
+#include "macgacha-stream.h"
+
+static void removed_virtual_endpoint(void)
+{
+    WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
+    unsigned channels = 0;
+    stream_handle handle = 0;
+    const char *uid = MACGACHA_SURROUND_ENDPOINT "headphones";
+    struct is_format_supported_params probe = {uid, eRender, AUDCLNT_SHAREMODE_SHARED, &fmt.Format, E_FAIL};
+    struct create_stream_params init = {.device = uid, .flow = eRender, .share = AUDCLNT_SHAREMODE_SHARED,
+        .fmt = &fmt.Format, .duration = 1000000, .period = 100000, .channel_count = &channels, .stream = &handle};
+    setenv("MACGACHA_SURROUND", "1", 1);
+    current_device = saved_headphones = 2;
+    assert(macgacha_surround_endpoint_prefix(eRender, devices[1].channels));
+    macgacha_surround_mix_format(&fmt, devices[1].channels);
+    current_device = 3;
+    saved_headphones = kAudioObjectUnknown;
+    assert(!dev_id_from_device(uid));
+    assert(unix_is_format_supported(&probe) == STATUS_SUCCESS && probe.result == S_OK);
+    assert(unix_create_stream(&init) == STATUS_SUCCESS && init.result == S_OK);
+    struct coreaudio_stream *stream = handle_get_stream(handle);
+    assert(channels == 8 && stream->follows_default_output && stream->dev_id == current_device);
+    assert(stream->spatial_buffer && !stream->spatial_mixer && stream->spatial_device == current_device);
+    fake_dispose(stream->unit);
+    macgacha_spatial_dispose(stream);
+    release_ring(stream);
+    free(stream->fmt);
+    free(stream);
+
+    reject_output_format = TRUE;
+    handle = 0;
+    assert(unix_is_format_supported(&probe) == STATUS_SUCCESS && probe.result == AUDCLNT_E_UNSUPPORTED_FORMAT);
+    assert(unix_create_stream(&init) == STATUS_SUCCESS && init.result == AUDCLNT_E_UNSUPPORTED_FORMAT && !handle);
+    reject_output_format = FALSE;
+    fmt.dwChannelMask = 0;
+    handle = 0;
+    assert(unix_is_format_supported(&probe) == STATUS_SUCCESS && probe.result == AUDCLNT_E_UNSUPPORTED_FORMAT);
+    assert(unix_create_stream(&init) == STATUS_SUCCESS && init.result == AUDCLNT_E_UNSUPPORTED_FORMAT && !handle);
+    assert(!live_units && !allocations);
+}
+
 static void plain_follow(void)
 {
     WAVEFORMATEX fmt = {.nSamplesPerSec = 48000, .nBlockAlign = 8, .nChannels = 2};
@@ -503,17 +621,17 @@ static void spatial_follow(void)
     macgacha_surround_mix_format(&format, 2);
     original = format;
     unsetenv("MACGACHA_SURROUND");
-    assert(!macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    assert(!macgacha_spatial_follows(stream.flow, stream.share, stream.dev_id, stream.fmt, MACGACHA_SURROUND_ENDPOINT "virtual"));
     assert(!macgacha_spatial_start(&stream) && !stream.unit);
     setenv("MACGACHA_SURROUND", "1", 1);
     assert(macgacha_surround_endpoint_prefix(eRender, 2) == sizeof(MACGACHA_SURROUND_ENDPOINT) - 1);
     assert(!macgacha_surround_endpoint_prefix(eRender, 8));
     stream.share = AUDCLNT_SHAREMODE_EXCLUSIVE;
-    assert(!macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    assert(!macgacha_spatial_follows(stream.flow, stream.share, stream.dev_id, stream.fmt, MACGACHA_SURROUND_ENDPOINT "virtual"));
     stream.share = AUDCLNT_SHAREMODE_SHARED;
     current_device = 3;
-    assert(macgacha_spatial_follows(&stream, MACGACHA_SURROUND_ENDPOINT "virtual"));
-    assert(!macgacha_spatial_follows(&stream, "discrete"));
+    assert(macgacha_spatial_follows(stream.flow, stream.share, stream.dev_id, stream.fmt, MACGACHA_SURROUND_ENDPOINT "virtual"));
+    assert(!macgacha_spatial_follows(stream.flow, stream.share, stream.dev_id, stream.fmt, "discrete"));
     current_device = 1;
     stream.follows_default_output = TRUE;
     assert(macgacha_spatial_start(&stream) == TRUE);
@@ -617,6 +735,17 @@ static void spatial_follow(void)
     assert(live_units == 3 && stream.held_frames == 1);
     assert(!output->callback.inputProc(&stream, &flags, &time, 0, 1, (AudioBufferList *)&data));
     assert(left[0] > 1 && !stream.held_frames); /* center survived the partial failure and replacement */
+    submit_impulse(&stream, 0);
+    stream.playing = FALSE; /* Stop leaves the output unit running. */
+    flags = 0;
+    left[0] = right[0] = -1;
+    assert(!output->callback.inputProc(&stream, &flags, &time, 0, 1, (AudioBufferList *)&data));
+    assert(left[0] == 0 && right[0] == 0 && (flags & kAudioUnitRenderAction_OutputIsSilence));
+    assert(stream.held_frames == 1);
+    UINT32 observed = stream.oversized_pull;
+    assert(output->callback.inputProc(&stream, &flags, &time, 0, 65537, (AudioBufferList *)&data) ==
+           kAudioUnitErr_TooManyFramesToProcess);
+    assert(stream.held_frames == 1 && stream.oversized_pull == observed);
     assert(topology_queries[1] >= 2 && topology_queries[2] >= 2 && topology_queries[3] >= 1);
     fake_dispose(stream.unit);
     macgacha_spatial_dispose(&stream);
@@ -995,6 +1124,7 @@ int main(void)
     underestimated_quantum_preserves_capacity();
     pcm_and_companded_gains();
     spatial_follow();
+    removed_virtual_endpoint();
     retry_budget_resets_on_device_change();
     mixer_render_lease();
     unix_volume_is_stream_only();
