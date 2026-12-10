@@ -360,7 +360,7 @@ public actor LaunchManager {
             }
             var previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
-                runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays().map(\.id), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
+                runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays(), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
@@ -477,7 +477,7 @@ public actor LaunchManager {
             }
             context.proxy = try await proxyFactory(preview.blockedHosts, logger)
             context.session.proxyPort = context.proxy?.port
-            let displays = displayProbe.connectedDisplays().map(\.id)
+            let displays = displayProbe.connectedDisplays()
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)

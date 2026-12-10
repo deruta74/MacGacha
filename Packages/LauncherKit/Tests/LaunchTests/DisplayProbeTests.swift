@@ -30,7 +30,7 @@ import LauncherCore
         let resolved = try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: "genshin")), settings: settings,
             installRoot: URL(fileURLWithPath: "/games"), prefix: URL(fileURLWithPath: "/prefix"),
             wineBinary: URL(fileURLWithPath: "/runtime/wine"), proxyPort: 1, componentRoots: [:],
-            baseEnvironment: [:], displays: displays.map(\.id))
+            baseEnvironment: [:], displays: displays)
         #expect(resolved.arguments == [#"Z:\games\GenshinImpact.exe"#, "-monitor", "3"])
         #expect(!resolved.displayFallback)
     }

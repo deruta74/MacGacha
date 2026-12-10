@@ -17,6 +17,24 @@ public struct ResolvedFpsInjector: Equatable, Sendable {
     public let currentDirectory: URL
 }
 
+enum ResolvedFrameLimit: Equatable, Sendable {
+    case off
+    case backend(Int)
+    case game(limit: Int, refreshHz: Int)
+
+    init(limit: Int?, refreshHz: Double?) {
+        guard let limit else { self = .off; return }
+        if let refreshHz, !FrameLimitPolicy.backendCapApplies(limit: limit, refreshHz: refreshHz),
+            let roundedHz = Int(exactly: refreshHz.rounded()) {
+            self = .game(limit: limit, refreshHz: roundedHz)
+        } else { self = .backend(limit) }
+    }
+
+    var backendLimit: Int? {
+        if case .backend(let limit) = self { limit } else { nil }
+    }
+}
+
 public struct ResolvedLaunch: Equatable, Sendable {
     public let executable: URL
     public let arguments: [String]
@@ -30,6 +48,7 @@ public struct ResolvedLaunch: Equatable, Sendable {
     public let componentCopies: [LaunchComponentCopy]
     public let displayFallback: Bool
     public let fpsInjector: ResolvedFpsInjector?
+    let frameLimit: ResolvedFrameLimit
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.executable == rhs.executable && lhs.arguments == rhs.arguments && lhs.environment == rhs.environment
@@ -37,6 +56,7 @@ public struct ResolvedLaunch: Equatable, Sendable {
             && lhs.copyIfPresent.elementsEqual(rhs.copyIfPresent, by: { $0.source == $1.source && $0.toSystem32 == $1.toSystem32 })
             && lhs.blockedHosts == rhs.blockedHosts && lhs.preparation == rhs.preparation && lhs.requiredComponents == rhs.requiredComponents
             && lhs.componentCopies == rhs.componentCopies && lhs.displayFallback == rhs.displayFallback && lhs.fpsInjector == rhs.fpsInjector
+            && lhs.frameLimit == rhs.frameLimit
     }
 }
 
@@ -67,7 +87,7 @@ public enum LaunchResolver {
     }
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
         wineBinary: URL, proxyPort: UInt16, componentRoots: [ComponentKind: URL], baseEnvironment: [String: String],
-        runtimeBundleID: String? = nil, displays: [String] = [],
+        runtimeBundleID: String? = nil, displays: [ConnectedDisplay] = [],
         gameModeRuntime: GameModeRuntime? = nil, gameModeEnabled: Bool = true,
         genshinFpsRiskAcknowledged: Bool = false,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> ResolvedLaunch {
@@ -104,14 +124,11 @@ public enum LaunchResolver {
                 arguments.insert(#"C:\windows\system32\steam.exe"#, at: 0)
             }
         }
-        var displayFallback = false
-        if !displays.isEmpty {
-            let selected = settings.display.flatMap { choice in
-                displays.firstIndex { $0.caseInsensitiveCompare(choice.id) == .orderedSame }
-            }
-            displayFallback = settings.display != nil && selected == nil
-            arguments.append(contentsOf: ["-monitor", String((selected ?? 0) + 1)])
+        let display = ConnectedDisplay.selection(in: displays, for: settings.display)
+        if let display {
+            arguments.append(contentsOf: ["-monitor", String(display.index + 1)])
         }
+        let frameLimit = ResolvedFrameLimit(limit: settings.frameLimit, refreshHz: display.flatMap { displays[$0.index].refreshHz })
         if recipe.supportsDirectX12 && settings.directX12 && settings.backend == .d3dmetal {
             arguments.append("-use-d3d12")
         }
@@ -159,12 +176,12 @@ public enum LaunchResolver {
             if definition?.family == .petitPlanet {
                 environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] = "1"
             }
-            if let limit = settings.frameLimit { environment["D3DM_MAX_FPS"] = String(limit) }
+            if let limit = frameLimit.backendLimit { environment["D3DM_MAX_FPS"] = String(limit) }
         case .dxmt:
             environment["WINEMSYNC"] = "1"
             environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
             var config: [String] = []
-            if let limit = settings.frameLimit { config.append("d3d11.preferredMaxFrameRate=\(limit)") }
+            if let limit = frameLimit.backendLimit { config.append("d3d11.preferredMaxFrameRate=\(limit)") }
             if starRail {
                 config.append(contentsOf: ["dxgi.customVendorId=10de", "dxgi.customDeviceId=2684"])
                 environment["DXMT_ENABLE_NVEXT"] = "1"
@@ -195,7 +212,8 @@ public enum LaunchResolver {
                     GameDataTransferRequest(gameID: $0.id, product: $0.unityLogProductName, installRoot: installRoot,
                         albumDataDirectory: $0.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil)
                 }),
-            requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: displayFallback, fpsInjector: fpsInjector)
+            requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: display?.isFallback ?? false,
+            fpsInjector: fpsInjector, frameLimit: frameLimit)
     }
 
     private static func requiredRoot(_ kind: ComponentKind, in roots: [ComponentKind: URL]) throws -> URL {
