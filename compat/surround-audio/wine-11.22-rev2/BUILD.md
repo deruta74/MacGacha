@@ -41,32 +41,29 @@ A following stream reports every queued frame in `GetCurrentPadding`,
 before and after `Start`, until the render callback consumes it.
 There is no hidden staging queue.
 
-The initial backing reserve covers a 4,096-frame device quantum at
-nominal rates of at least 32 kHz, up to 65,536 client frames. At 48 kHz
-it reserves 6,144 backing frames. This reserve is not itself advertised
-to the client. WinMM's ordinary 100 ms request at 48 kHz stays at
-4,800 frames. For a stream already provisioned for a full 4,096-frame
-quantum, the initial advertised capacity also covers its conversion
-at 44.1 kHz. At 48 kHz that floor is 4,459 frames. It does not raise
-a 4,800-frame queue or a request and initial estimate both below
-4,096 frames.
+The client capacity is fixed at initialization. It covers the requested
+duration and the estimated initial pull. For a full 4,096-frame quantum
+it also covers conversion to 44.1 kHz when the result fits the bound.
+An ordinary 100 ms WinMM queue at 48 kHz holds 4,800 frames. The hidden
+ring reserves the negotiated capacity plus 65,536 **client-rate** frames,
+the largest converted device estimate accepted. Ring addresses and size
+stay stable through output switches and outstanding buffer loans.
 
-The active queueable limit covers the larger of the bounded physical
-estimate and the largest observed pull on the current route. This works
-even when the device ID never changes and the ring already has space.
-Producer-side growth handles larger pulls without reallocating in the
-render callback, preserves wrapped PCM order and honors outstanding
-buffer loans. On a device change, the old observed maximum is cleared.
-A return to a smaller limit reports any remaining backlog truthfully
-and does not admit more until the excess drains.
+An oversized pull consumes the available PCM and fills the shortfall with
+silence. The render path records its size and the output unit's last
+notified device ID. Producer service emits a Wine warning outside the
+render callback. The tag is unknown if the unit cannot supply its ID,
+and may lag a handoff until CoreAudio delivers its notification. The
+callback accesses only stream state to capture the observation.
 
-Clients that re-query capacity can fill a newly announced quantum.
-A client that permanently caches a smaller value cannot fill an
-unexpectedly larger pull just because the backing ring has space.
-The driver does not hide queued frames or substitute duplicate audio
-to bypass that restriction. The first unexpectedly large pull can
-still underrun if it arrives before the producer observes it or before
-the game supplies enough PCM.
+A 4,800-frame queue feeding repeated 8,192-frame pulls can still underrun
+by 3,392 frames per full pull. TN2321 documents a global-scope AUHAL
+setter for the device I/O buffer size. The macOS 27 SDK describes the
+property on the AudioDevice and gives its legal range. Neither reference
+guarantees isolation from other apps, so this component leaves the
+device buffer setting alone. MaximumFramesPerSlice declares processing
+capacity. Lowering it in isolation can produce TooManyFramesToProcess.
+[Apple TN2321](https://developer.apple.com/library/archive/technotes/tn2321/_index.html)
 
 Master, session-channel and stream-channel gains are applied to the
 stream samples before spatial rendering, downmix or the stock mixer.
@@ -100,10 +97,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-2.zip` | 276,091 | `a56e9a77dcb6e271c95bfd9f85828a6a9e0cce01d57d63723f36eab86f7a5576` |
-| `x86_64-unix/winecoreaudio.so` | 112,160 | `360b104be0dc90a6f9f1972e86131f8c6768517bccf77932d95ee901e11920c1` |
+| `surround-audio-wine-11.22-2.zip` | 275,359 | `36c0017febdc8569dbc0ff14d5f9f537d0dcf800c46de392aa9d6ae3d9ca8bba` |
+| `x86_64-unix/winecoreaudio.so` | 112,368 | `3083b6b1c5cb6e4c2915ac4a860e11abe340e44f806d58415bd8625545987161` |
 
-The ZIP expands to 1,045,722 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,043,278 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 2 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
