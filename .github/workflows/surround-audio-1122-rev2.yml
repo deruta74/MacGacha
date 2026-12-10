@@ -59,4 +59,4 @@ jobs:
             echo 'Refusing to change a published release' >&2
             exit 1
           }
-          python3 -I scripts/upload-immutable-release.py "$tag" out-a/surround-audio-wine-11.22-2.zip "$RUNNER_TEMP/cache-a/wine-source.tar.xz" "$RUNNER_TEMP/cache-a/wine-11.20-build-support.tar.gz"
+          python3 -I scripts/upload-immutable-release.py "$tag" out-a/surround-audio-wine-11.22-2.zip compat/surround-audio/wine-11.22-rev2/SHA256SUMS "$RUNNER_TEMP/cache-a/wine-source.tar.xz" "$RUNNER_TEMP/cache-a/wine-11.20-build-support.tar.gz"

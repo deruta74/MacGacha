@@ -24,7 +24,7 @@ def extract_headers(patch, names, scratch):
         (scratch / name).write_text("".join(line[1:] for line in body) + ("" if body[-1].endswith("\n") else "\n"))
 
 
-def run_harness(inputs, patch, source, headers):
+def run_harness(inputs, patch, source, headers, sanitize):
     with tempfile.TemporaryDirectory(prefix="macgacha-surround-tests-") as temporary:
         scratch = Path(temporary)
         extract_headers(patch, headers, scratch)
@@ -32,6 +32,7 @@ def run_harness(inputs, patch, source, headers):
         subprocess.run([
             "/usr/bin/clang", "-arch", "arm64", "-Werror", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-multichar", f"-I{scratch}",
+            *(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if sanitize else []),
             str(inputs / source), "-o", str(binary),
         ], check=True, timeout=60)
         subprocess.run([str(binary)], check=True, timeout=60)
@@ -44,6 +45,7 @@ def main():
     versions = parser.add_mutually_exclusive_group()
     versions.add_argument('--wine-1122', action='store_true')
     versions.add_argument('--wine-1122-rev2', action='store_true')
+    parser.add_argument('--sanitize', action='store_true', help="Run with ASan and UBSan")
     args = parser.parse_args()
     patch_dir = inputs
     source = "test-spatial.c"
@@ -59,7 +61,7 @@ def main():
         if args.wine_1122_rev2:
             inputs, source = patch_dir, "test-follow.c"
             headers.append("macgacha-follow.h")
-    run_harness(inputs, (patch_dir / "winecoreaudio-surround.patch").read_text(), source, headers)
+    run_harness(inputs, (patch_dir / "winecoreaudio-surround.patch").read_text(), source, headers, args.sanitize)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ inputs="$repo_root/compat/surround-audio/wine-11.22-rev2"
 shared_inputs="$repo_root/compat/surround-audio"
 runtime_inputs="$inputs/wine-runtime"
 runtime_lock="$runtime_inputs/source-runtime-11.22.lock.json"
+verification_pin="$inputs/SHA256SUMS"
 cache=${SURROUND_AUDIO_CACHE_DIR:-"$repo_root/.build/surround-audio/sources"}
 fail() { printf 'surround-audio: %s\n' "$*" >&2; exit 1; }
 [[ $# -ge 1 ]] || fail 'usage: build-surround-audio-1122-rev2.sh OUTPUT [--fetch-only|--offline] [--verify]'
@@ -23,6 +24,9 @@ for option in "$@"; do
     esac
 done
 [[ "$mode" != --fetch-only || "$verify" == 0 ]] || fail '--verify requires build'
+if [[ "$verify" == 1 && ! -r "$verification_pin" ]]; then
+    fail "--verify needs the release's external SHA256SUMS at $verification_pin (the ZIP's root SHA256SUMS only pins the module)"
+fi
 python3 -I "$repo_root/scripts/check-surround-audio-1122-rev2.py" --check-inputs
 python3 -I - "$repo_root" "$runtime_lock" "$cache" "$mode" <<'FETCH'
 import importlib.util, json, pathlib, sys
@@ -149,6 +153,6 @@ with zipfile.ZipFile(root / 'surround-audio-wine-11.22-2.zip', 'w', compression=
 ZIP
 python3 -I "$repo_root/scripts/check-surround-audio-1122-rev2.py" "$output"
 if [[ "$verify" == 1 ]]; then
-    (cd "$output" && shasum -a 256 -c "$inputs/SHA256SUMS")
+    (cd "$output" && shasum -a 256 -c "$verification_pin")
 fi
 shasum -a 256 "$output/surround-audio-wine-11.22-2.zip"
