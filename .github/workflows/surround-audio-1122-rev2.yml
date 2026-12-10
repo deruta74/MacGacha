@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+name: Surround audio for Wine 11.22 rev 2 (manual build)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: write # Only the final explicit draft-release step uses this token.
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify the frozen Wine 11.22 version 1.3 inputs
+        run: python3 -I scripts/check-surround-audio-1122-rev2.py --check-inputs
+      - name: Install the locked toolchain, including Bison
+        run: |
+          set -euo pipefail
+          export STEAM_SHIM_TOOLCHAIN_PREFIX="$RUNNER_TEMP/surround-toolchain"
+          echo "STEAM_SHIM_TOOLCHAIN_PREFIX=$STEAM_SHIM_TOOLCHAIN_PREFIX" >> "$GITHUB_ENV"
+          python3 -I scripts/test-steam-shim-toolchain.py
+          python3 -I scripts/install-steam-shim-toolchain.py "$STEAM_SHIM_TOOLCHAIN_PREFIX" --lock compat/crypt32-fix/toolchain.lock
+          echo "$STEAM_SHIM_TOOLCHAIN_PREFIX/bin" >> "$GITHUB_PATH"
+      - name: Fetch both independent source caches
+        run: |
+          SURROUND_AUDIO_CACHE_DIR="$RUNNER_TEMP/cache-a" scripts/build-surround-audio-1122-rev2.sh out-a --fetch-only
+          SURROUND_AUDIO_CACHE_DIR="$RUNNER_TEMP/cache-b" scripts/build-surround-audio-1122-rev2.sh out-b --fetch-only
+      - name: Build twice without networking or Homebrew fallback
+        run: |
+          set -euo pipefail
+          export PATH="$STEAM_SHIM_TOOLCHAIN_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          profile='(version 1) (allow default) (deny network*) (deny file-read* (subpath "/opt/homebrew")) (deny file-write* (subpath "/opt/homebrew"))'
+          SURROUND_AUDIO_CACHE_DIR="$RUNNER_TEMP/cache-a" sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh out-a --offline --verify
+          SURROUND_AUDIO_CACHE_DIR="$RUNNER_TEMP/cache-b" sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh out-b --offline --verify
+          cmp out-a/x86_64-unix/winecoreaudio.so out-b/x86_64-unix/winecoreaudio.so
+          cmp out-a/surround-audio-wine-11.22-2.zip out-b/surround-audio-wine-11.22-2.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: surround-audio-wine-11.22-2
+          path: |
+            out-a/
+            out-b/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attach binary and corresponding Wine source to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=surround-audio-wine-11.22-2
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --title "$tag" --target "$GITHUB_SHA" --notes-file compat/surround-audio/wine-11.22-rev2/NOTICE.md
+          fi
+          [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]] || {
+            echo 'Refusing to change a published release' >&2
+            exit 1
+          }
+          python3 -I scripts/upload-immutable-release.py "$tag" out-a/surround-audio-wine-11.22-2.zip "$RUNNER_TEMP/cache-a/wine-source.tar.xz" "$RUNNER_TEMP/cache-a/wine-11.20-build-support.tar.gz"
