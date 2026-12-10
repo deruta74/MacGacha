@@ -27,6 +27,8 @@ public actor LaunchManager {
     private let prefixes: any LaunchPrefixProviding
     private let preparation: any LaunchPreparing
     private let spawner: any ProcessSpawner
+    private let performanceAvailability: PerformanceTracerAvailability
+    private let startPerformanceTrace: SystemPerformanceTracer.Start
     private let fpsInjectorStatus: @Sendable (ProcessIdentity) throws -> SessionChildStatus
     private let inspector: any ProcessInspector
     private let runner: any ProcessRunner
@@ -49,9 +51,14 @@ public actor LaunchManager {
     private var unresolvedStartup: Set<String> = []
     private var reservedGame: String?
     private var recovering = false
+    private var performanceShuttingDown = false
     private var guardRecoveries: Set<String> = []
     private var retries: [UUID: (game: String, configuration: LaunchConfiguration)] = [:]
     private var supervision: [String: Task<Void, Never>] = [:]
+
+    private struct PerformanceRequest {
+        let cap: Int?
+    }
 
     private final class Context {
         var session: LaunchSession
@@ -78,6 +85,13 @@ public actor LaunchManager {
         var endOutcome = "while MacGacha was closed"
         var restoreEntryCount = 0
         var ownedWrapper: ProcessIdentity?
+        // No request or live tracer is reconstructed from a launch journal.
+        var performanceRequest: PerformanceRequest?
+        var performancePID: Int32?
+        var performanceDisplay: Task<Double?, Never>?
+        var performanceTrace: TraceCapture?
+        var performanceMeasured = false
+        var performanceExit: PerformanceTraceResult.ExitReason?
         var fpsInjector: ResolvedFpsInjector?
         var fpsAttempted = false
         var fpsChild: OwnedSessionChild?
@@ -98,11 +112,32 @@ public actor LaunchManager {
         }
     }
 
+    /// Publish startup ownership before its first await so a confirmed quit
+    /// can join even a tracer still in posix_spawn. Every caller joins one stop.
+    private final class TraceCapture {
+        let start: Task<PerformanceTrace?, any Error>
+        private var ending: Task<PerformanceTraceResult?, Never>?
+
+        init(start: Task<PerformanceTrace?, any Error>) { self.start = start }
+
+        func finish() -> Task<PerformanceTraceResult?, Never> {
+            if let ending { return ending }
+            let start = start
+            let task = Task {
+                guard let trace = try? await start.value else { return nil as PerformanceTraceResult? }
+                return await trace.finish()
+            }
+            ending = task
+            return task
+        }
+    }
+
     public init(paths: AppPaths, runtimes: any LaunchRuntimeProviding, prefixes: any LaunchPrefixProviding,
         preparation: any LaunchPreparing, spawner: any ProcessSpawner, inspector: any ProcessInspector,
         runner: any ProcessRunner, clock: any Clock<Duration>, log: EventLog? = nil, displayProbe: any DisplayProbe = SystemDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        performanceAvailability: PerformanceTracerAvailability = PerformanceTracerAvailability()) {
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = Self.currentPlayTimeInstant
@@ -111,6 +146,8 @@ public actor LaunchManager {
         self.sessionLogWriter = Self.makeSessionLogWriter(beforeWrite: {})
         self.paths = paths; self.runtimes = runtimes; self.prefixes = prefixes; self.preparation = preparation
         self.spawner = spawner; self.inspector = inspector; self.runner = runner; self.clock = clock; self.displayProbe = displayProbe
+        self.performanceAvailability = performanceAvailability
+        self.startPerformanceTrace = SystemPerformanceTracer.start
         self.fpsInjectorStatus = OwnedSessionChild.systemStatus
         self.baseEnvironment = ProcessInfo.processInfo.environment; self.journalFileOps = SystemFileOps()
         self.recipeOverrides = [:]
@@ -132,6 +169,8 @@ public actor LaunchManager {
         sessionProvenance: @escaping @Sendable () throws -> (bootSessionUUID: String, sessionStartTime: UInt64) = LaunchManager.currentSessionProvenance,
         playTimeInstant: @escaping @Sendable () throws -> (bootSessionUUID: String, seconds: Double) = LaunchManager.currentPlayTimeInstant,
         beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
+        performanceAvailability: PerformanceTracerAvailability = PerformanceTracerAvailability(),
+        startPerformanceTrace: @escaping SystemPerformanceTracer.Start = SystemPerformanceTracer.start,
         fpsInjectorStatus: @escaping @Sendable (ProcessIdentity) throws -> SessionChildStatus = OwnedSessionChild.systemStatus,
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
@@ -146,6 +185,8 @@ public actor LaunchManager {
         self.sessionLogWriter = Self.makeSessionLogWriter(beforeWrite: beforeSessionLogWrite)
         self.paths = paths; self.runtimes = runtimes; self.prefixes = prefixes; self.preparation = preparation
         self.spawner = spawner; self.inspector = inspector; self.runner = runner; self.clock = clock; self.displayProbe = displayProbe
+        self.performanceAvailability = performanceAvailability
+        self.startPerformanceTrace = startPerformanceTrace
         self.fpsInjectorStatus = fpsInjectorStatus
         self.inspectHostsFile = inspectHostsFile
         self.proxyFactory = proxyFactory; self.baseEnvironment = baseEnvironment; self.journalFileOps = journalFileOps
@@ -276,6 +317,10 @@ public actor LaunchManager {
     public func markReady(game: String) {
         guard let context = contexts[game], context.session.state == .running, !context.hasEnded, !context.ready else { return }
         context.ready = true
+        if let pid = context.performancePID, !performanceShuttingDown {
+            let probe = displayProbe
+            context.performanceDisplay = Task { try? await BlockingIO.run { probe.refreshHz(forGamePID: pid) } }
+        }
         context.session.reachedReady = true
         context.continuation?.yield(.ready)
         note(context, "game window ready")
@@ -293,7 +338,13 @@ public actor LaunchManager {
             guard let recipe else { throw LauncherError.io("Unknown launch game") }
             let paths = paths, journalFileOps = journalFileOps
             let (settings, globalSettings, riskRefused) = try await BlockingIO.run {
-                var settings = try previous?.settings ?? LaunchSettingsStore(paths: paths).load(game.id)
+                let store = LaunchSettingsStore(paths: paths)
+                var settings: LaunchSettings
+                if let previous {
+                    settings = previous.settings
+                    // Retrying graphics/runtime settings never revives a historical opt-in.
+                    settings.measurePerformance = (try? store.load(game.id).measurePerformance) ?? false
+                } else { settings = try store.load(game.id) }
                 var global = try GlobalLaunchSettingsStore(paths: paths).load()
                 if let mode = previous?.gameModeEnabled { global.gameModeEnabled = mode }
                 let refused = GenshinFps.applies(to: game.id) && settings.unlockFPS && !global.genshinFpsRiskAcknowledged
@@ -482,6 +533,17 @@ public actor LaunchManager {
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
+            if !performanceShuttingDown, settings.measurePerformance, settings.supportsPerformanceMeasurement {
+                if await performanceAvailability.isAvailable() {
+                    // A registry cap only counts when preparation confirmed it.
+                    let registryCap: Int? = switch (prepared.starRailFrameRate, settings.unlockFPS) {
+                    case (.applied, true), (.unchanged, true): 120
+                    case (.applied, false): 60
+                    default: nil
+                    }
+                    context.performanceRequest = PerformanceRequest(cap: [settings.frameLimit, registryCap].compactMap { $0 }.min())
+                } else { performanceUnavailable(context) }
+            }
             if !displays.isEmpty {
                 let selection = resolved.displayFallback ? "fallback" : (settings.display == nil ? "main" : "chosen")
                 note(context, "display=\(selection)")
@@ -554,12 +616,13 @@ public actor LaunchManager {
                 watching.state = context.watchPhase
                 try await watcher.watch(session: watching, executable: executable, ownedWrapper: context.ownedWrapper, ownedReaper: reaper,
                     childrenEnded: { try await self.fpsChildHasEnded(game: game) }) { processes in
-                    try await self.observed(game: game, processes: processes)
+                    try await self.observed(game: game, processes: processes, startTrace: true)
                 }
                 context.hasEnded = true
                 await checkpointPlayTimeEnd(context)
                 context.fpsWorker?.cancel()
                 context.endOutcome = context.ready ? "normal" : "before ready"
+                await finishPerformance(context, store: context.ready && context.deferredFailure == nil && !Task.isCancelled)
                 context.session.state = .ending; try await persist(context.session)
                 context.continuation?.yield(.ended(normal: context.ready))
                 if !context.ready { noteFailure(LauncherError.io("The game ended before a window appeared"), stage: .watch, context: context) }
@@ -577,6 +640,7 @@ public actor LaunchManager {
                 context.hasEnded = true
                 context.fpsWorker?.cancel()
                 context.endOutcome = "startup failure"
+                await finishPerformance(context, store: false)
                 noteFailure(LauncherError.io("The game did not start"), stage: .watch, context: context)
                 context.continuation?.yield(.ended(normal: false)); await stopProxy(context)
                 _ = await restore(context)
@@ -592,6 +656,9 @@ public actor LaunchManager {
                 // A failed write or incomplete scan cannot authorize restoration or
                 // disconnect a potentially live game from its session proxy.
                 note(context, "watch retry: process state unknown")
+                if context.performanceTrace != nil || Task.isCancelled {
+                    await finishPerformance(context, store: false)
+                }
                 await pending(context, reason: "Process state could not be confirmed")
                 // Ownership is independent of observer cancellation. Even if an
                 // internal task is cancelled, retry pacing must not busy-loop.
@@ -601,8 +668,12 @@ public actor LaunchManager {
         }
     }
 
-    private func observed(game: String, processes: [ProcessIdentity]) async throws {
+    private func observed(game: String, processes: [ProcessIdentity], startTrace: Bool = false) async throws {
         guard let context = contexts[game] else { return }
+        let first = processes.min { $0.pid < $1.pid }
+        if startTrace, context.performanceRequest != nil, context.performancePID == nil {
+            context.performancePID = first?.pid
+        }
         context.watchPhase = .running
         context.session.startupPending = false
         context.session.state = .running
@@ -628,7 +699,8 @@ public actor LaunchManager {
             enableRecoveredLog(context)
             await startQualificationMonitor(context)
         }
-        if !context.runningAnnounced, let process = processes.sorted(by: { $0.pid < $1.pid }).first {
+        if startTrace, let first { await startPerformance(context, gameProcess: first) }
+        if !context.runningAnnounced, let process = first {
             context.runningAnnounced = true
             note(context, "game process detected: pid \(process.pid)")
             event("Game running", game: game, metadata: ["pid": String(process.pid), "playID": PlayTimeStore.playID(for: context.session.sessionID)])
@@ -756,6 +828,63 @@ public actor LaunchManager {
     }
 
 
+    /// Called only after quit is confirmed. The Wine session and its durable
+    /// recovery state remain untouched, but a native tracer is our direct child.
+    public func stopPerformanceMeasurementForQuit() async {
+        performanceShuttingDown = true
+        for context in Array(contexts.values) { await finishPerformance(context, store: false) }
+    }
+
+    private func startPerformance(_ context: Context, gameProcess: ProcessIdentity) async {
+        guard let request = context.performanceRequest, !context.hasEnded, context.deferredFailure == nil,
+            !performanceShuttingDown else { return }
+        context.performanceRequest = nil
+        let inspector = inspector, start = startPerformanceTrace, spawner = spawner
+        let task = Task {
+            // Recheck the recorded game identity just before targeting its PID.
+            guard try await BlockingIO.run({ inspector.isAlive(gameProcess) }) else { return nil as PerformanceTrace? }
+            return try await start(spawner, gameProcess.pid, request.cap)
+        }
+        let capture = TraceCapture(start: task)
+        context.performanceTrace = capture
+        do { _ = try await task.value }
+        catch {
+            if context.performanceTrace === capture, !performanceShuttingDown { performanceUnavailable(context) }
+        }
+    }
+
+    private func performanceUnavailable(_ context: Context) {
+        context.continuation?.yield(.note(.performanceUnavailable))
+        event("Performance measurement unavailable", game: context.session.game, level: .warning, metadata: ["measured": "false"])
+    }
+
+    private func finishPerformance(_ context: Context, store: Bool) async {
+        context.performanceRequest = nil
+        let display = context.performanceDisplay
+        context.performanceDisplay = nil
+        context.performancePID = nil
+        if !store { display?.cancel() }
+        guard let capture = context.performanceTrace else { return }
+        // Always join the reader and reaper before restoring files or releasing
+        // any launch reservation, including a concurrent confirmed-quit drain.
+        let result = await capture.finish().value
+        guard context.performanceTrace === capture else { return }
+        context.performanceTrace = nil
+        guard let result else { return }
+        context.performanceExit = result.exitReason
+        context.performanceMeasured = result.summary != nil
+        guard store, !performanceShuttingDown, let summary = result.summary,
+            summary.measuredSeconds >= PerformanceSummary.minimumMeasuredSeconds else { return }
+        let injectorCap: Int?
+        if let child = context.fpsChild, case .exited(0)? = try? await child.poll() {
+            injectorCap = context.session.settings.unlockTarget
+        } else { injectorCap = nil }
+        let resolved = summary.withSessionContext(refreshHz: await display?.value, confirmedGameCap: injectorCap)
+        guard !performanceShuttingDown else { return }
+        do { try await PerformanceHistoryStore(paths: paths).record(resolved, game: context.session.game) }
+        catch { event("Performance history recording unavailable", game: context.session.game, level: .warning) }
+    }
+
     private func startFpsInjector(_ context: Context) async throws {
         guard let command = context.fpsInjector, !context.fpsAttempted, !context.hasEnded else { return }
         context.fpsAttempted = true
@@ -829,6 +958,7 @@ public actor LaunchManager {
     }
 
     private func restore(_ context: Context) async -> RestoreOutcome {
+        await finishPerformance(context, store: false)
         do { try await verifiedEnd(context) }
         catch {
             await pending(context, reason: "Launch recovery could not finish")
@@ -954,8 +1084,10 @@ public actor LaunchManager {
         let seconds = PlayTimeStore.creditedSeconds(runningSince: context.session.runningSince,
             endedAt: context.session.verifiedEndedAt ?? now(), recovered: context.session.playTimeEndRecovered ?? true,
             supervisedSeconds: context.session.supervisedPlaySeconds) ?? 0
-        event("Session ended", game: context.session.game, metadata: ["outcome": outcome,
-            "playID": PlayTimeStore.playID(for: context.session.sessionID), "playSeconds": String(seconds)])
+        var metadata = ["outcome": outcome, "playID": PlayTimeStore.playID(for: context.session.sessionID),
+            "playSeconds": String(seconds), "measured": String(context.performanceMeasured)]
+        metadata["tracerExit"] = context.performanceExit?.label
+        event("Session ended", game: context.session.game, metadata: metadata)
     }
 
     private func recordPlayTime(_ session: LaunchSession) async throws {

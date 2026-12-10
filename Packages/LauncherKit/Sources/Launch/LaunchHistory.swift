@@ -57,6 +57,7 @@ public struct LaunchComparison: Equatable, Sendable {
             previous.componentIDs != current.componentIDs || previous.compatibilityComponentIDs != current.compatibilityComponentIDs { changes.append(.runtime) }
         if previous.gameBuild != current.gameBuild || previous.gameBuildID != current.gameBuildID { changes.append(.game) }
         var prior = previous.settings; prior.backend = current.settings.backend
+        prior.measurePerformance = current.settings.measurePerformance
         if prior != current.settings || (previous.gameModeEnabled != nil && current.gameModeEnabled != nil && previous.gameModeEnabled != current.gameModeEnabled) { changes.append(.settings) }
         self.changes = changes
     }

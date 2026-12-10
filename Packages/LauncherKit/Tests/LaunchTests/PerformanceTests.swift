@@ -94,10 +94,26 @@ import Testing
         }
     }
 
-    static func summary(seconds: Double = 30) -> PerformanceSummary {
+    @Test func confirmedGameCapIsCombinedWithRendererCap() {
+        #expect(Self.summary(cap: nil).withSessionContext(refreshHz: nil, confirmedGameCap: 120).frameCap == 120)
+        #expect(Self.summary(cap: 60).withSessionContext(refreshHz: nil, confirmedGameCap: 120).frameCap == 60)
+        #expect(Self.summary(cap: nil).withSessionContext(refreshHz: nil, confirmedGameCap: nil).frameCap == nil)
+    }
+
+    @Test func concurrentHistoryWritesMergeBothEditions() async throws {
+        let temp = try await BlockingIO.run { try ManagerTemporaryDirectory() }
+        let first = PerformanceHistoryStore(paths: AppPaths(root: temp.url))
+        let second = PerformanceHistoryStore(paths: AppPaths(root: temp.url))
+        async let a: Void = first.record(Self.summary(), game: "genshin")
+        async let b: Void = second.record(Self.summary(seconds: 50), game: "genshin-cn")
+        _ = try await (a, b)
+        #expect(try await first.load() == ["genshin": Self.summary(), "genshin-cn": Self.summary(seconds: 50)])
+    }
+
+    static func summary(seconds: Double = 30, cap: Int? = 60) -> PerformanceSummary {
         PerformanceSummary(measuredSeconds: seconds, averageFPS: 60, lowestWindowFPS: 58,
             meanFrameIntervalMS: 16.67, frameIntervalStdDevMS: 2, meanGPUWalltimeMS: 3,
-            meanPresentLatenessMS: nil, displayRefreshHz: 60, frameCap: 60, truncated: false, likelyCause: .none)
+            meanPresentLatenessMS: nil, displayRefreshHz: 60, frameCap: cap, truncated: false, likelyCause: .none)
     }
 
     static func fixture(pid: Int32, seconds: Int = 30) throws -> Data {

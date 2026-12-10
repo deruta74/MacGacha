@@ -3,10 +3,11 @@
 import Darwin
 import Foundation
 
-/// Child output is either a private regular log file or direct /dev/null descriptors.
+/// Child output is a private log, a stdout-only pipe, or direct /dev/null descriptors.
 public enum ProcessOutput: Sendable {
     case file(URL)
     case ownedFile(ProcessOutputFile)
+    case stdoutPipe(ProcessOutputPipe)
     case discard
 }
 
@@ -14,6 +15,13 @@ public enum ProcessOutput: Sendable {
 public struct ProcessOutputFile: Sendable {
     package let file: ContainedFileSystem.OwnedRegularFile
     package init(file: ContainedFileSystem.OwnedRegularFile) { self.file = file }
+}
+
+/// Borrowed for the duration of synchronous spawn. Only the package's pipe
+/// owner can supply a writer, and it retains it until spawn returns.
+public struct ProcessOutputPipe: Sendable {
+    package let descriptor: Int32
+    package init(descriptor: Int32) { self.descriptor = descriptor }
 }
 
 /// Synchronous file/process I/O: async callers must use BlockingIO.run.
@@ -50,12 +58,14 @@ public struct SystemProcessSpawner: ProcessSpawner {
             !key.isEmpty && !key.contains("=") && !key.utf8.contains(0) && !value.utf8.contains(0)
         }) else { throw LauncherError.io("Invalid process arguments or environment") }
 
-        let log: Int32? = switch output {
+        let destination: Int32? = switch output {
         case .file(let url): try openProcessLog(url)
         case .ownedFile(let owned): try owned.file.duplicateForSpawning()
+        case .stdoutPipe(let pipe):
+            try duplicateProcessPipe(pipe)
         case .discard: nil
         }
-        defer { if let log { close(log) } }
+        defer { if let destination { close(destination) } }
 
         var attributes: posix_spawnattr_t?
         try checkSpawn(posix_spawnattr_init(&attributes))
@@ -81,15 +91,19 @@ public struct SystemProcessSpawner: ProcessSpawner {
             try checkSpawn(posix_spawn_file_actions_addchdir_np(&actions, currentDirectory.path))
         }
         try checkSpawn(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
-        if let log {
-            try checkSpawn(posix_spawn_file_actions_adddup2(&actions, log, STDOUT_FILENO))
-            try checkSpawn(posix_spawn_file_actions_adddup2(&actions, log, STDERR_FILENO))
+        if let destination {
+            try checkSpawn(posix_spawn_file_actions_adddup2(&actions, destination, STDOUT_FILENO))
         } else {
-            // /dev/null is intentionally not passed through the regular-file log check.
             try checkSpawn(posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0))
+        }
+        if case .stdoutPipe = output {
+            try checkSpawn(posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
+        } else if let destination {
+            try checkSpawn(posix_spawn_file_actions_adddup2(&actions, destination, STDERR_FILENO))
+        } else {
             try checkSpawn(posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
         }
-        if let log { try checkSpawn(posix_spawn_file_actions_addclose(&actions, log)) }
+        if let destination { try checkSpawn(posix_spawn_file_actions_addclose(&actions, destination)) }
 
         return try withProcessStrings([executable.path] + arguments) { argv in
             try withProcessStrings(environment.keys.sorted().map { $0 + "=" + environment[$0]! }) { envp in
@@ -135,6 +149,12 @@ private func openProcessLog(_ url: URL) throws -> Int32 {
     let descriptor = fcntl(opened, F_DUPFD_CLOEXEC, 3)
     guard descriptor >= 0 else { throw LauncherError.io("Duplicating process log") }
     return descriptor
+}
+
+private func duplicateProcessPipe(_ pipe: ProcessOutputPipe) throws -> Int32 {
+    let fd = fcntl(pipe.descriptor, F_DUPFD_CLOEXEC, 3)
+    guard fd >= 0 else { throw LauncherError.io("Cannot duplicate child stdout pipe") }
+    return fd
 }
 
 private func checkSpawn(_ status: Int32) throws {

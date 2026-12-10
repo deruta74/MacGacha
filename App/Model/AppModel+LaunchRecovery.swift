@@ -65,6 +65,7 @@ import Launch
                 recordVerifiedEnd(id)
                 // Load notices before cancelling this observer's ticker, so its
                 // cancellation cannot suppress the BlockingIO-backed notice read.
+                await refreshPerformanceHistory()
                 await refreshPlayTime()
                 let notices = try? await launchServices.notices()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
@@ -79,6 +80,7 @@ import Launch
             let hasEnded = observation.hasEnded || knownEndedLaunchGames.contains(id)
             if hasEnded {
                 recordVerifiedEnd(id)
+                await refreshPerformanceHistory()
                 await refreshPlayTime()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
             } else { liveLaunchGames.insert(id) }

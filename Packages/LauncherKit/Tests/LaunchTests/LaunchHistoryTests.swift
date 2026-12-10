@@ -172,8 +172,23 @@ import GameLibrary
             compatibilityComponentIDs: old.compatibilityComponentIDs, recipeVersion: old.recipeVersion, settings: old.settings)
         #expect(LaunchComparison(previous: old, current: hotfix).changes == [.game])
     }
-    @Test func qualifiedBaselineSurvivesRestartAndRetryIsSingleUseWithoutPreferenceWrites() async throws {
-        let f = try await ManagerFixture.make(logsEnabled: false), manager = f.manager(), events = ManagerEvents()
+    @Test func performanceOptInDoesNotCountAsACompatibilityChange() throws {
+        let prior = try configuration()
+        var settings = prior.settings
+        settings.measurePerformance.toggle()
+        let current = try configuration(settings: settings)
+        #expect(LaunchComparison(previous: prior, current: current).changes.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func qualifiedBaselineSurvivesRestartAndRetryIsSingleUseWithoutPreferenceWrites(oldMeasurement: Bool) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        try await BlockingIO.run {
+            var settings = LaunchSettings.defaults(for: f.game.id)
+            settings.measurePerformance = oldMeasurement
+            try LaunchSettingsStore(paths: f.paths).save(settings, for: f.game.id)
+        }
+        let manager = f.manager(performanceAvailability: .init { false }), events = ManagerEvents()
         let consumer = await f.consume(manager, events: events)
         await events.waitForRunning(); await manager.markReady(game: f.game.id); await events.waitForReady()
         await f.clock.waitForSleep(1, duration: .seconds(3)); f.clock.advance(by: .seconds(120))
@@ -193,7 +208,9 @@ import GameLibrary
             reason: .unknown, attempted: earlyAttempt)
         #expect(earlyFailure.comparison?.changes.isEmpty == true)
         #expect(earlyFailure.retryID == nil)
+        #expect(prior.settings.measurePerformance == oldMeasurement)
         var changed = baseline.configuration.settings; changed.metalHUD = true
+        changed.measurePerformance = false
         let saved = changed
         try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).save(saved, for: f.game.id) }
         let globalBefore = try await BlockingIO.run { try GlobalLaunchSettingsStore(paths: f.paths).load() }
@@ -210,7 +227,8 @@ import GameLibrary
             if case .failed(let value) = event { retried = value }
         }
         #expect(retried?.diagnosis?.retryID == nil)
-        #expect(retried?.diagnosis?.attempted?.settings == baseline.configuration.settings)
+        var expectedRetry = baseline.configuration.settings; expectedRetry.measurePerformance = false
+        #expect(retried?.diagnosis?.attempted?.settings == expectedRetry)
         #expect(try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).load(f.game.id) } == saved)
         #expect(try await BlockingIO.run { try GlobalLaunchSettingsStore(paths: f.paths).load() } == globalBefore)
         #expect(retried?.diagnosis?.attempted?.gameModeEnabled == baseline.configuration.gameModeEnabled)

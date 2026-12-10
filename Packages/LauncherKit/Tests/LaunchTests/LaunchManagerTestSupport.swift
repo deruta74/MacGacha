@@ -222,6 +222,8 @@ final class ManagerFixture: Sendable {
         log: EventLog? = nil, displayProbe: any DisplayProbe = FixedDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         runner overrideRunner: (any ProcessRunner)? = nil, runtimes overrideRuntimes: (any LaunchRuntimeProviding)? = nil, clock overrideClock: ManagerClock? = nil, bootSessionUUID: String = ManagerFixture.bootSessionUUID,
         playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
+        performanceAvailability: PerformanceTracerAvailability = PerformanceTracerAvailability(),
+        startPerformanceTrace: @escaping SystemPerformanceTracer.Start = SystemPerformanceTracer.start,
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
@@ -231,7 +233,8 @@ final class ManagerFixture: Sendable {
             playTimeInstant: overrideInstant ?? { [clock = overrideClock ?? clock] in
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
-            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now)
+            }, beforeSessionLogWrite: beforeSessionLogWrite, performanceAvailability: performanceAvailability,
+            startPerformanceTrace: startPerformanceTrace, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

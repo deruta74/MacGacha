@@ -191,6 +191,36 @@ struct AppModelLaunchTests {
         #expect(saved == otherSettings)
     }
 
+    @Test func performanceSettingAndSummaryAreEditionLocal() async throws {
+        let fixture = try LaunchModelFixture(); defer { fixture.remove() }
+        let model = fixture.model, game = "starrail"
+        let store = PerformanceHistoryStore(paths: fixture.paths)
+        let first = try JSONDecoder().decode(PerformanceSummary.self, from: Data(
+            #"{"measuredSeconds":30,"averageFPS":48,"truncated":false,"likelyCause":{"none":{}}}"#.utf8))
+        try await store.record(first, game: game)
+        await model.reattachOnStart()
+        #expect(model.performanceSummary(for: game) == first)
+        #expect(model.performanceSummary(for: "starrail-cn") == nil)
+        #expect(!model.offersPerformanceMeasurement(for: game))
+        model.setGameRecord(game, try await model.gameServices.record(game))
+        #expect(model.offersPerformanceMeasurement(for: game))
+        #expect(!model.measurePerformance(for: game))
+        try model.setMeasurePerformance(true, for: game)
+        #expect(model.measurePerformance(for: game))
+        try await model.flushLaunchSettings()
+        let next = fixture.makeModel()
+        await next.reattachOnStart()
+        #expect(next.measurePerformance(for: game))
+        #expect(!next.measurePerformance(for: "starrail-cn"))
+        let second = try JSONDecoder().decode(PerformanceSummary.self, from: Data(
+            #"{"measuredSeconds":40,"averageFPS":60,"truncated":false,"likelyCause":{"none":{}}}"#.utf8))
+        try await store.record(second, game: game)
+        await next.handleLaunch(.ended(normal: true), id: game)
+        #expect(next.performanceSummary(for: game) == second)
+        await next.handleLaunch(.note(.performanceUnavailable), id: game)
+        #expect(next.launchPerformanceUnavailable == [game])
+    }
+
     @Test(arguments: ["starrail", "starrail-cn"]) func starRailUnlockTargetIsValidatedBeforeSaving(game: String) throws {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
         let original = fixture.model.launchSettings(for: game)

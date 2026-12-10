@@ -80,6 +80,12 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         self.metalHUDPosition = metalHUDPosition; self.metalHUDSize = metalHUDSize
     }
 
+    public var supportsPerformanceMeasurement: Bool {
+        switch backend {
+        case .d3dmetal, .dxmt: true
+        }
+    }
+
     public static func defaults(for game: String) -> Self {
         Self(backend: .d3dmetal, retina: false, frameLimit: GameDefinition.find(game)?.family == .zzz ? nil : 60,
             directX12: GameDefinition.find(game)?.family == .zzz, compatibilityPatches: true)

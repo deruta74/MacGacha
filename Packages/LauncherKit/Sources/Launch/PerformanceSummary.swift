@@ -21,6 +21,16 @@ public struct PerformanceSummary: Codable, Equatable, Sendable {
     public let truncated: Bool
     public let likelyCause: LikelyCause
 
+    func withSessionContext(refreshHz: Double?, confirmedGameCap: Int?) -> Self {
+        let refresh = refreshHz.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let cap = [frameCap, confirmedGameCap].compactMap { $0 }.min()
+        return Self(measuredSeconds: measuredSeconds, averageFPS: averageFPS, lowestWindowFPS: lowestWindowFPS,
+            meanFrameIntervalMS: meanFrameIntervalMS, frameIntervalStdDevMS: frameIntervalStdDevMS,
+            meanGPUWalltimeMS: meanGPUWalltimeMS, meanPresentLatenessMS: meanPresentLatenessMS,
+            displayRefreshHz: refresh, frameCap: cap, truncated: truncated,
+            likelyCause: Self.classify(fps: averageFPS, interval: meanFrameIntervalMS, gpu: meanGPUWalltimeMS, refreshHz: refresh, cap: cap))
+    }
+
     static func classify(fps: Double, interval: Double?, gpu: Double?, refreshHz: Double?, cap: Int?) -> LikelyCause {
         if let cap, let refreshHz, let interval, fps < Double(cap) * 0.9 {
             let periods = interval * refreshHz / 1_000
@@ -34,8 +44,10 @@ public struct PerformanceSummary: Codable, Equatable, Sendable {
         return .none
     }
 
+    static let minimumMeasuredSeconds = 30.0
+
     var isValid: Bool {
-        guard measuredSeconds.isFinite, measuredSeconds >= 30,
+        guard measuredSeconds.isFinite, measuredSeconds >= Self.minimumMeasuredSeconds,
             averageFPS.isFinite, averageFPS > 0,
             [lowestWindowFPS, meanFrameIntervalMS, frameIntervalStdDevMS, meanGPUWalltimeMS]
                 .compactMap({ $0 }).allSatisfy({ $0.isFinite && $0 >= 0 }),

@@ -335,6 +335,9 @@ final class AppModel {
         didSet { dockStartingIndicator.setStarting(launchStates.values.contains { $0.showsDockStarting }) }
     }
     var successfulLaunches: [String: SuccessfulLaunch] = [:]
+    var performanceSummaries: [String: PerformanceSummary] = [:]
+    var launchPerformanceUnavailable: Set<String> = []
+    @ObservationIgnored var performanceRefreshRevision = UUID()
     var playTimeSummaries: [String: PlayTimeSummary] = [:]
     @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?

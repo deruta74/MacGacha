@@ -89,7 +89,7 @@ struct PerformanceTraceParser {
         mutating func add(_ stats: Window) {
             guard let start = stats.start, let end = stats.end, start.isFinite, end.isFinite, start >= 0, end > start,
                 lastEnd.map({ start >= $0 }) ?? true,
-                let presented = stats.presented, let count = presented.frames, count >= 0 else { return }
+                let presented = stats.presented, let count = presented.frames, count > 0 else { return }
             let duration = end - start, fps = Double(count) / duration
             guard fps.isFinite, (seconds + duration).isFinite else { return }
             lastEnd = end
@@ -97,7 +97,7 @@ struct PerformanceTraceParser {
             frames += Double(count)
             // The native listener can coalesce windows. Its aggregate is useful
             // for the mean, but cannot reveal the lowest constituent window.
-            if stats.intervals == 1, count > 0 {
+            if stats.intervals == 1 {
                 let reported = presented.fps.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? fps
                 lowestFPS = min(lowestFPS ?? reported, reported)
             }

@@ -7,6 +7,18 @@ import LauncherCore
 @testable import Launch
 
 @Suite struct DisplayProbeTests {
+    @Test func actualWindowDisplayIsUsedOnlyWhenUnambiguous() {
+        let first = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let second = CGRect(x: 100, y: 0, width: 100, height: 100)
+        let displays: [(id: UInt32, bounds: CGRect)] = [(1, first), (2, second)]
+        let mostlySecond = CGRect(x: 80, y: 20, width: 100, height: 60)
+        let equal = CGRect(x: 50, y: 20, width: 100, height: 60)
+        #expect(SystemDisplayProbe.windowDisplay(windows: [mostlySecond], displays: displays) == 2)
+        #expect(SystemDisplayProbe.windowDisplay(windows: [equal], displays: displays) == nil)
+        #expect(SystemDisplayProbe.windowDisplay(windows: [mostlySecond, first], displays: displays) == nil)
+        #expect(SystemDisplayProbe.windowDisplay(windows: [], displays: displays) == nil)
+    }
+
     @Test func onlineEnumerationKeepsSleepingDisplayBeforeSelectedMonitor() throws {
         let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "Main", isMain: true)
         let sleeping = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "", isMain: false)

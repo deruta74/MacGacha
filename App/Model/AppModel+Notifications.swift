@@ -93,8 +93,10 @@ import LauncherCore
 
     func drainForApplicationQuit() -> Task<Void, Never>? {
         let queue = stopUpdateQueueForQuit()
-        guard queue != nil || notificationTask != nil else { return nil }
+        let launchPending = launchSlotOwner != nil || !launchTasks.isEmpty || !liveLaunchGames.isEmpty
+        guard queue != nil || notificationTask != nil || launchPending else { return nil }
         return Task {
+            if launchPending { await launchServices.stopPerformanceMeasurementForQuit() }
             // A final transfer or preparation can enqueue a notification as it drains.
             await queue?.value
             while let notification = notificationTask { await notification.value }

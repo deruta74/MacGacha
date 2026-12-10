@@ -37,8 +37,9 @@ public struct PerformanceHistoryStore: Sendable {
         try root.createRootDurably()
         let fs = try root.pinRoot()
         try fs.createDirectoryDurably(at: SafeRelativePath("PerformanceHistory"))
-        let lock = try InstallLock(fs: fs, path: SafeRelativePath("PerformanceHistory/.lock"))
-        defer { withExtendedLifetime(lock) {} }
+        let lock = try InstallLock(fs: fs, path: SafeRelativePath("PerformanceHistory/.lock"),
+            retries: InstallLock.shortWaitRetries)
+        defer { lock.release() }
         var state = try read(in: fs)
         state.games[game] = summary
         let bytes = try JSONEncoder().encode(state)

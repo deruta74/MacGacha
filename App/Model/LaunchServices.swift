@@ -23,6 +23,7 @@ protocol LaunchServices: Sendable {
     func session(_ id: String) async -> LaunchSession?
     func gameProcessIDs(_ id: String) async -> [Int32]
     func markReady(_ id: String) async
+    func stopPerformanceMeasurementForQuit() async
     func notices() async throws -> [RecoveryNotice]
     func acknowledge(_ id: UUID) async throws
 }
@@ -31,6 +32,8 @@ extension LaunchServices {
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> { throw LaunchConfigurationError.previousUnavailable }
     func successfulLaunches() async throws -> [String: SuccessfulLaunch] { [:] }
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis { LaunchDiagnosis(reason: reason, previous: nil, attempted: nil) }
+
+    func stopPerformanceMeasurementForQuit() async {}
 
     func startupReattachment() async throws -> LaunchStartupResult { LaunchStartupResult(sessions: try await reattach()) }
 }
@@ -124,6 +127,9 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init)?.lowercased() ?? ""
     }
     func markReady(_ id: String) async { try? await manager().markReady(game: id) }
+    func stopPerformanceMeasurementForQuit() async {
+        if let manager = try? await manager() { await manager.stopPerformanceMeasurementForQuit() }
+    }
     func notices() async throws -> [RecoveryNotice] { try await manager().pendingRecoveryNotices() }
     func acknowledge(_ id: UUID) async throws { try await manager().acknowledgeRecoveryNotice(id: id) }
 }

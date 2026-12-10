@@ -120,6 +120,7 @@ import RuntimeManager
                     self.globalLaunchSettings = settings.1; self.durableGlobalLaunchSettings = settings.1
                 }
             } catch { self.launchStartupError = launcherError(error); self.show(error) }
+            await self.refreshPerformanceHistory()
         }
         launchStartupTask = task
         await task.value
@@ -215,6 +216,7 @@ import RuntimeManager
         rememberHonkaiServer(for: id)
         defaults?.set(id, forKey: Self.selectedGameKey)
         launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil
+        launchPerformanceUnavailable.remove(id)
         launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
         launchObservationGenerations[id] = UUID()
@@ -305,6 +307,7 @@ import RuntimeManager
             case .starRailSettingsMissing: launchNotes[id] = .starRailSettingsMissing
             case .surroundUnavailable: launchNotes[id] = .surroundUnavailable
             case .fpsUnlockUnavailable: launchNotes[id] = .fpsUnlockUnavailable
+            case .performanceUnavailable: launchPerformanceUnavailable.insert(id)
             case .hostsFileRedirects(let matches): launchHostsFileRedirects[id] = matches
             }
         case .running:
@@ -315,6 +318,7 @@ import RuntimeManager
         case .ready: launchStates[id] = .ready; launchWindows.ready(gameID: id)
         case .ended:
             recordVerifiedEnd(id)
+            await refreshPerformanceHistory()
             await refreshPlayTime()
             await refreshLaunchHistory()
         case .restored(let outcome):

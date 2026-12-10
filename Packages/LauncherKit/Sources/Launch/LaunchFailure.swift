@@ -45,7 +45,7 @@ public struct LaunchFailure: Error, Sendable {
 }
 
 public enum LaunchNote: Sendable, Equatable {
-    case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable
+    case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable, performanceUnavailable
     case hostsFileRedirects(HostsFileRedirects)
 }
 
