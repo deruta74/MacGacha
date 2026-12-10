@@ -8,6 +8,16 @@ import TestSupport
 @testable import Launch
 
 @Suite struct LaunchSettingsTests {
+    @Test func measurePerformanceIsOptInAndAlwaysEncoded() throws {
+        var settings = try JSONDecoder().decode(LaunchSettings.self, from: Data("{}".utf8))
+        #expect(!settings.measurePerformance)
+        let encoded = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(encoded["measurePerformance"] as? Bool == false)
+        settings.measurePerformance = true
+        #expect(try JSONDecoder().decode(LaunchSettings.self, from: JSONEncoder().encode(settings)).measurePerformance)
+        #expect(String(describing: settings).contains("measurePerformance: true"))
+    }
+
     @Test func metalHUDOptionsAlwaysEncodeLegacyDefaults() throws {
         let settings = try JSONDecoder().decode(LaunchSettings.self, from: Data(#"{"metalHUD":true}"#.utf8))
         let encoded = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])

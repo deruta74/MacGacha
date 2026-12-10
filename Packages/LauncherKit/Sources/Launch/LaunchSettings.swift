@@ -58,6 +58,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public var compatibilityPatches: Bool
     public var display: DisplayChoice?
     public var surroundSound: Bool
+    public var measurePerformance: Bool
     public var metalHUD: Bool
     public var metalHUDContents: MetalHUDContents
     public var metalHUDElements: [MetalHUDElement]
@@ -69,10 +70,11 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public init(backend: RuntimeBackend, retina: Bool, frameLimit: Int?, directX12: Bool, compatibilityPatches: Bool, display: DisplayChoice? = nil,
         unlockFPS: Bool = false, unlockTarget: Int = 120, surroundSound: Bool = false, metalHUD: Bool = false,
         metalHUDContents: MetalHUDContents = .standard, metalHUDElements: [MetalHUDElement] = [.fps, .frameinterval, .gputime],
-        metalHUDPosition: MetalHUDPosition = .topRight, metalHUDSize: MetalHUDSize = .standard) {
+        metalHUDPosition: MetalHUDPosition = .topRight, metalHUDSize: MetalHUDSize = .standard, measurePerformance: Bool = false) {
         self.backend = backend; self.retina = retina; self.frameLimit = frameLimit
         self.directX12 = directX12; self.compatibilityPatches = compatibilityPatches; self.display = display
         self.unlockFPS = unlockFPS; self.unlockTarget = unlockTarget; self.surroundSound = surroundSound
+        self.measurePerformance = measurePerformance
         self.metalHUD = metalHUD
         self.metalHUDContents = metalHUDContents; self.metalHUDElements = metalHUDElements
         self.metalHUDPosition = metalHUDPosition; self.metalHUDSize = metalHUDSize
@@ -84,7 +86,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey { case backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, metalHUD,
-        metalHUDContents, metalHUDElements, metalHUDPosition, metalHUDSize }
+        metalHUDContents, metalHUDElements, metalHUDPosition, metalHUDSize, measurePerformance }
     // The store supplies the game so absent fields get that game's defaults.
     // A standalone decoder uses the shared defaults (60 FPS, DirectX 12 off).
     static let gameKey = CodingUserInfoKey(rawValue: "MacGacha.launchSettings.game")!
@@ -98,6 +100,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         compatibilityPatches = try c.decodeIfPresent(Bool.self, forKey: .compatibilityPatches) ?? defaults.compatibilityPatches
         display = try c.decodeIfPresent(DisplayChoice.self, forKey: .display)
         surroundSound = try c.decodeIfPresent(Bool.self, forKey: .surroundSound) ?? false
+        measurePerformance = try c.decodeIfPresent(Bool.self, forKey: .measurePerformance) ?? false
         metalHUD = try c.decodeIfPresent(Bool.self, forKey: .metalHUD) ?? false
         // Unknown HUD names in hand-edited files do not discard unrelated settings.
         metalHUDContents = MetalHUDContents(rawValue: try c.decodeIfPresent(String.self, forKey: .metalHUDContents) ?? "") ?? defaults.metalHUDContents
@@ -122,6 +125,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         try c.encode(directX12, forKey: .directX12); try c.encode(compatibilityPatches, forKey: .compatibilityPatches)
         try c.encodeIfPresent(display, forKey: .display)
         try c.encode(surroundSound, forKey: .surroundSound)
+        try c.encode(measurePerformance, forKey: .measurePerformance)
         try c.encode(metalHUD, forKey: .metalHUD)
         try c.encode(metalHUDContents, forKey: .metalHUDContents)
         try c.encode(metalHUDElements, forKey: .metalHUDElements)
