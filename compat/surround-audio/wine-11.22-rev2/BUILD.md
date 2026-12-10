@@ -37,20 +37,31 @@ the stereo front pair through CoreAudio. Returning to a mono/stereo route
 reselects the spatial mixer. Until the next client buffer-service call,
 already-queued audio may still use the previous mix on the new route.
 
-For a cached `GetBufferSize`, the pre-sized handoff envelope is up to
-4,096 physical frames per quantum at a nominal device rate of at least
-32 kHz. The following stream advertises at least
-`ceil(4096 × clientRate / 32000)` frames or the larger initially reported
-AU maximum, within the 65,536-client-frame hard bound. A 48 kHz stream
-reserves 6,144 frames, enough for the 4,459 frames required by a 4,096-frame
-pull at 44.1 kHz. This is storage capacity, not a queue target. The driver
-does not increase the requested period or prefill the ring. A client
-that chooses to fill its entire reported capacity can queue more.
-Within and outside the envelope, observed pulls can trigger bounded,
-best-effort ring growth after any outstanding buffer is released.
-Wrapped queued frames retain their order. A callback still underruns
-if the game has not supplied enough audio, including when a client
-permanently caps writes below an out-of-envelope pull.
+A following stream's `GetBufferSize` stays at the requested Windows
+duration, independent of its physical ring capacity. At 48 kHz, a WinMM
+client filling its requested 100 ms still queues 4,800 frames on an
+ordinary route. The initial ring reserve covers 4,096 device frames
+at nominal rates of at least 32 kHz, up to a 65,536-client-frame
+reservation bound. At 48 kHz this gives 6,144 backing frames. The producer
+also grows the ring proactively for larger bounded device estimates,
+such as 8,192 frames at 48 kHz, and from observed larger pulls. Wrapped
+frames retain order across growth, and outstanding buffer loans keep
+their original backing memory.
+
+If a device estimate exceeds the advertised capacity, the producer
+stages the oldest committed frames for the next device pull and reports
+padding only for the remaining Windows queue. A client that caches its
+capacity can refill the difference without changing `GetBufferSize`.
+For example, a client with a cached 4,096-frame capacity can supply
+363 more frames before the first 4,459-frame pull at 44.1 kHz, provided
+its old queue is full and it services the new route before the pull.
+The render callback consumes the staged prefix in FIFO order, and
+the playback clock advances only when the callback consumes frames.
+Returning to a smaller quantum removes the staging allowance and stops
+additional admission until any excess drains. The larger route may
+temporarily hold a full device quantum, but the driver does not prefill
+samples or raise the queue depth on an ordinary route. A callback can
+still underrun if the client supplies too little data before it fires.
 
 Master, session-channel and stream-channel gains are applied to the
 stream samples before spatial rendering, downmix or the stock mixer.
@@ -71,27 +82,29 @@ denied:
 
 ```sh
 SURROUND_AUDIO_CACHE_DIR=/tmp/surround-cache scripts/build-surround-audio-1122-rev2.sh /tmp/surround-unused --fetch-only
+work=$(mktemp -d /tmp/surround-rev2-build.XXXXXXXX)
 profile='(version 1) (allow default) (deny network*)'
-SURROUND_AUDIO_CACHE_DIR=/tmp/surround-cache sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh /tmp/s2-final-b --offline --verify
-SURROUND_AUDIO_CACHE_DIR=/tmp/surround-cache sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh /tmp/s2-final-c --offline --verify
-cmp /tmp/s2-final-b/x86_64-unix/winecoreaudio.so /tmp/s2-final-c/x86_64-unix/winecoreaudio.so
-cmp /tmp/s2-final-b/surround-audio-wine-11.22-2.zip /tmp/s2-final-c/surround-audio-wine-11.22-2.zip
+SURROUND_AUDIO_CACHE_DIR=/tmp/surround-cache sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh "$work/out-a" --offline --verify
+SURROUND_AUDIO_CACHE_DIR=/tmp/surround-cache sandbox-exec -p "$profile" scripts/build-surround-audio-1122-rev2.sh "$work/out-b" --offline --verify
+cmp "$work/out-a"/x86_64-unix/winecoreaudio.so "$work/out-b"/x86_64-unix/winecoreaudio.so
+cmp "$work/out-a"/surround-audio-wine-11.22-2.zip "$work/out-b"/surround-audio-wine-11.22-2.zip
 python3 -I scripts/test-surround-audio.py --wine-1122-rev2
 python3 -I scripts/test-surround-audio.py --wine-1122-rev2 --sanitize
-MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD=/tmp/s2-final-b swift test --package-path Packages/LauncherKit --scratch-path /tmp/s2-swift --filter SurroundAudioIntegrationTests
+MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD="$work/out-a" swift test --package-path Packages/LauncherKit --scratch-path /tmp/s2-swift --filter SurroundAudioIntegrationTests
 ```
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-2.zip` | 271,214 | `a505a6daeebeb1a5b22c5be683a305e1de57fda4d42c1fb1a2dcd5633c23381a` |
-| `x86_64-unix/winecoreaudio.so` | 112,160 | `f8b9e11f29189511ac5ab1a7f44ba8c49bd59f46a2072e22ff729525d6df04a3` |
+| `surround-audio-wine-11.22-2.zip` | 273,445 | `d6d105fd7469304e2c2021167e27985a545472a640db151e8500f5ba6339563d` |
+| `x86_64-unix/winecoreaudio.so` | 112,160 | `abba9338e85149bec30a2cc13e27cdb858365cf7c41f82a213f387e1ec49e5ef` |
 
-The ZIP expands to 1,018,714 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,029,806 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 2 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
 input bytes and synthetic dyld loading. The fake-AudioUnit harness covers
-live route transitions, ring growth, mute and latency without opening devices.
+live route transitions, cached capacity, WinMM-style queue depth, mixer
+lease/retry, stream-only gain and latency without opening devices.
 The package probe uses the pinned test descriptor, installs in a temporary
 root, checks and loads the resulting module bytes, then removes the
 component. Real hardware and games are not exercised by these checks.

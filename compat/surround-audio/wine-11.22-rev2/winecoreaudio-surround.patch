@@ -55,6 +55,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
      EDataFlow flow;
      DWORD flags;
+@@ -95,7 +112,7 @@
+     BOOL playing, please_quit;
+     REFERENCE_TIME period;
+     UINT32 period_frames;
+-    UINT32 bufsize_frames;
++    UINT32 bufsize_frames, client_bufsize_frames, staged_render_frames;
+     UINT32 lcl_offs_frames, held_frames, wri_offs_frames, tmp_buffer_frames;
+     UINT32 cap_bufsize_frames, cap_offs_frames, cap_held_frames;
+     UINT64 written_frames;
 @@ -296,10 +313,18 @@
      for(i = 0; i < params->num; i++){
          const SIZE_T name_len = CFStringGetLength(info[i].name) + 1;
@@ -254,7 +263,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
            stream->flow == eRender ? "render" : "capture", stream->share,
            stream->fmt->nChannels, stream->dev_id, stream->follows_default_output);
-@@ -1350,40 +1335,63 @@
+@@ -1350,40 +1335,54 @@
      if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
          stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
  
@@ -286,16 +295,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -    if(sc != noErr){
 -        WARN("Couldn't set callback: %x\n", (int)sc);
 -        params->result = osstatus_to_hresult(sc);
--        goto end;
--    }
--
--    sc = AudioUnitInitialize(stream->unit);
--    if(sc != noErr){
--        WARN("Couldn't initialize: %x\n", (int)sc);
--        params->result = osstatus_to_hresult(sc);
--        goto end;
--    }
--
 +    if (!spatial)
 +    {
 +        if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output))){
@@ -333,24 +332,23 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        }
 +    }
 +
-+    if (stream->follows_default_output)
++    if (stream->follows_default_output && !ca_follow_init_ring(stream))
 +    {
-+        stream->follow_buffer_device = get_stream_device(stream);
-+        stream->follow_device_frames = ca_follow_device_frames(stream->follow_buffer_device,
-+                                                                stream->fmt->nSamplesPerSec);
-+        stream->bufsize_frames = max(stream->bufsize_frames, stream->follow_device_frames);
-+        stream->bufsize_frames = max(stream->bufsize_frames, ca_follow_initial_frames(stream->unit, stream->fmt->nSamplesPerSec));
-+        if (!stream->bufsize_frames || !stream->fmt->nBlockAlign ||
-+            stream->bufsize_frames > UINT_MAX / stream->fmt->nBlockAlign)
-+        {
-+            params->result = E_INVALIDARG;
-+            goto end;
-+        }
-+    }
++        params->result = E_INVALIDARG;
+         goto end;
+     }
+-
+-    sc = AudioUnitInitialize(stream->unit);
+-    if(sc != noErr){
+-        WARN("Couldn't initialize: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
      size = stream->bufsize_frames * stream->fmt->nBlockAlign;
      if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
                                 &size, MEM_COMMIT, PAGE_READWRITE)){
-@@ -1455,6 +1463,7 @@
+@@ -1455,6 +1454,7 @@
      if(FAILED(params->result)){
          if(stream->converter) AudioConverterDispose(stream->converter);
          if(stream->unit) AudioComponentInstanceDispose(stream->unit);
@@ -358,7 +356,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
          free(stream->resamp_buffer);
          free(stream->wrap_buffer);
-@@ -1464,6 +1473,7 @@
+@@ -1464,6 +1464,7 @@
              NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
                                  &size, MEM_RELEASE);
          }
@@ -366,7 +364,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          free(stream->fmt);
          free(stream);
      } else {
-@@ -1491,6 +1501,7 @@
+@@ -1491,6 +1492,7 @@
          AudioComponentInstanceDispose(stream->unit);
      }
  
@@ -374,7 +372,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
      if(stream->converter) AudioConverterDispose(stream->converter);
      free(stream->resamp_buffer);
-@@ -1506,6 +1517,7 @@
+@@ -1506,6 +1508,7 @@
          NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer,
                              &size, MEM_RELEASE);
      }
@@ -382,7 +380,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      free(stream->fmt);
      free(stream);
      params->result = S_OK;
-@@ -1537,6 +1549,12 @@
+@@ -1537,6 +1540,12 @@
  
      params->fmt->Samples.wValidBitsPerSample = params->fmt->Format.wBitsPerSample;
      params->fmt->Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
@@ -395,7 +393,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1679,6 +1697,7 @@
+@@ -1679,6 +1688,7 @@
              break;
          }
  
@@ -403,15 +401,16 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          ca_wrap_buffer(stream->local_buffer,
                         stream->wri_offs_frames * stream->fmt->nBlockAlign,
                         stream->bufsize_frames * stream->fmt->nBlockAlign,
-@@ -1700,6 +1719,7 @@
+@@ -1700,109 +1710,66 @@
      struct get_buffer_size_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
  
 +    ca_service_render_route(stream);
      os_unfair_lock_lock(&stream->lock);
-     *params->frames = stream->bufsize_frames;
+-    *params->frames = stream->bufsize_frames;
++    *params->frames = ca_client_buffer_size(stream);
      os_unfair_lock_unlock(&stream->lock);
-@@ -1707,94 +1727,46 @@
+     params->result = S_OK;
      return STATUS_SUCCESS;
  }
  
@@ -525,7 +524,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1810,6 +1782,7 @@
+ 
+ static UINT32 get_current_padding_nolock(struct coreaudio_stream *stream)
+ {
+-    if(stream->flow == eCapture) capture_resample(stream);
+-    return stream->held_frames;
++    if(stream->flow == eCapture)
++    {
++        capture_resample(stream);
++        return stream->held_frames;
++    }
++    return ca_client_render_padding(stream);
+ }
+ 
+ static NTSTATUS unix_get_current_padding(void *args)
+@@ -1810,6 +1777,7 @@
      struct get_current_padding_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
  
@@ -533,7 +546,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      os_unfair_lock_lock(&stream->lock);
      *params->padding = get_current_padding_nolock(stream);
      os_unfair_lock_unlock(&stream->lock);
-@@ -1921,6 +1894,7 @@
+@@ -1903,6 +1871,7 @@
+         else
+             stream->written_frames += stream->held_frames;
+         stream->held_frames = 0;
++        stream->staged_render_frames = 0;
+         stream->lcl_offs_frames = 0;
+         stream->wri_offs_frames = 0;
+         stream->cap_offs_frames = 0;
+@@ -1921,6 +1890,7 @@
      SIZE_T size;
      UINT32 pad;
  
@@ -541,7 +562,16 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      os_unfair_lock_lock(&stream->lock);
  
      pad = get_current_padding_nolock(stream);
-@@ -2219,6 +2193,20 @@
+@@ -1933,7 +1903,7 @@
+         params->result = S_OK;
+         goto end;
+     }
+-    if(pad + params->frames > stream->bufsize_frames){
++    if(!ca_render_buffer_fits(stream, pad, params->frames)){
+         params->result = AUDCLNT_E_BUFFER_TOO_LARGE;
+         goto end;
+     }
+@@ -2219,6 +2189,20 @@
      struct get_prop_value_params *params = args;
      const PROPERTYKEY *prop = params->prop;
  
@@ -562,10 +592,17 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(IsEqualPropertyKey(*prop, DEVPKEY_Device_InstanceId)){
          DWORD vid = 0, pid = 0;
  
-@@ -2253,33 +2241,8 @@
- {
-     struct set_volumes_params *params = args;
-     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+@@ -2246,40 +2230,6 @@
+     }
+ 
+     params->result = E_NOTIMPL;
+-    return STATUS_SUCCESS;
+-}
+-
+-static NTSTATUS unix_set_volumes(void *args)
+-{
+-    struct set_volumes_params *params = args;
+-    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 -    AudioDeviceID device = get_stream_device(stream);
 -    Float32 level = params->master_volume;
 -    OSStatus sc;
@@ -593,8 +630,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -        }
 -    }
 -
-+    /* ISimpleAudioVolume/IAudioStreamVolume are not endpoint volume controls. */
-+    ca_set_stream_gains(stream, params->master_volume, params->session_volumes, params->volumes);
      return STATUS_SUCCESS;
  }
  
@@ -1181,7 +1216,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-follow.h
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,451 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio follow fixes — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_FOLLOW_H
@@ -1210,9 +1245,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    Float64 rate = ca_follow_nominal_rate(device), scaled;
 +    UInt32 frames, size = sizeof(frames);
 +
-+    if (rate < CA_FOLLOW_MIN_DEVICE_RATE ||
-+        AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &frames) ||
-+        size != sizeof(frames) || frames > CA_FOLLOW_DEVICE_QUANTUM) return 0;
++    if (!rate || AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &frames) ||
++        size != sizeof(frames)) return 0;
 +    scaled = ceil(frames * (Float64)client_rate / rate);
 +    return scaled <= CA_FOLLOW_MAX_FRAMES ? (UInt32)scaled : 0;
 +}
@@ -1288,8 +1322,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +                       CA_FOLLOW_MIN_DEVICE_RATE - 1) / CA_FOLLOW_MIN_DEVICE_RATE;
 +    UInt32 capacity = min(budget, CA_FOLLOW_MAX_FRAMES);
 +
-+    /* This is capacity, not a queue target. Preserve the requested period
-+     * and current padding, even when the AU can pull a larger quantum. */
++    /* Backing memory only. The Windows buffer size is negotiated separately. */
 +    if (!AudioUnitGetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
 +                              kAudioUnitScope_Global, 0, &frames, &size) &&
 +        size == sizeof(frames) && frames <= CA_FOLLOW_MAX_FRAMES && frames > capacity)
@@ -1334,6 +1367,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        if (gain != 1.0f) stream->apply_gains = TRUE;
 +    }
 +    os_unfair_lock_unlock(&stream->lock);
++}
++
++static NTSTATUS unix_set_volumes(void *args)
++{
++    struct set_volumes_params *params = args;
++    struct coreaudio_stream *stream = handle_get_stream(params->stream);
++    /* ISimpleAudioVolume/IAudioStreamVolume are not endpoint volume controls. */
++    ca_set_stream_gains(stream, params->master_volume, params->session_volumes, params->volumes);
++    return STATUS_SUCCESS;
 +}
 +
 +static int ca_decode_g711(BYTE sample, BOOL alaw)
@@ -1513,6 +1555,49 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return device == kAudioObjectUnknown ? stream->dev_id : device;
 +}
 +
++static BOOL ca_follow_init_ring(struct coreaudio_stream *stream)
++{
++    UINT32 align = stream->fmt->nBlockAlign, rate = stream->fmt->nSamplesPerSec;
++    UINT32 reserve = ca_follow_initial_frames(stream->unit, rate);
++
++    stream->client_bufsize_frames = stream->bufsize_frames;
++    stream->follow_buffer_device = get_stream_device(stream);
++    stream->follow_device_frames = ca_follow_device_frames(stream->follow_buffer_device, rate);
++    if (stream->follow_device_frames > reserve) reserve = stream->follow_device_frames;
++    if (reserve > stream->bufsize_frames) stream->bufsize_frames = reserve;
++    return stream->client_bufsize_frames && align && stream->bufsize_frames <= UINT_MAX / align;
++}
++
++static UINT32 ca_client_buffer_size(const struct coreaudio_stream *stream)
++{
++    return stream->follows_default_output ? stream->client_bufsize_frames : stream->bufsize_frames;
++}
++
++/* Callers hold the ring lock. Staged frames are already committed to the
++ * next device pull, but are still in the same ring ahead of client data.
++ * Playback position keeps counting both until the callback consumes them. */
++static UINT32 ca_client_render_padding(const struct coreaudio_stream *stream)
++{
++    return min(ca_client_buffer_size(stream), stream->held_frames - stream->staged_render_frames);
++}
++
++static BOOL ca_render_buffer_fits(const struct coreaudio_stream *stream, UINT32 padding, UINT32 frames)
++{
++    return frames <= ca_client_buffer_size(stream) - padding &&
++           frames <= stream->bufsize_frames - stream->held_frames;
++}
++
++static void ca_follow_stage_render(struct coreaudio_stream *stream)
++{
++    UINT32 quantum, reserve;
++
++    os_unfair_lock_lock(&stream->lock);
++    quantum = min(stream->bufsize_frames, stream->follow_device_frames);
++    reserve = quantum > stream->client_bufsize_frames ? quantum - stream->client_bufsize_frames : 0;
++    stream->staged_render_frames = min(stream->held_frames, reserve);
++    os_unfair_lock_unlock(&stream->lock);
++}
++
 +static AudioDeviceID ca_follow_render_route(struct coreaudio_stream *stream)
 +{
 +    AudioDeviceID device;
@@ -1524,6 +1609,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        stream->follow_buffer_device = device;
 +    }
 +    ca_follow_grow_ring(stream, stream->follow_device_frames);
++    ca_follow_stage_render(stream);
 +    return device;
 +}
 +
@@ -1564,6 +1650,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        stream->lcl_offs_frames += to_copy_frames;
 +        stream->lcl_offs_frames %= stream->bufsize_frames;
 +        stream->held_frames -= to_copy_frames;
++        stream->staged_render_frames -= min(stream->staged_render_frames, to_copy_frames);
 +    }else
 +        to_copy_bytes = to_copy_frames = 0;
 +
