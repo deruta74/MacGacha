@@ -80,16 +80,31 @@ import LauncherCore
         #expect(!result.candidates.contains { $0.folder == unsafe || $0.folder == linkOnly })
     }
 
-    @Test func skipsRecordedAliasesAndDeduplicatesOverlappingRoots() async throws {
+    @Test func recordedSymlinkAncestorIsNotFollowed() async throws {
         let tree = try DiscoveryTree()
         defer { tree.remove() }
-        _ = try tree.game("Games/Recorded", "StarRail.exe")
+        let recorded = try tree.game("Games/Recorded", "StarRail.exe")
+        try tree.link("RecordedAlias", to: tree.url("Games"))
+        let result = try await InstallationScanner(roots: tree.roots("Games"),
+            recordedInstallURLs: [tree.url("RecordedAlias/Recorded")]).scan()
+        #expect(result.candidates == [
+            .init(gameID: "starrail", folder: recorded, source: .folder, version: nil),
+            .init(gameID: "starrail-cn", folder: recorded, source: .folder, version: nil)
+        ])
+        #expect(!result.truncated)
+    }
+
+    @Test func recordedLocationIsSkippedAcrossOverlappingRoots() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let recorded = try tree.game("Games/Recorded", "StarRail.exe")
         let new = try tree.game("Games/New", "GenshinImpact.exe")
-        try tree.link("RecordedAlias", to: tree.url("Games/Recorded"))
         let result = try await InstallationScanner(roots: [
             .init(url: new, source: .whisky), .init(url: tree.url("Games"), source: .folder)
-        ], recordedInstallURLs: [tree.url("RecordedAlias")]).scan()
-        #expect(result.candidates == [.init(gameID: "genshin", folder: new, source: .whisky, version: nil)])
+        ], recordedInstallURLs: [recorded]).scan()
+        #expect(result.candidates == [
+            .init(gameID: "genshin", folder: new, source: .whisky, version: nil)
+        ])
         #expect(!result.truncated)
     }
 

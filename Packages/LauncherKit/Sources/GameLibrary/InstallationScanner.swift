@@ -137,10 +137,9 @@ private extension InstallationScanner {
         mutating func exclude(_ urls: [URL]) throws {
             for url in urls where url.isFileURL {
                 try checkTime()
-                // Resolve saved aliases for comparison only, never as a search root.
-                let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-                recordedPaths.insert(canonical.path)
-                if let identity = try Self.ifAvailable({ try ContainedFileSystem(root: canonical).rootIdentity() }) {
+                recordedPaths.insert(url.standardizedFileURL.path)
+                if let fs = try Self.ifAvailable({ try Self.openRoot(url) }) ?? nil,
+                    let identity = try Self.ifAvailable({ try fs.rootIdentity() }) {
                     recordedIdentities.insert(identity)
                 }
             }
