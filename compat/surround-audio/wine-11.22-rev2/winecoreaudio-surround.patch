@@ -3,16 +3,17 @@ MacGacha — https://github.com/deruta74/MacGacha
 Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 --- a/dlls/winecoreaudio.drv/coreaudio.c
 +++ b/dlls/winecoreaudio.drv/coreaudio.c
-@@ -24,6 +24,8 @@
+@@ -24,6 +24,9 @@
  
  #include "config.h"
  
 +#include <math.h>
++#include <time.h>
 +
  #define LoadResource __carbon_LoadResource
  #define CompareString __carbon_CompareString
  #define GetCurrentThread __carbon_GetCurrentThread
-@@ -61,14 +63,15 @@
+@@ -61,14 +64,15 @@
  #include "winnls.h"
  #include "winreg.h"
  #include "winternl.h"
@@ -29,12 +30,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  #if !defined(MAC_OS_VERSION_12_0) || MAC_OS_X_VERSION_MAX_ALLOWED < MAC_OS_VERSION_12_0
  #define kAudioObjectPropertyElementMain kAudioObjectPropertyElementMaster
-@@ -81,10 +84,18 @@
+@@ -81,10 +85,21 @@
      os_unfair_lock lock;
      AudioComponentInstance unit;
      AudioComponentInstance mixer_unit;
 +    AudioComponentInstance spatial_mixer, spatial_mixers[3];
 +    AudioDeviceID spatial_device;
++    UInt32 spatial_device_channels, spatial_type, spatial_pulled, spatial_pull_limit;
++    uint64_t spatial_probe_at, spatial_retry_at;
++    UInt32 spatial_failed_slots, spatial_mixer_slot;
 +    Float64 spatial_position;
 +    float *spatial_buffer;
 +    UInt32 spatial_frames;
@@ -49,7 +53,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
      EDataFlow flow;
      DWORD flags;
-@@ -296,10 +307,18 @@
+@@ -296,10 +311,18 @@
      for(i = 0; i < params->num; i++){
          const SIZE_T name_len = CFStringGetLength(info[i].name) + 1;
          CFIndex device_len;
@@ -69,7 +73,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
          needed += name_len * sizeof(WCHAR) + ((device_len + 1) & ~1);
  
-@@ -311,8 +330,11 @@
+@@ -311,8 +334,11 @@
              offset += name_len * sizeof(WCHAR);
  
              endpoint->device = offset;
@@ -83,7 +87,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
              ((char *)params->endpoints)[offset + device_len - 1] = '\0';
              offset += (device_len + 1) & ~1;
  
-@@ -437,51 +459,7 @@
+@@ -437,51 +463,7 @@
      }
  }
  
@@ -136,7 +140,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static void ca_wrap_buffer(BYTE *dst, UINT32 dst_offs, UINT32 dst_bytes,
                             BYTE *src, UINT32 src_bytes)
-@@ -563,36 +541,6 @@
+@@ -563,36 +545,6 @@
  
      os_unfair_lock_unlock(&stream->lock);
      return noErr;
@@ -173,7 +177,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  }
  
  static AudioComponentInstance get_audiounit(EDataFlow dataflow, AudioDeviceID adevid,
-@@ -718,6 +666,7 @@
+@@ -718,6 +670,7 @@
          .mSelector = kAudioHardwarePropertyTranslateUIDToDevice,
      };
  
@@ -181,7 +185,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      uid = CFStringCreateWithCStringNoCopy(NULL, device, kCFStringEncodingUTF8, kCFAllocatorNull);
  
      size = sizeof(id);
-@@ -1298,6 +1247,21 @@
+@@ -1298,6 +1251,21 @@
      return S_OK;
  }
  
@@ -203,7 +207,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  static NTSTATUS unix_create_stream(void *args)
  {
      struct create_stream_params *params = args;
-@@ -1305,6 +1269,7 @@
+@@ -1305,6 +1273,7 @@
      struct coreaudio_stream *stream;
      AURenderCallbackStruct input;
      OSStatus sc;
@@ -211,7 +215,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      SIZE_T size;
  
      params->result = S_OK;
-@@ -1332,6 +1297,12 @@
+@@ -1332,6 +1301,12 @@
      stream->share = params->share;
      stream->dev_id = stream_output_device(params->device, stream->flow, stream->share,
                                            stream->fmt, &stream->follows_default_output);
@@ -224,7 +228,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
            stream->flow == eRender ? "render" : "capture", stream->share,
            stream->fmt->nChannels, stream->dev_id, stream->follows_default_output);
-@@ -1350,40 +1321,62 @@
+@@ -1350,40 +1325,63 @@
      if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
          stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
  
@@ -309,6 +313,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        stream->follow_device_frames = ca_follow_device_frames(stream->follow_buffer_device,
 +                                                                stream->fmt->nSamplesPerSec);
 +        stream->bufsize_frames = max(stream->bufsize_frames, stream->follow_device_frames);
++        stream->bufsize_frames = max(stream->bufsize_frames, ca_follow_initial_frames(stream->unit));
 +        if (!stream->bufsize_frames || !stream->fmt->nBlockAlign ||
 +            stream->bufsize_frames > UINT_MAX / stream->fmt->nBlockAlign)
 +        {
@@ -319,7 +324,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      size = stream->bufsize_frames * stream->fmt->nBlockAlign;
      if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
                                 &size, MEM_COMMIT, PAGE_READWRITE)){
-@@ -1455,6 +1448,7 @@
+@@ -1455,6 +1453,7 @@
      if(FAILED(params->result)){
          if(stream->converter) AudioConverterDispose(stream->converter);
          if(stream->unit) AudioComponentInstanceDispose(stream->unit);
@@ -327,7 +332,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
          free(stream->resamp_buffer);
          free(stream->wrap_buffer);
-@@ -1491,6 +1485,7 @@
+@@ -1491,6 +1490,7 @@
          AudioComponentInstanceDispose(stream->unit);
      }
  
@@ -335,7 +340,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
      if(stream->converter) AudioConverterDispose(stream->converter);
      free(stream->resamp_buffer);
-@@ -1537,6 +1532,12 @@
+@@ -1537,6 +1537,12 @@
  
      params->fmt->Samples.wValidBitsPerSample = params->fmt->Format.wBitsPerSample;
      params->fmt->Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
@@ -348,7 +353,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1700,6 +1701,7 @@
+@@ -1700,6 +1706,7 @@
      struct get_buffer_size_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
  
@@ -356,26 +361,64 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      os_unfair_lock_lock(&stream->lock);
      *params->frames = stream->bufsize_frames;
      os_unfair_lock_unlock(&stream->lock);
-@@ -1707,16 +1709,15 @@
+@@ -1707,94 +1714,46 @@
      return STATUS_SUCCESS;
  }
  
 -static HRESULT ca_get_max_stream_latency(struct coreaudio_stream *stream, UInt32 *max)
-+static HRESULT ca_get_max_stream_latency(AudioDeviceID device, AudioObjectPropertyScope scope, UInt32 *max)
- {
-     AudioObjectPropertyAddress addr;
-     AudioStreamID *ids;
+-{
+-    AudioObjectPropertyAddress addr;
+-    AudioStreamID *ids;
 -    AudioDeviceID device = get_stream_device(stream);
-     UInt32 size;
-     OSStatus sc;
-     int nstreams, i;
- 
+-    UInt32 size;
+-    OSStatus sc;
+-    int nstreams, i;
+-
 -    addr.mScope = get_scope(stream->flow);
-+    addr.mScope = scope;
-     addr.mElement = 0;
-     addr.mSelector = kAudioDevicePropertyStreams;
- 
-@@ -1764,37 +1765,42 @@
+-    addr.mElement = 0;
+-    addr.mSelector = kAudioDevicePropertyStreams;
+-
+-    sc = AudioObjectGetPropertyDataSize(device, &addr, 0, NULL, &size);
+-    if(sc != noErr){
+-        WARN("Unable to get size for _Streams property: %x\n", (int)sc);
+-        return osstatus_to_hresult(sc);
+-    }
+-
+-    ids = malloc(size);
+-    if(!ids)
+-        return E_OUTOFMEMORY;
+-
+-    sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, ids);
+-    if(sc != noErr){
+-        WARN("Unable to get _Streams property: %x\n", (int)sc);
+-        free(ids);
+-        return osstatus_to_hresult(sc);
+-    }
+-
+-    nstreams = size / sizeof(AudioStreamID);
+-    *max = 0;
+-
+-    addr.mSelector = kAudioStreamPropertyLatency;
+-    for(i = 0; i < nstreams; ++i){
+-        UInt32 latency;
+-
+-        size = sizeof(latency);
+-        sc = AudioObjectGetPropertyData(ids[i], &addr, 0, NULL, &size, &latency);
+-        if(sc != noErr){
+-            WARN("Unable to get _Latency property: %x\n", (int)sc);
+-            continue;
+-        }
+-
+-        if(latency > *max)
+-            *max = latency;
+-    }
+-
+-    free(ids);
+-
+-    return S_OK;
+-}
+-
+ static NTSTATUS unix_get_latency(void *args)
  {
      struct get_latency_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
@@ -392,11 +435,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
      size = sizeof(latency);
 -    sc = AudioObjectGetPropertyData(get_stream_device(stream), &addr, 0, NULL, &size, &latency);
+-    if(sc != noErr){
 +    sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &latency);
-     if(sc != noErr){
++    if(sc != noErr || size != sizeof(latency)){
          WARN("Couldn't get _Latency property: %x\n", (int)sc);
 -        os_unfair_lock_unlock(&stream->lock);
-         params->result = osstatus_to_hresult(sc);
+-        params->result = osstatus_to_hresult(sc);
++        params->result = sc == noErr ? E_FAIL : osstatus_to_hresult(sc);
          return STATUS_SUCCESS;
      }
  
@@ -430,7 +475,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1810,6 +1816,7 @@
+@@ -1810,6 +1769,7 @@
      struct get_current_padding_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
  
@@ -438,7 +483,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      os_unfair_lock_lock(&stream->lock);
      *params->padding = get_current_padding_nolock(stream);
      os_unfair_lock_unlock(&stream->lock);
-@@ -1921,6 +1928,7 @@
+@@ -1921,6 +1881,7 @@
      SIZE_T size;
      UINT32 pad;
  
@@ -446,7 +491,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      os_unfair_lock_lock(&stream->lock);
  
      pad = get_current_padding_nolock(stream);
-@@ -2219,6 +2227,20 @@
+@@ -2219,6 +2180,20 @@
      struct get_prop_value_params *params = args;
      const PROPERTYKEY *prop = params->prop;
  
@@ -467,7 +512,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(IsEqualPropertyKey(*prop, DEVPKEY_Device_InstanceId)){
          DWORD vid = 0, pid = 0;
  
-@@ -2263,6 +2285,14 @@
+@@ -2263,6 +2238,14 @@
          kAudioObjectPropertyElementMain
      };
  
@@ -482,7 +527,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      sc = AudioObjectSetPropertyData(device, &prop_addr, 0, NULL, sizeof(float), &level);
      if (sc == noErr)
          level = 1.0f;
-@@ -2280,6 +2310,7 @@
+@@ -2280,6 +2263,7 @@
          }
      }
  
@@ -586,7 +631,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-spatial.h
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,432 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha surround audio — https://github.com/deruta74/MacGacha */
 +/* Unix-only. Included after Wine's stream, format and render helpers. */
@@ -644,72 +689,56 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    stream->spatial_frames = 0;
 +}
 +
++static OSStatus macgacha_pull_ring(struct coreaudio_stream *stream, AudioUnitRenderActionFlags *flags,
++                                   const AudioTimeStamp *ts, UInt32 frames, float *scratch)
++{
++    AudioBufferList input = {1, {{8, frames * 8 * sizeof(float), scratch}}};
++
++    return ca_render_cb(stream, flags, ts, 0, frames, &input);
++}
++
 +static OSStatus macgacha_spatial_pull(void *user, AudioUnitRenderActionFlags *flags,
-+        const AudioTimeStamp *ts, UInt32 bus, UInt32 nframes, AudioBufferList *data)
++                                     const AudioTimeStamp *ts, UInt32 bus, UInt32 nframes, AudioBufferList *data)
 +{
 +    struct coreaudio_stream *stream = user;
-+    AudioBufferList interleaved;
++    float *scratch = stream->spatial_buffer + stream->spatial_pulled * 8;
 +    OSStatus status;
 +    UInt32 channel, frame;
 +
-+    if (nframes > stream->spatial_frames) return kAudioUnitErr_TooManyFramesToProcess;
++    if (nframes > stream->spatial_pull_limit - stream->spatial_pulled)
++        return kAudioUnitErr_TooManyFramesToProcess;
 +    if (!data || data->mNumberBuffers != 8) return kAudioUnitErr_FormatNotSupported;
 +    for (channel = 0; channel < 8; ++channel)
 +        if (data->mBuffers[channel].mNumberChannels != 1 || !data->mBuffers[channel].mData ||
 +            data->mBuffers[channel].mDataByteSize < nframes * sizeof(float))
 +            return kAudioUnitErr_FormatNotSupported;
 +
-+    /* AUSpatialMixer uses planar float. Wine retains its original interleaved
-+     * ring-buffer callback, including lock, underrun silence and accounting.
-+     * No allocation, property access, or logging on the real-time thread. */
-+    interleaved.mNumberBuffers = 1;
-+    interleaved.mBuffers[0].mNumberChannels = 8;
-+    interleaved.mBuffers[0].mDataByteSize = nframes * 8 * sizeof(float);
-+    interleaved.mBuffers[0].mData = stream->spatial_buffer;
-+    status = ca_render_cb(stream, flags, ts, bus, nframes, &interleaved);
++    /* Retain all input already pulled for this slice. If the mixer fails
++     * mid-render, the fallback consumes only the as-yet unread frames. */
++    status = macgacha_pull_ring(stream, flags, ts, nframes, scratch);
 +    if (status) return status;
++    stream->spatial_pulled += nframes;
 +    for (channel = 0; channel < 8; ++channel)
 +    {
 +        float *dst = data->mBuffers[channel].mData;
-+        for (frame = 0; frame < nframes; ++frame)
-+            dst[frame] = stream->spatial_buffer[frame * 8 + channel];
++        for (frame = 0; frame < nframes; ++frame) dst[frame] = scratch[frame * 8 + channel];
 +        data->mBuffers[channel].mDataByteSize = nframes * sizeof(float);
 +    }
 +    return noErr;
 +}
 +
-+/* Float 7.1 order follows mask 0x63f: FL FR FC LFE BL BR SL SR.
-+ * A fixed quarter gain reserves headroom even for correlated full-scale inputs:
-+ * each output is bounded by .25 * (1 + 3*.707107 + .5) < 1.
-+ * This is a compatibility downmix, not binaural spatialization. */
-+static OSStatus macgacha_stereo_pull(void *user, AudioUnitRenderActionFlags *flags,
-+        const AudioTimeStamp *ts, UInt32 bus, UInt32 nframes, AudioBufferList *data)
++/* Float 7.1 order: FL FR FC LFE BL BR SL SR. The fixed quarter gain
++ * reserves headroom even for correlated full-scale inputs. */
++static void macgacha_downmix(AudioBufferList *stereo, UInt32 frames, const float *p)
 +{
-+    struct coreaudio_stream *stream = user;
-+    AudioBufferList input;
-+    float *left, *right, *p;
-+    UInt32 frame, channel;
-+    OSStatus status;
-+    if (nframes > stream->spatial_frames) return kAudioUnitErr_TooManyFramesToProcess;
-+    if (!data || data->mNumberBuffers != 2) return kAudioUnitErr_FormatNotSupported;
-+    for (channel = 0; channel < 2; ++channel)
-+        if (data->mBuffers[channel].mNumberChannels != 1 || !data->mBuffers[channel].mData ||
-+            data->mBuffers[channel].mDataByteSize < nframes * sizeof(float))
-+            return kAudioUnitErr_FormatNotSupported;
-+    input.mNumberBuffers = 1;
-+    input.mBuffers[0].mNumberChannels = 8;
-+    input.mBuffers[0].mDataByteSize = nframes * 8 * sizeof(float);
-+    input.mBuffers[0].mData = stream->spatial_buffer;
-+    status = ca_render_cb(stream, flags, ts, bus, nframes, &input);
-+    if (status) return status;
-+    left = data->mBuffers[0].mData; right = data->mBuffers[1].mData;
-+    for (frame = 0; frame < nframes; ++frame)
++    float *left = stereo->mBuffers[0].mData, *right = stereo->mBuffers[1].mData;
++    UInt32 i;
++
++    for (i = 0; i < frames; ++i, p += 8)
 +    {
-+        p = stream->spatial_buffer + frame * 8;
-+        left[frame] = .25f * (p[0] + .70710678f * (p[2] + p[4] + p[6]) + .5f * p[3]);
-+        right[frame] = .25f * (p[1] + .70710678f * (p[2] + p[5] + p[7]) + .5f * p[3]);
++        left[i] = .25f * (p[0] + .70710678f * (p[2] + p[4] + p[6]) + .5f * p[3]);
++        right[i] = .25f * (p[1] + .70710678f * (p[2] + p[5] + p[7]) + .5f * p[3]);
 +    }
-+    return noErr;
 +}
 +
 +static OSStatus macgacha_spatial_output_type(AudioDeviceID device, UInt32 *type)
@@ -842,30 +871,42 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +    UInt32 type = 0, channels = 0;
 +    AudioUnit mixer = NULL;
-+    unsigned int slot;
++    uint64_t now;
++    unsigned int slot = 0;
++    BOOL changed;
 +
-+    if (!stream->spatial_buffer || device == stream->spatial_device) return;
-+    if (!macgacha_surround_device_channels(device, &channels) && channels)
++    if (!stream->spatial_buffer) return;
++    now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    changed = device != stream->spatial_device;
++    if (!changed && now < stream->spatial_probe_at) return;
++    stream->spatial_probe_at = now + 250000000;
++    if (!macgacha_surround_device_channels(device, &channels) && channels && channels <= 2 &&
++        !macgacha_spatial_output_type(device, &type))
 +    {
-+        if (channels <= 2 && !macgacha_spatial_output_type(device, &type))
++        slot = type == kSpatialMixerOutputType_Headphones ? 0 :
++               type == kSpatialMixerOutputType_BuiltInSpeakers ? 1 : 2;
++        if (!stream->spatial_mixers[slot] && (changed || type != stream->spatial_type || now >= stream->spatial_retry_at))
 +        {
-+            slot = type == kSpatialMixerOutputType_Headphones ? 0 :
-+                   type == kSpatialMixerOutputType_BuiltInSpeakers ? 1 : 2;
-+            if (!stream->spatial_mixers[slot])
-+                stream->spatial_mixers[slot] = macgacha_spatial_make_mixer(stream, type);
-+            mixer = stream->spatial_mixers[slot];
++            stream->spatial_mixers[slot] = macgacha_spatial_make_mixer(stream, type);
++            stream->spatial_retry_at = now + 2000000000;
 +        }
-+        stream->spatial_device = device;
++        mixer = stream->spatial_mixers[slot];
++    }
++
++    os_unfair_lock_lock(&stream->lock);
++    if (stream->spatial_failed_slots & (1u << slot)) mixer = NULL;
++    changed = changed || channels != stream->spatial_device_channels || type != stream->spatial_type ||
++              mixer != stream->spatial_mixer;
++    stream->spatial_mixer = mixer;
++    stream->spatial_mixer_slot = slot;
++    os_unfair_lock_unlock(&stream->lock);
++    stream->spatial_device = device;
++    stream->spatial_device_channels = channels;
++    stream->spatial_type = type;
++    if (changed)
 +        fprintf(stderr, "macgacha-surround: stream output=%s device-channels=%u channels=8 rate=%u spatial=%s\n",
 +            mixer ? macgacha_spatial_type_name(type) : "stereo-downmix", (unsigned)channels,
 +            (unsigned)stream->fmt->nSamplesPerSec, mixer ? "on" : "fallback");
-+    }
-+    else
-+        stream->spatial_device = kAudioObjectUnknown; /* retry topology when it becomes readable */
-+
-+    os_unfair_lock_lock(&stream->lock);
-+    stream->spatial_mixer = mixer;
-+    os_unfair_lock_unlock(&stream->lock);
 +}
 +
 +static OSStatus macgacha_spatial_render(void *user, AudioUnitRenderActionFlags *flags,
@@ -873,13 +914,14 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +    struct coreaudio_stream *stream = user;
 +    AudioUnit mixer;
-+    UInt32 i, offset = 0;
++    UInt32 i, slot, offset = 0;
 +    BOOL silent = TRUE;
 +    AudioTimeStamp time = *ts;
 +
 +    os_unfair_lock_lock(&stream->lock);
 +    ca_follow_note_slice(stream, nframes);
 +    mixer = stream->spatial_mixer;
++    slot = stream->spatial_mixer_slot;
 +    os_unfair_lock_unlock(&stream->lock);
 +
 +    /* A new output clock can jump back. The mixer needs a client-rate
@@ -887,8 +929,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    time.mFlags = kAudioTimeStampSampleTimeValid;
 +    time.mSampleTime = stream->spatial_position;
 +    stream->spatial_position += nframes;
-+    if (!mixer) return macgacha_stereo_pull(user, flags, ts, bus, nframes, data);
-+
 +    if (nframes > stream->spatial_frames) return kAudioUnitErr_TooManyFramesToProcess;
 +    if (!data || data->mNumberBuffers != 2) return kAudioUnitErr_FormatNotSupported;
 +    for (i = 0; i < 2; ++i)
@@ -907,9 +947,30 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +        for (i = 0; i < 2; ++i)
 +            slice.buffers[i] = (AudioBuffer){1, frames * sizeof(float), (float *)data->mBuffers[i].mData + offset};
-+        status = AudioUnitRender(mixer, &slice_flags, &time, 0, frames, (AudioBufferList *)&slice);
-+        if (status) return status;
-+        if (!(slice_flags & kAudioUnitRenderAction_OutputIsSilence)) silent = FALSE;
++        stream->spatial_pulled = 0;
++        stream->spatial_pull_limit = frames;
++        status = mixer ? AudioUnitRender(mixer, &slice_flags, &time, 0, frames, (AudioBufferList *)&slice) :
++                         kAudioUnitErr_FailedInitialization;
++        if (status)
++        {
++            if (mixer)
++            {
++                os_unfair_lock_lock(&stream->lock);
++                stream->spatial_failed_slots |= 1u << slot;
++                if (stream->spatial_mixer == mixer) stream->spatial_mixer = NULL;
++                os_unfair_lock_unlock(&stream->lock);
++                mixer = NULL; /* no re-entry into the failed mixer on the real-time thread */
++            }
++            if (stream->spatial_pulled < frames)
++            {
++                status = macgacha_pull_ring(stream, &slice_flags, &time, frames - stream->spatial_pulled,
++                                            stream->spatial_buffer + stream->spatial_pulled * 8);
++                if (status) return status;
++            }
++            macgacha_downmix((AudioBufferList *)&slice, frames, stream->spatial_buffer);
++            silent = FALSE;
++        }
++        else if (!(slice_flags & kAudioUnitRenderAction_OutputIsSilence)) silent = FALSE;
 +        offset += frames;
 +        time.mSampleTime += frames;
 +    }
@@ -959,7 +1020,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        if (status) return status < 0 ? status : kAudioUnitErr_FailedInitialization;
 +        if (!macgacha_surround_spatial_candidate(1, device_channels, stream->fmt->nChannels))
 +            return FALSE;
-+        if (stream->dev_id != get_default_output()) return kAudioUnitErr_FailedInitialization;
++        if (stream->share == AUDCLNT_SHAREMODE_SHARED && stream->dev_id != get_default_output())
++            return kAudioUnitErr_FailedInitialization;
 +    }
 +    /* Reject unsupported virtual formats instead of silently dropping channels. */
 +    if (stream->fmt->wFormatTag != WAVE_FORMAT_EXTENSIBLE || stream->fmt->cbSize < 22 ||
@@ -985,8 +1047,11 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#define MACGACHA_AU_STEP(label, expression) do { stage = label; status = (expression); if (status) goto failed; } while (0)
 +    MACGACHA_AU_STEP("output-format", AudioUnitSetProperty(stream->unit, kAudioUnitProperty_StreamFormat,
 +        kAudioUnitScope_Input, 0, &output, sizeof(output)));
-+    MACGACHA_AU_STEP("output-layout", AudioUnitSetProperty(stream->unit, kAudioUnitProperty_AudioChannelLayout,
-+        kAudioUnitScope_Input, 0, &layout, sizeof(layout)));
++    /* DefaultOutput already has an explicit two-channel input format.
++     * Some units do not implement a writable layout property. */
++    status = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_AudioChannelLayout,
++                                  kAudioUnitScope_Input, 0, &layout, sizeof(layout));
++    if (status && !stream->follows_default_output) { stage = "output-layout"; goto failed; }
 +    MACGACHA_AU_STEP("output-callback", AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
 +        kAudioUnitScope_Input, 0, &callback, sizeof(callback)));
 +    MACGACHA_AU_STEP("initialize-output", AudioUnitInitialize(stream->unit));
@@ -1001,7 +1066,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-follow.h
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,270 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio follow fixes — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_FOLLOW_H
@@ -1032,6 +1097,83 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        size != sizeof(frames)) return 0;
 +    scaled = ceil(frames * (Float64)client_rate / rate);
 +    return scaled <= CA_FOLLOW_MAX_FRAMES ? (UInt32)scaled : 0;
++}
++
++static HRESULT ca_get_max_stream_latency(AudioDeviceID device, AudioObjectPropertyScope scope, UInt32 *max)
++{
++    AudioObjectPropertyAddress addr;
++    AudioStreamID *ids;
++    UInt32 size;
++    OSStatus sc;
++    UInt32 capacity;
++    unsigned int nstreams, i;
++
++    *max = 0;
++    addr.mScope = scope;
++    addr.mElement = 0;
++    addr.mSelector = kAudioDevicePropertyStreams;
++
++    sc = AudioObjectGetPropertyDataSize(device, &addr, 0, NULL, &size);
++    if(sc != noErr){
++        WARN("Unable to get size for _Streams property: %x\n", (int)sc);
++        return osstatus_to_hresult(sc);
++    }
++
++    if (!size) return S_OK;
++    if (size % sizeof(*ids) || size > 65536) return E_FAIL;
++    capacity = size;
++    ids = malloc(size);
++    if(!ids)
++        return E_OUTOFMEMORY;
++
++    sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, ids);
++    if(sc != noErr){
++        WARN("Unable to get _Streams property: %x\n", (int)sc);
++        free(ids);
++        return osstatus_to_hresult(sc);
++    }
++
++    if (size > capacity || size % sizeof(*ids))
++    {
++        free(ids);
++        return E_FAIL;
++    }
++    nstreams = size / sizeof(*ids);
++
++    /* Device stream lists are per direction, but AudioStream objects only
++     * expose their own latency on the global scope. */
++    addr.mScope = kAudioObjectPropertyScopeGlobal;
++    addr.mSelector = kAudioStreamPropertyLatency;
++    for(i = 0; i < nstreams; ++i){
++        UInt32 latency;
++
++        size = sizeof(latency);
++        sc = AudioObjectGetPropertyData(ids[i], &addr, 0, NULL, &size, &latency);
++        if(sc != noErr || size != sizeof(latency)){
++            WARN("Unable to get _Latency property: %x\n", (int)sc);
++            continue;
++        }
++
++        if(latency > *max)
++            *max = latency;
++    }
++
++    free(ids);
++
++    return S_OK;
++}
++
++static UInt32 ca_follow_initial_frames(AudioUnit unit)
++{
++    UInt32 frames, size = sizeof(frames);
++
++    /* WASAPI clients often cache GetBufferSize. Advertise headroom for
++     * ordinary device/SRC handoffs before the first buffer loan. */
++    if (!AudioUnitGetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
++                              kAudioUnitScope_Global, 0, &frames, &size) &&
++        size == sizeof(frames) && frames <= CA_FOLLOW_MAX_FRAMES && frames > 4096)
++        return frames;
++    return 4096;
 +}
 +
 +static BOOL ca_follow_latency(AudioDeviceID device, UInt32 hardware, UInt32 stream, REFERENCE_TIME *latency)

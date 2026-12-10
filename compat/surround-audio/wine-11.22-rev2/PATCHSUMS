@@ -1,4 +1,4 @@
-3aae878bbe9e4ce78c38dff30897d656275cd33879ff278b1bd13b660809436e  winecoreaudio-surround.patch
+d84a008c06257c7b53928d2a2662f0ccfbdf47b7f841a505e63463a829a7c295  winecoreaudio-surround.patch
 3168a64def239796cd6f7a9f38184dc6bcb2de9104ec0ee81c22302693a96fdd  wine-runtime/source-runtime-11.22.lock.json
 dcbb405090aaa39d2a570c358a092803c3771a593a56efd1e79d5b060ee6fdd9  wine-runtime/wine-11.22-compat-files.json
 402aca1ed687a13737e7a520d24483529645377525f528a2523f0c3f5996aed3  wine-runtime/wine-11.22-compat.patch
