@@ -341,7 +341,8 @@ struct GameFooter: View {
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
         case .frameLimitLeftToGame(let limit, let refreshHz):
-            String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
+            // Informational, so a hosts-file warning wins.
+            hostsNote ?? String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
                 comment: "Footer note. First argument is the frame limit, second the display refresh rate")
         case nil: hostsNote
         }
