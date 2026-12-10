@@ -340,7 +340,9 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
-        case .frameLimitLeftToGame: nil
+        case .frameLimitLeftToGame(let limit, let refreshHz):
+            String(localized: "\(limit) FPS doesn't divide this display's \(refreshHz) Hz, so the game's own frame limit applied",
+                comment: "Footer note. First argument is the frame limit, second the display refresh rate")
         case nil: hostsNote
         }
     }
