@@ -12,8 +12,8 @@ import RuntimeManager
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct DisplayModelTests {
     @Test func startupRefreshesFixedDisplaysAndResolvesNamesInApp() async throws {
-        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "", isMain: true)
-        let second = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "", isMain: false)
+        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "", isMain: true, refreshHz: 119.88)
+        let second = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "", isMain: false, refreshHz: 144)
         let probe = ModelDisplayProbe([main])
         let model = try fixture(probe, names: { [main.id: "Main screen", second.id: "Second screen"] })
         #expect(model.connectedDisplays.map(\.name) == ["Main screen"])
@@ -21,11 +21,14 @@ import RuntimeManager
         await model.start()
         #expect(model.connectedDisplays.map(\.id) == [main.id, second.id])
         #expect(model.connectedDisplays.map(\.name) == ["Main screen", "Second screen"])
+        #expect(model.connectedDisplays.map(\.refreshHz) == [119.88, 144])
+        #expect(model.displayRefresh(for: "genshin") == 119.88)
+        #expect(model.frameLimitDividesRefresh(for: "genshin"))
     }
 
     @Test func screenNotificationRefreshesObservableListAndPreservesDisconnectedChoice() async throws {
-        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "Main", isMain: true)
-        let second = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "Second", isMain: false)
+        let main = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "Main", isMain: true, refreshHz: 120)
+        let second = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000002", name: "Second", isMain: false, refreshHz: 144)
         let probe = ModelDisplayProbe([main, second]), center = NotificationCenter()
         let preferences = DisplayPreferences()
         let model = try fixture(probe, center: center, preferences: preferences)
@@ -33,6 +36,14 @@ import RuntimeManager
         settings.display = DisplayChoice(id: second.id, name: second.name)
         try model.saveLaunchSettings(settings, for: "genshin")
         try await model.flushLaunchSettings()
+        #expect(model.displayRefresh(for: "genshin") == 144)
+        #expect(!model.frameLimitDividesRefresh(for: "genshin"))
+        var uncapped = model.launchSettings(for: "zzz")
+        uncapped.display = settings.display
+        try model.saveLaunchSettings(uncapped, for: "zzz")
+        try await model.flushLaunchSettings()
+        #expect(model.displayRefresh(for: "zzz") == 144)
+        #expect(model.frameLimitDividesRefresh(for: "zzz"))
         let changed = AsyncStream<Void>.makeStream()
         var changes = changed.stream.makeAsyncIterator()
         withObservationTracking { _ = model.connectedDisplays } onChange: { changed.continuation.yield(()) }
@@ -42,6 +53,8 @@ import RuntimeManager
         #expect(model.connectedDisplays == [main])
         #expect(model.launchSettings(for: "genshin").display == settings.display)
         #expect(model.launchSettings(for: "genshin-cn").display == nil)
+        #expect(model.displayRefresh(for: "genshin") == 120)
+        #expect(model.frameLimitDividesRefresh(for: "genshin"))
     }
 
     @Test func missingSleepingDisplayNamePreservesMonitorPosition() throws {
@@ -66,6 +79,8 @@ import RuntimeManager
         let display = ConnectedDisplay(id: "00000000-0000-0000-0000-000000000001", name: "", isMain: true)
         let model = try fixture(ModelDisplayProbe([display]))
         #expect(model.connectedDisplays == [display])
+        #expect(model.displayRefresh(for: "genshin") == nil)
+        #expect(model.frameLimitDividesRefresh(for: "genshin"))
     }
 
     private func fixture(_ probe: any DisplayProbe, center: NotificationCenter = NotificationCenter(),

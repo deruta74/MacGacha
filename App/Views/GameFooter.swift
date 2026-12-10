@@ -340,6 +340,7 @@ struct GameFooter: View {
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
+        case .frameLimitLeftToGame: nil
         case nil: hostsNote
         }
     }

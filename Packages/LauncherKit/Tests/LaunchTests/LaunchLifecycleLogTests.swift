@@ -123,6 +123,62 @@ import TestSupport
         #expect(!encoded.contains("WINEPREFIX"))
     }
 
+    @Test(arguments: [false, true]) func frameLimitNoteAndLogsUseOnlyTheFinalDisplayProbe(omitted: Bool) async throws {
+        let f = try await ManagerFixture.make(), events = ManagerEvents()
+        let choice = DisplayChoice(id: "00000000-0000-0000-0000-0000000000AB", name: "Private screen name")
+        let preview = ConnectedDisplay(id: choice.id, name: choice.name, isMain: true, refreshHz: omitted ? 120 : 143.98)
+        let final = ConnectedDisplay(id: choice.id, name: choice.name, isMain: true, refreshHz: omitted ? 143.98 : 120)
+        let probe = ManagerDisplayProbe([[preview], [final]])
+        try await BlockingIO.run {
+            var settings = LaunchSettings.defaults(for: f.game.id)
+            settings.display = choice
+            settings.metalHUD = true
+            try LaunchSettingsStore(paths: f.paths).save(settings, for: f.game.id)
+        }
+        let manager = f.manager(displayProbe: probe), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        let url = try #require(await manager.liveSession(for: f.game.id)?.sessionLogURL)
+        #expect(probe.calls == 2)
+        #expect(f.spawner.calls.first?.environment["D3DM_MAX_FPS"] == (omitted ? nil : "60"))
+        try await f.end(manager); await consumer.value
+        await manager.waitForSupervision(game: f.game.id); await manager.flushLogs()
+
+        let notes: [LaunchNote] = await events.values.compactMap { if case .note(let note) = $0 { note } else { nil } }
+        #expect(notes == (omitted ? [.frameLimitLeftToGame(limit: 60, refreshHz: 144)] : []))
+        let records = try await readEvents(f)
+        let notices = records.filter { $0.message == "Frame limit left to game" }
+        #expect(notices.map(\.metadata) == (omitted ? [["limit": "60", "refreshHz": "144"]] : []))
+        let session = try await sessionText(url)
+        #expect(session.contains("metalHUD: true"))
+        #expect(session.contains("settings: backendFrameLimitApplied=\(!omitted)"))
+        #expect(!session.contains("143.98"))
+        #expect(!session.contains("refreshHz"))
+        let eventText = String(decoding: try JSONEncoder().encode(records), as: UTF8.self)
+        for privateValue in [choice.id, choice.name] {
+            #expect(!session.contains(privateValue))
+            #expect(!eventText.contains(privateValue))
+        }
+        #expect(!eventText.contains("143.98"))
+    }
+
+    @Test func reattachDoesNotRecordAFrameLimitDecision() async throws {
+        let f = try await ManagerFixture.make()
+        let display = ConnectedDisplay(id: "main", name: "", isMain: true, refreshHz: 144)
+        let probe = ManagerDisplayProbe([[display]])
+        let log = try await BlockingIO.run { try SessionLog.create(paths: f.paths, game: f.game.id, header: [:]) }
+        _ = try await f.saveSnapshot(state: .running, processes: [f.gameProcess.identity], sessionLogURL: log.url)
+        let manager = f.manager(displayProbe: probe)
+        let sessions = await manager.reattachAll()
+        #expect(sessions[f.game.id]?.settings.frameLimit == 60)
+        try await f.end(manager)
+        await f.waitForRestore(manager)
+        await manager.waitForSupervision(game: f.game.id); await manager.flushLogs()
+        #expect(probe.calls == 0)
+        #expect(f.spawner.calls.isEmpty)
+        #expect(try await !readEvents(f).contains { $0.message == "Frame limit left to game" })
+        #expect(try await !sessionText(log.url).contains("backendFrameLimitApplied"))
+    }
+
     @Test func endedBeforeReadyAndFailureStageAreLogged() async throws {
         let f = try await ManagerFixture.make(), manager = f.manager(), events = ManagerEvents()
         let consumer = await f.consume(manager, events: events)

@@ -252,6 +252,13 @@ struct AppModelLaunchTests {
         #expect(fixture.model.launchNotes["zzz"] == nil)
     }
 
+    @Test func frameLimitFallbackNoteIsExposedForTheFooter() async throws {
+        let fixture = try LaunchModelFixture(); defer { fixture.remove() }
+        await fixture.model.handleLaunch(.note(.frameLimitLeftToGame(limit: 60, refreshHz: 144)), id: "genshin")
+        #expect(fixture.model.launchNotes["genshin"] == .frameLimitLeftToGame(limit: 60, refreshHz: 144))
+        #expect(fixture.model.launchNotes["genshin-cn"] == nil)
+    }
+
     @Test func surroundPreferencePersistsOnlyForItsEdition() async throws {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
         let model = fixture.model
