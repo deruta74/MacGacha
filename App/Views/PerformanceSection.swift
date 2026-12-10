@@ -25,7 +25,7 @@ struct PerformanceSection: View {
                     LabeledContent("GPU time", value: Self.milliseconds(gpu))
                 }
                 if let lateness = summary.meanPresentLatenessMS {
-                    LabeledContent("Present delay", value: Self.milliseconds(lateness))
+                    LabeledContent("On-glass lateness", value: Self.milliseconds(lateness))
                 }
                 if let cause = Self.explanation(summary) {
                     Label(cause, systemImage: "lightbulb")
