@@ -5,11 +5,6 @@ import Launch
 import LauncherCore
 import SwiftUI
 
-enum Panel: String, Identifiable {
-    case dependencies, storage, diagnostics
-    var id: Self { self }
-}
-
 /// The launcher window: the selected game's art fills it, with a glass rail on the left
 /// and the game's primary action bottom-right, like HoYoPlay.
 struct RootView: View {
@@ -199,8 +194,9 @@ struct RootView: View {
         .ignoresSafeArea()
         .frame(minWidth: 960, minHeight: 540)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
-        .sheet(item: $panel) { panel in
-            PanelSheet(panel: panel)
+        // One sheet for all three tabs: switching tabs changes `panel` without closing it.
+        .sheet(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
+            MaintenanceSheet(tab: Binding(get: { panel ?? .dependencies }, set: { panel = $0 }))
         }
         .sheet(item: $gameSheet) { sheet in
             switch sheet {
@@ -325,31 +321,6 @@ struct RootView: View {
 
     private var errorBinding: Binding<Bool> {
         Binding(get: { model.lastError != nil }, set: { if !$0 { model.dismissError() } })
-    }
-}
-
-/// Dependencies and Diagnostics open over the art as sheets, so the launcher stays one window.
-private struct PanelSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let panel: Panel
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                switch panel {
-                case .dependencies: DependenciesView()
-                case .storage: StorageView()
-                case .diagnostics: DiagnosticsView()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .modifier(RuntimeFlowSheets(active: true))
-        .frame(minWidth: 620, idealWidth: 680, minHeight: 320, idealHeight: panel == .diagnostics ? 380 : 560)
     }
 }
 

@@ -14,9 +14,9 @@ struct DiagnosticsView: View {
             Text("Recent MacGacha events. Tokens and account details are removed before anything is written here.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-            Divider()
+                .padding(.bottom, 12)
             if model.logLines.isEmpty {
                 ContentUnavailableView(
                     "No events yet",
@@ -37,10 +37,12 @@ struct DiagnosticsView: View {
                     .padding(.vertical, 8)
                 }
                 .defaultScrollAnchor(.bottomLeading)
-                .background(.background)
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .maintenanceCard()
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
             }
         }
-        .navigationTitle("Diagnostics")
         .toolbar {
             ToolbarItemGroup {
                 Button("Refresh", systemImage: "arrow.clockwise") {
