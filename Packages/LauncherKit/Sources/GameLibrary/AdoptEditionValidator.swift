@@ -7,15 +7,30 @@ import LauncherCore
 /// A version number alone cannot distinguish editions sharing the same image name.
 enum AdoptEditionValidator {
     static func validate(_ game: GameDefinition, in fs: ContainedFileSystem) throws {
+        try validate(game, in: fs, evidence: readEvidence(in: fs))
+    }
+
+    struct Evidence {
+        fileprivate let entries: [(String, String)]
+        fileprivate let versions: Set<String>
+        var version: String? { versions.count == 1 ? versions.first : nil }
+    }
+
+    static func readEvidence(in fs: ContainedFileSystem) throws -> Evidence {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
-        var entries: [(String, String)] = []
+        var entries: [(String, String)] = [], versions: Set<String> = []
         for name in ["config.ini", "game_version"] {
             let path = try SafeRelativePath(name)
             guard let type = try fs.itemType(at: path) else { continue }
             guard type == .regularFile else { throw LauncherError.unsafePath("Unsafe game metadata") }
             let data = try fs.readFile(at: path, maxBytes: 64 << 10)
             guard let text = String(data: data, encoding: .utf8) else { throw LauncherError.gameEditionUnknown }
-            entries += try metadata(text)
+            let fields = try metadata(text)
+            entries += fields
+            for (key, value) in fields where key == "game_version" || (name == "game_version" && key == "version") {
+                if let version = displayVersion(value) { versions.insert(version) }
+            }
+            if name == "game_version", let version = displayVersion(text) { versions.insert(version) }
         }
         let uapcEntries = entries.filter { $0.0 == "uapc" }.flatMap { uapcBusinesses($0.1).map { ("biz", $0) } }
         entries += uapcEntries
@@ -29,6 +44,12 @@ enum AdoptEditionValidator {
                 throw LauncherError.gameDistributionUnsupported
             }
         }
+        return Evidence(entries: entries, versions: versions)
+    }
+
+    static func validate(_ game: GameDefinition, in fs: ContainedFileSystem, evidence: Evidence) throws {
+        guard !Task.isCancelled else { throw LauncherError.cancelled }
+        var entries = evidence.entries
         let executable = try SafeRelativePath(game.executableName)
         let present = try fs.itemType(at: executable) == .regularFile
         for other in Set(GameDefinition.all.map(\.executableName)) where other != game.executableName {
@@ -63,6 +84,15 @@ enum AdoptEditionValidator {
         }
         // Sophon installs need not have launcher metadata. With no positive conflict,
         // accept the selected edition; normal Sophon verification still checks its files.
+    }
+
+    private static func displayVersion(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
+        let bytes = value.utf8
+        guard (1...32).contains(bytes.count),
+            bytes.split(separator: 0x2e, omittingEmptySubsequences: false)
+                .allSatisfy({ !$0.isEmpty && $0.allSatisfy { (0x30...0x39).contains($0) } }) else { return nil }
+        return value
     }
 
     private static let bilibiliBusinesses = Set(GameDefinition.all.map {

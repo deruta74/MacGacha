@@ -358,6 +358,28 @@ struct AppModelGamesTests {
         #expect(model.launchFailures[id] == previous && launches.count == 0)
     }
 
+    @Test(.timeLimit(.minutes(1))) func installationCandidateStartsOrdinaryAdoptWithDefaultVoice() async throws {
+        let (model, fake, _) = try gameFixture()
+        defer { fake.finish() }
+        await model.start()
+        let folder = URL(fileURLWithPath: "/inert/Discovered/Genshin")
+        let candidate = InstallationCandidate(gameID: "genshin", folder: folder,
+            source: .whisky, version: "7.2.0")
+        var opened = fake.opened.stream.makeAsyncIterator()
+
+        model.adoptGame(candidate)
+        let worker = try #require(model.gameTask)
+        _ = await opened.next()
+
+        let call = try #require(fake.calls.last)
+        #expect(call.action == "adopt")
+        #expect(call.id == "genshin")
+        #expect(call.folder == folder)
+        #expect(call.voices == ["en-us"])
+        worker.cancel()
+        await worker.value
+    }
+
     @Test(arguments: ["update", "resume", "verify", "uninstall", "move", "adopt", "voices"])
     func maintenanceClearsLaunchFailure(action: String) async throws {
         let (model, fake, _) = try gameFixture(); defer { fake.finish() }
@@ -1690,6 +1712,7 @@ private struct GameCall: Sendable, Equatable {
     let action: String, id: String
     var approved: Bool? = nil
     var voices: Set<String> = []
+    var folder: URL? = nil
 }
 private final class FakeGameServices: GameServices, Sendable {
     let opened = AsyncStream<Void>.makeStream()
@@ -1840,7 +1863,7 @@ private final class FakeGameServices: GameServices, Sendable {
         open(GameCall(action: "install", id: id, approved: approved, voices: voices), kind: .install)
     }
     func adopt(_ id: String, folder: URL, voices: Set<String>) async -> AsyncThrowingStream<OperationEvent, any Error> {
-        open(GameCall(action: "adopt", id: id, voices: voices), kind: .adopt)
+        open(GameCall(action: "adopt", id: id, voices: voices, folder: folder), kind: .adopt)
     }
     func update(_ id: String, approved: Bool) async -> AsyncThrowingStream<OperationEvent, any Error> {
         open(GameCall(action: "update", id: id, approved: approved), kind: .update)

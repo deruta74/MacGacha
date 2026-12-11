@@ -119,6 +119,10 @@ struct InstallSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                FoundInstallations(game: game, disabled: needsVoiceSelection || adoptionBlocked) { candidate in
+                    model.adoptGame(candidate, voices: voices)
+                    dismiss()
+                }
             }
             .formStyle(.grouped)
             // Longer translations push the secondary button onto its own row instead of truncating it.

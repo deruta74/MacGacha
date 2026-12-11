@@ -1028,6 +1028,24 @@ public struct ContainedFileSystem: Sendable, Hashable {
         return (paths, invalid)
     }
 
+    /// Streams immediate names for callers with their own shared work budget.
+    /// Invalid names count toward that budget but must never become paths.
+    package func visitRootEntries(_ visit: (SafeRelativePath?, _ isDirectory: Bool) throws -> Void) throws {
+        try withRootDirectoryDescriptor { fd in
+            try visitRawEntries(in: fd) { bytes, type in
+                let path = String(bytes: bytes, encoding: .utf8).flatMap { try? SafeRelativePath($0) }
+                let isDirectory: Bool
+                if let path, type == DT_UNKNOWN {
+                    isDirectory = (try? entry(path.description, parent: fd)).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false
+                } else {
+                    isDirectory = type == DT_DIR
+                }
+                try visit(path, isDirectory)
+                return true
+            }
+        }
+    }
+
     /// Returns nil for a missing item. Cleanup may classify a leaf symlink as .other;
     /// symlink ancestors are always refused, and leaf symlinks are refused by default.
     public func itemType(at path: SafeRelativePath, allowingLeafSymlink: Bool = false) throws -> ItemType? {
@@ -1140,6 +1158,10 @@ public struct ContainedFileSystem: Sendable, Hashable {
     }
 
     private func visitRawNames(in fd: Int32, _ visit: ([UInt8]) throws -> Bool) throws {
+        try visitRawEntries(in: fd) { name, _ in try visit(name) }
+    }
+
+    private func visitRawEntries(in fd: Int32, _ visit: ([UInt8], Int32) throws -> Bool) throws {
         // A dup shares its directory offset. Each scan needs an independent cursor.
         let duplicate = openat(fd, ".", Self.directoryFlags)
         guard duplicate >= 0 else { throw LauncherError.io("Cannot open directory descriptor") }
@@ -1157,7 +1179,7 @@ public struct ContainedFileSystem: Sendable, Hashable {
             }
             let name = withUnsafeBytes(of: item.pointee.d_name) { Array($0.prefix { $0 != 0 }) }
             if name == [0x2e] || name == [0x2e, 0x2e] { continue }
-            if try !visit(name) { break }
+            if try !visit(name, Int32(item.pointee.d_type)) { break }
         }
     }
 

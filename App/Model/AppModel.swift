@@ -215,6 +215,8 @@ final class AppModel {
     @ObservationIgnored let defaults: UserDefaults?
     @ObservationIgnored let purgeableSpace: any PurgeableSpaceProbe
     @ObservationIgnored let gameServices: any GameServices
+    var installationScan: InstallationScanState = .idle
+    @ObservationIgnored var installationScanTask: Task<Void, Never>?
     var gameLocationPauseReasons: [String: LauncherError] = [:]
     @ObservationIgnored var volumeEventTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObservation: (any Sendable)?
@@ -653,6 +655,7 @@ final class AppModel {
         notificationTask?.cancel(); notificationActivationTask?.cancel()
         eventsHydrationTask?.cancel(); eventsExpiryTask?.cancel(); eventsWindowTask?.cancel()
         volumeEventTask?.cancel()
+        installationScanTask?.cancel()
         updateQueueTimer?.cancel(); updateQueueTask?.cancel()
         gameTask?.cancel(); gameStartupTask?.cancel(); gameActivationTask?.cancel()
     }

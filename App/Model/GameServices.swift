@@ -35,6 +35,7 @@ protocol GameServices: Sendable {
     func resumePreDownload(_ id: String, expectedPlanID: String?) async -> GameEventStream
     func deletePreDownload(_ id: String) async throws
     func record(_ id: String) async throws -> GameRecord?
+    func scanInstallations() async throws -> InstallationScanResult
     func estimate(_ id: String, voices: Set<String>, at location: URL) async throws -> GameEstimate
     func install(_ id: String, voices: Set<String>, at location: URL, approved: Bool) async -> GameEventStream
     func adopt(_ id: String, folder: URL, voices: Set<String>) async -> GameEventStream
@@ -52,6 +53,7 @@ protocol GameServices: Sendable {
 
 /// Existing fakes and previews opt out without touching delivery or disk.
 extension GameServices {
+    func scanInstallations() async throws -> InstallationScanResult { .init(candidates: [], truncated: false) }
     func install(_ id: String, voices: Set<String>, at location: URL, approved: Bool,
         profile: DeliveryProfile, expectation: GameDeliveryExpectation?) async -> GameEventStream {
         await install(id, voices: voices, at: location, approved: approved)
@@ -223,6 +225,18 @@ final class LiveGameServices: GameServices, Sendable {
         do { _ = try Self.requireGame(id); return try await store.load(id) }
         catch { throw await failure(error, id: id) }
     }
+    func scanInstallations() async throws -> InstallationScanResult {
+        var recorded: [URL] = []
+        for game in GameDefinition.all {
+            if let record = try await store.load(game.id) { recorded.append(record.installPath) }
+        }
+        let roots = try await BlockingIO.run {
+            let fm = FileManager.default
+            return InstallationScanner.defaultRoots(home: fm.homeDirectoryForCurrentUser,
+                volumes: fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? [])
+        }
+        return try await InstallationScanner(roots: roots, recordedInstallURLs: recorded, log: log).scan()
+    }
     @concurrent func estimate(_ id: String, voices: Set<String>, at location: URL) async throws -> GameEstimate {
         do { let game = try Self.requireGame(id)
             return try await library(for: game).estimate(game, voices: voices, at: location) }
@@ -341,12 +355,20 @@ private actor LoggedGameOperation {
 final class PreviewGameServices: GameServices, Sendable {
     private struct State { var statuses: [String: GameStatus]; var voices: [String: Set<String>] = [:] }
     private let state: Mutex<State>
-    init(states: [String: GameState] = [:]) { state = Mutex(State(statuses: states.mapValues(\.status))) }
+    private let installationScan: @Sendable () async throws -> InstallationScanResult
+    init(states: [String: GameState] = [:],
+        installationScan: @escaping @Sendable () async throws -> InstallationScanResult = {
+            .init(candidates: [], truncated: false)
+        }) {
+        state = Mutex(State(statuses: states.mapValues(\.status)))
+        self.installationScan = installationScan
+    }
     func start() async {}
     func waitUntilIdle(_ id: String) async throws {}
     func status(_ id: String) async -> GameStatus { state.withLock { $0.statuses[id] ?? .notInstalled } }
     func checkForUpdate(_ id: String) async throws -> GameStatus { await status(id) }
     func record(_ id: String) async throws -> GameRecord? { try previewRecord(id) }
+    func scanInstallations() async throws -> InstallationScanResult { try await installationScan() }
     func previewRecord(_ id: String) throws -> GameRecord? {
         let value = state.withLock { ($0.statuses[id] ?? .notInstalled, $0.voices[id] ?? ["en-us"]) }
         if value.0 == .notInstalled || value.0 == .unknown { return nil }
