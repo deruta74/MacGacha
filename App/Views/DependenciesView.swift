@@ -32,20 +32,13 @@ struct DependenciesView: View {
                     .animation(.smooth(duration: 0.2), value: category)
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    Picker("Category", selection: $category) {
-                        ForEach(RuntimeCategory.allCases, id: \.self) { item in
-                            Text(item.title).tag(item)
-                        }
+                    MaintenanceTabs(selection: $category, items: RuntimeCategory.allCases, compact: true) { item in
+                        Text(item.title)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.bottom, 12)
                 }
             }
         }
-        .navigationTitle("Dependencies")
         #if DEBUG
         .onAppear {
             if let name = UserDefaults.standard.string(forKey: "MacGachaDebugCategory"), let value = RuntimeCategory(rawValue: name) {
@@ -129,8 +122,7 @@ private struct DependencyCard: View {
                 .padding(.vertical, 4)
             }
         }
-        .background(.background.secondary, in: .rect(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator.opacity(0.6)))
+        .maintenanceCard()
         .confirmationDialog(removalTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) {
                 if let removing { Task { await model.remove(removing.id) } }

@@ -41,6 +41,7 @@ struct RuntimeSetupSheet: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
+            .padding(.bottom, 16)
             Form {
                 if let plan {
                     Section {
@@ -89,7 +90,8 @@ struct RuntimeSetupSheet: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
-        .frame(width: 500)
+        // Wide enough that the update explanation wraps without a lone last word in English.
+        .frame(width: 560)
     }
 
     private var manualButton: some View {
