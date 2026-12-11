@@ -41,6 +41,7 @@ struct RuntimeSetupSheet: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
+            .padding(.bottom, 16)
             Form {
                 if let plan {
                     Section {
