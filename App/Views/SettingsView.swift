@@ -7,10 +7,23 @@ import SwiftUI
 struct SettingsView: View {
     enum Tab: String, CaseIterable {
         case general, downloads, updates, games, privacy
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .general: "General"
+            case .downloads: "Downloads"
+            case .updates: "Updates"
+            case .games: "Games"
+            case .privacy: "Privacy"
+            }
+        }
     }
 
     @Environment(AppModel.self) private var model
-    @AppStorage("settingsTab") private var tab = Tab.general
+    @AppStorage("settingsTab") private var savedTab = Tab.general
+    // Switched here and saved afterwards: a change made through app storage arrives in a
+    // separate update without the animation transaction.
+    @State private var tab = Tab.general
 
     /// Settings windows aren't resizable, so pick a height that leaves room for the menu bar and Dock.
     static func height(_ preferred: CGFloat) -> CGFloat {
@@ -19,23 +32,27 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings()
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(Tab.general)
-            DownloadSettings()
-                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-                .tag(Tab.downloads)
-            UpdateSettings()
-                .tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }
-                .tag(Tab.updates)
-            GameSettings()
-                .tabItem { Label("Games", systemImage: "gamecontroller") }
-                .tag(Tab.games)
-            PrivacySettings()
-                .tabItem { Label("Privacy", systemImage: "hand.raised") }
-                .tag(Tab.privacy)
+        VStack(spacing: 0) {
+            MaintenanceTabs(selection: $tab, items: Tab.allCases) { item in
+                Text(item.title)
+            }
+            .padding(.top, 14)
+            Group {
+                switch tab {
+                case .general: GeneralSettings()
+                case .downloads: DownloadSettings()
+                case .updates: UpdateSettings()
+                case .games: GameSettings()
+                case .privacy: PrivacySettings()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        // One size for every tab, so switching tabs doesn't resize the window under the pointer.
+        .frame(width: 600, height: Self.height(640))
+        .navigationTitle(Text(tab.title))
+        .onAppear { tab = savedTab }
+        .onChange(of: tab) { _, value in savedTab = value }
         .task { await model.refreshNotificationAuthorization() }
         // Coming back from System Settings may have changed the permission.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -44,15 +61,14 @@ struct SettingsView: View {
     }
 }
 
-/// One tab: a grouped form at the shared width. Longer tabs scroll inside the height they get.
+/// One tab: a grouped form filling the window. Longer tabs scroll.
 private struct SettingsPane<Content: View>: View {
-    let height: CGFloat
     @ViewBuilder let content: Content
 
     var body: some View {
         Form { content }
             .formStyle(.grouped)
-            .frame(width: 560, height: SettingsView.height(height))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -76,7 +92,7 @@ private struct GeneralSettings: View {
     @AppStorage("animatedBackgroundsChosen") private var animatedChosen = false
 
     var body: some View {
-        SettingsPane(height: 520) {
+        SettingsPane {
             Section {
                 Picker("Language", selection: Binding(get: { language.selection }, set: { language.select($0) })) {
                     Text(InterfaceLanguageSettings.systemName).tag(InterfaceLanguage?.none)
@@ -144,7 +160,7 @@ private struct DownloadSettings: View {
     @State private var lastSpeedLimit: Int64?
 
     var body: some View {
-        SettingsPane(height: 720) {
+        SettingsPane {
             Section {
                 Toggle("Limit download speed", isOn: Binding(
                     get: { model.downloadSpeedLimit != nil },
@@ -214,7 +230,7 @@ private struct UpdateSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        SettingsPane(height: 300) {
+        SettingsPane {
             Section {
                 Toggle("Automatically check for updates", isOn: Binding(
                     get: { model.automaticallyChecksForUpdates },
@@ -244,7 +260,7 @@ private struct GameSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        SettingsPane(height: 340) {
+        SettingsPane {
             Section {
                 Toggle("Game Mode for games", isOn: Binding(
                     get: { model.gameModeEnabled },
@@ -277,7 +293,7 @@ private struct PrivacySettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        SettingsPane(height: 340) {
+        SettingsPane {
             Section {
                 Toggle("Wish history export", isOn: Binding(
                     get: { model.wishHistoryEnabled },

@@ -230,7 +230,7 @@ private struct DependencyCard: View {
                 SetUpButton(row: row, prominent: true)
             case .updateAvailable(let current, let newer):
                 Button("Update") { model.useRuntimeVersion(newer.id) }
-                    .maintenanceProminentButton()
+                    .buttonStyle(.borderedProminent)
                     .disabled(!model.canUseRuntimeVersion(newer.id))
                     .help(String(localized: "Switch to \(DependencyText.name(newer))"))
                 // Wine-choice cards pin through the Wine Version list, so their menu only removes.
@@ -682,7 +682,7 @@ private struct SetUpButton: View {
             if model.runtimeCatalog != nil { model.useRuntimeVersion(row.id, pinned: pinned) } else { model.install(row.id) }
         }
         .disabled(model.runtimeCatalog != nil && !model.canUseRuntimeVersion(row.id))
-        if prominent { button.maintenanceProminentButton() } else { button }
+        if prominent { button.buttonStyle(.borderedProminent) } else { button }
     }
 }
 

@@ -23,31 +23,19 @@ enum Panel: String, CaseIterable, Identifiable {
     }
 }
 
-/// Where the maintenance window uses Liquid Glass. Each part can be switched on its own
-/// while the look is being settled; Release builds use all of them.
-struct MaintenanceGlass: OptionSet {
-    let rawValue: Int
-    static let buttons = MaintenanceGlass(rawValue: 1 << 0)
-    static let cards = MaintenanceGlass(rawValue: 1 << 1)
-    static let tabs = MaintenanceGlass(rawValue: 1 << 2)
-    static let all: MaintenanceGlass = [.buttons, .cards, .tabs]
-}
-
-extension EnvironmentValues {
-    @Entry var maintenanceGlass: MaintenanceGlass = []
-}
-
 /// Dependencies, Storage and Diagnostics in one sheet over the art, one tab at a time,
 /// so the launcher stays one window.
 struct MaintenanceSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Binding var tab: Panel
-    #if DEBUG
-    @AppStorage("maintenanceGlass") private var glassValue = MaintenanceGlass.all.rawValue
-    private var glass: MaintenanceGlass { MaintenanceGlass(rawValue: glassValue) }
-    #else
-    private let glass = MaintenanceGlass.all
-    #endif
+    @Binding var panel: Panel
+    // Owned here and synced back: a change made through the presenting view's binding
+    // reaches the sheet in a separate update, without the animation transaction.
+    @State private var tab: Panel
+
+    init(tab: Binding<Panel>) {
+        _panel = tab
+        _tab = State(initialValue: tab.wrappedValue)
+    }
 
     var body: some View {
         NavigationStack {
@@ -68,47 +56,22 @@ struct MaintenanceSheet: View {
             }
             .toolbar(removing: .title)
             .toolbar {
-                #if DEBUG
-                ToolbarItem(placement: .cancellationAction) { glassMenu }
-                #endif
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-        .maintenanceButtons()
-        .environment(\.maintenanceGlass, glass)
+        .onChange(of: tab) { _, value in panel = value }
+        .onChange(of: panel) { _, value in tab = value }
         .modifier(RuntimeFlowSheets(active: true))
-        .frame(minWidth: 640, idealWidth: 700, minHeight: 360, idealHeight: 580)
+        // A fixed size, so tabs of different lengths don't resize and shift the sheet.
+        .frame(width: 700, height: SettingsView.height(580))
     }
-
-    #if DEBUG
-    /// Debug builds only, for comparing the glass variants side by side. Not localized.
-    private var glassMenu: some View {
-        Menu {
-            Toggle(isOn: binding(.buttons)) { Text(verbatim: "Buttons") }
-            Toggle(isOn: binding(.cards)) { Text(verbatim: "Cards") }
-            Toggle(isOn: binding(.tabs)) { Text(verbatim: "Tabs") }
-        } label: {
-            Label { Text(verbatim: "Glass") } icon: { Image(systemName: "sparkles") }
-        }
-        .fixedSize()
-    }
-
-    private func binding(_ part: MaintenanceGlass) -> Binding<Bool> {
-        Binding(get: { glass.contains(part) }, set: { on in
-            var value = glass
-            if on { value.insert(part) } else { value.remove(part) }
-            glassValue = value.rawValue
-        })
-    }
-    #endif
 }
 
-/// The window's tabs, and Dependencies' categories. With glass they sit in one glass capsule
-/// with the selection lit inside it; without, a standard segmented control.
+/// The window's tabs, Dependencies' categories and the Settings tabs: one glass capsule with
+/// the selection lit in a neutral tone inside it.
 struct MaintenanceTabs<Item: Hashable, ItemLabel: View>: View {
-    @Environment(\.maintenanceGlass) private var glass
     @Binding var selection: Item
     let items: [Item]
     var compact = false
@@ -116,27 +79,13 @@ struct MaintenanceTabs<Item: Hashable, ItemLabel: View>: View {
     @Namespace private var namespace
 
     var body: some View {
-        Group {
-            if glass.contains(.tabs) {
-                HStack(spacing: 2) {
-                    ForEach(items, id: \.self) { item in
-                        segment(item)
-                    }
-                }
-                .padding(3)
-                .launcherGlass(.regular, in: Capsule())
-            } else {
-                Picker(selection: $selection) {
-                    ForEach(items, id: \.self) { item in
-                        label(item).tag(item)
-                    }
-                } label: {
-                    EmptyView()
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                segment(item)
             }
         }
+        .padding(3)
+        .launcherGlass(.regular, in: Capsule())
         .fixedSize()
         .frame(maxWidth: .infinity)
     }
@@ -154,7 +103,9 @@ struct MaintenanceTabs<Item: Hashable, ItemLabel: View>: View {
                 .background {
                     if selected {
                         Capsule()
-                            .fill(.tint.opacity(0.35))
+                            .fill(.primary.opacity(0.22))
+                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+                            .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                             .matchedGeometryEffect(id: "selection", in: namespace)
                     }
                 }
@@ -165,35 +116,15 @@ struct MaintenanceTabs<Item: Hashable, ItemLabel: View>: View {
     }
 }
 
-/// A rounded group of rows: glass when cards use glass, otherwise the quiet grouped fill.
+/// A rounded group of rows on the quiet grouped fill.
 struct MaintenanceCard: ViewModifier {
-    @Environment(\.maintenanceGlass) private var glass
     var cornerRadius: CGFloat = 12
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if glass.contains(.cards) {
-            content.launcherGlass(.regular, in: shape)
-        } else {
-            content
-                .background(.background.secondary, in: shape)
-                .overlay(shape.strokeBorder(.separator.opacity(0.6)))
-        }
-    }
-}
-
-private struct MaintenanceButtons: ViewModifier {
-    @Environment(\.maintenanceGlass) private var glass
-    let prominent: Bool
-
-    func body(content: Content) -> some View {
-        if glass.contains(.buttons) {
-            content.launcherGlassButton(prominent: prominent)
-        } else if prominent {
-            content.buttonStyle(.borderedProminent)
-        } else {
-            content
-        }
+        content
+            .background(.background.secondary, in: shape)
+            .overlay(shape.strokeBorder(.separator.opacity(0.6)))
     }
 }
 
@@ -239,13 +170,4 @@ extension View {
         modifier(MaintenanceCard(cornerRadius: cornerRadius))
     }
 
-    /// Glass buttons for everything inside, unless a control sets its own style.
-    func maintenanceButtons() -> some View {
-        modifier(MaintenanceButtons(prominent: false))
-    }
-
-    /// The one emphasized action on a card.
-    func maintenanceProminentButton() -> some View {
-        modifier(MaintenanceButtons(prominent: true))
-    }
 }
