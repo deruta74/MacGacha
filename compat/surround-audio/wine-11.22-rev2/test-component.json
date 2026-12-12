@@ -1,0 +1,20 @@
+{
+  "id": "surround-audio-wine-11.22-2",
+  "kind": "surroundAudio",
+  "version": "wine-11.22-2",
+  "sourceMode": "download",
+  "url": "https://github.com/deruta74/MacGacha/releases/download/surround-audio-wine-11.22-2/surround-audio-wine-11.22-2.zip",
+  "size": 279887,
+  "installedSize": 1065876,
+  "sha256": {
+    "algorithm": "sha256",
+    "hex": "ee619735c64617011b9eface53b8f768bde11d9bcc8d481665ab48c9f114fc41"
+  },
+  "archive": "zip",
+  "license": {
+    "name": "LGPL-2.1-or-later",
+    "url": "https://github.com/deruta74/MacGacha/blob/main/compat/surround-audio/wine-11.22-rev2/NOTICE.md",
+    "redistributable": true,
+    "termsRevision": "surround-audio-wine-11.22-2"
+  }
+}

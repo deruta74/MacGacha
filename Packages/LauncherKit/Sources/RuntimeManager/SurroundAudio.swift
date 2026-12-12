@@ -14,12 +14,15 @@ public enum SurroundAudio {
     public static let bundleIDs: Set<String> = [bundleID, "d3dmetal-wine11.20mg1.0-gptk4.0b3", wine1122BundleID]
     public static let componentID = "surround-audio-wine-11.20-3"
     public static let wine1122ComponentID = "surround-audio-wine-11.22-1"
+    public static let wine1122Revision2ComponentID = "surround-audio-wine-11.22-2"
     public static func recommendedComponentID(for bundleID: String?) -> String? {
         guard let bundleID, bundleIDs.contains(bundleID) else { return nil }
         return bundleID == wine1122BundleID ? wine1122ComponentID : componentID
     }
     public static func profiles(for componentID: String) -> Set<String> {
-        if componentID == wine1122ComponentID { return [wine1122BundleID] }
+        if componentID == wine1122ComponentID || componentID == wine1122Revision2ComponentID {
+            return [wine1122BundleID]
+        }
         if componentID == Self.componentID { return bundleIDs.subtracting([wine1122BundleID]) }
         return [bundleID]
     }
