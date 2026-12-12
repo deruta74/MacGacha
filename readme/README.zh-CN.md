@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0078D4?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.4.5](https://github.com/deruta74/MacGacha/releases/tag/v0.4.5) 已发布**。游戏设置现在会带到新的 Wine 前缀中，《星布谷地》可以从旧前缀恢复丢失的本地相册照片，SMB 网络共享上的游戏也能重新安装、更新和启动，依赖项更新也会优先从 MacGacha 网站获取。已在使用 0.3.1 或更高版本？MacGacha 会自动更新。发现问题？欢迎[反馈](#feedback)。
+> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) 已发布**。安装窗口可以在 CrossOver、Whisky、Yaagl 和 Games 文件夹或任意所选文件夹中找到已安装的游戏，无法整除显示器刷新率的帧率限制现在交由游戏自身处理，使游戏按设定的帧率运行，设置也按页面分组。已在使用 0.3.1 或更高版本？MacGacha 会自动更新。发现问题？欢迎[反馈](#feedback)。
 
 面向 Apple Silicon 的原生 macOS 启动器，支持 **《原神》**、**《崩坏：星穹铁道》**、**《绝区零》**、**《崩坏3》** 和 **《星布谷地》**。它从 HoYoverse 官方服务器安装、更新和校验游戏，管理 Wine / DXMT / D3DMetal 运行环境，并可一键启动各款游戏。
 
