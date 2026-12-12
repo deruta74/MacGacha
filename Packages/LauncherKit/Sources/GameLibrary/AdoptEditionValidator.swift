@@ -7,20 +7,52 @@ import LauncherCore
 /// A version number alone cannot distinguish editions sharing the same image name.
 enum AdoptEditionValidator {
     static func validate(_ game: GameDefinition, in fs: ContainedFileSystem) throws {
-        try validate(game, in: fs, evidence: readEvidence(in: fs))
+        var files = FileNames()
+        if try fs.needsCaseInsensitiveLookup() {
+            var remaining = 200_000
+            try fs.visitRootEntries { name, _ in
+                guard remaining > 0 else { throw LauncherError.gameEditionUnknown }
+                remaining -= 1
+                if let name { files.observe(name) }
+            }
+        }
+        try validate(game, in: fs, evidence: readEvidence(in: fs, files: files))
+    }
+
+    /// Only retain names used by the edition check. Two spellings on a case-sensitive
+    /// volume are distinct files, so neither can safely take precedence.
+    struct FileNames {
+        private static let editions = Dictionary(grouping: GameDefinition.all) { $0.executableName.lowercased() }
+        private(set) var candidates: [GameDefinition]?
+        private var paths: [String: SafeRelativePath] = [:]
+        fileprivate var ambiguous = false
+
+        mutating func observe(_ path: SafeRelativePath) {
+            let key = path.description.lowercased()
+            if let games = Self.editions[key] { candidates = games }
+            else if key != "config.ini", key != "game_version", key != "pkg_area_name" { return }
+            if paths.updateValue(path, forKey: key) != nil { ambiguous = true }
+        }
+
+        fileprivate func path(_ name: String) throws -> SafeRelativePath {
+            if let path = paths[name.lowercased()] { return path }
+            return try SafeRelativePath(name)
+        }
     }
 
     struct Evidence {
+        fileprivate let files: FileNames
         fileprivate let entries: [(String, String)]
         fileprivate let versions: Set<String>
         var version: String? { versions.count == 1 ? versions.first : nil }
     }
 
-    static func readEvidence(in fs: ContainedFileSystem) throws -> Evidence {
+    static func readEvidence(in fs: ContainedFileSystem, files: FileNames) throws -> Evidence {
+        guard !files.ambiguous else { throw LauncherError.gameEditionUnknown }
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         var entries: [(String, String)] = [], versions: Set<String> = []
         for name in ["config.ini", "game_version"] {
-            let path = try SafeRelativePath(name)
+            let path = try files.path(name)
             guard let type = try fs.itemType(at: path) else { continue }
             guard type == .regularFile else { throw LauncherError.unsafePath("Unsafe game metadata") }
             let data = try fs.readFile(at: path, maxBytes: 64 << 10)
@@ -44,20 +76,20 @@ enum AdoptEditionValidator {
                 throw LauncherError.gameDistributionUnsupported
             }
         }
-        return Evidence(entries: entries, versions: versions)
+        return Evidence(files: files, entries: entries, versions: versions)
     }
 
     static func validate(_ game: GameDefinition, in fs: ContainedFileSystem, evidence: Evidence) throws {
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         var entries = evidence.entries
-        let executable = try SafeRelativePath(game.executableName)
+        let executable = try evidence.files.path(game.executableName)
         let present = try fs.itemType(at: executable) == .regularFile
         for other in Set(GameDefinition.all.map(\.executableName)) where other != game.executableName {
-            if try fs.itemType(at: SafeRelativePath(other)) != nil { throw LauncherError.gameEditionMismatch }
+            if try fs.itemType(at: evidence.files.path(other)) != nil { throw LauncherError.gameEditionMismatch }
         }
         guard present else { throw LauncherError.gameEditionUnknown }
         if game.family == .honkaiImpact {
-            let path = try SafeRelativePath("pkg_area_name")
+            let path = try evidence.files.path("pkg_area_name")
             if let type = try fs.itemType(at: path) {
                 guard type == .regularFile else { throw LauncherError.unsafePath("Unsafe game metadata") }
                 if let size = try fs.size(at: path), size <= 256,

@@ -31,6 +31,95 @@ import LauncherCore
         #expect(result.candidates.contains(.init(gameID: "zzz-cn", folder: volumeGame, source: .folder, version: nil)))
     }
 
+    @Test func mixedCaseEvidenceAgreesWithFreshAdoptionChecks() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let folder = try tree.game("Games/Petit Planet", "petitplanet.exe")
+        try Data("game_biz=hyg_cn".utf8).write(to: folder.appendingPathComponent("CONFIG.INI"))
+        try Data("1.2.3".utf8).write(to: folder.appendingPathComponent("GAME_VERSION"))
+        let result = try await tree.scanner().scan()
+        #expect(result.candidates == [.init(gameID: "petit-planet-cn", folder: folder, source: .folder, version: "1.2.3")])
+        let cn = try #require(GameDefinition.find("petit-planet-cn"))
+        let global = try #require(GameDefinition.find("petit-planet"))
+        let fs = try ContainedFileSystem(root: folder)
+        #expect(throws: Never.self) { try AdoptEditionValidator.validate(cn, in: fs) }
+        #expect(throws: LauncherError.gameEditionMismatch) { try AdoptEditionValidator.validate(global, in: fs) }
+        try Data("channel=14".utf8).write(to: folder.appendingPathComponent("CONFIG.INI"))
+        #expect(throws: LauncherError.gameDistributionUnsupported) { try AdoptEditionValidator.validate(cn, in: fs) }
+    }
+
+    @Test func mixedCaseMarkersCannotHideConflictsOrLinks() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let cn = try tree.game("Games/CN", "PetitPlanet.exe")
+        try Data("biz=hyg_cn".utf8).write(to: cn.appendingPathComponent("CONFIG.INI"))
+        let bad = try tree.game("Games/Unsupported", "PetitPlanet.exe")
+        try Data("cps=bilibili_PC".utf8).write(to: bad.appendingPathComponent("Config.INI"))
+        _ = try tree.game("Games/Two games", "PetitPlanet.exe")
+        _ = try tree.game("Games/Two games", "starrail.EXE")
+        _ = try tree.game("Games/Link", "PetitPlanet.exe")
+        try tree.link("Games/Link/CoNfIg.InI", to: cn.appendingPathComponent("CONFIG.INI"))
+        let hi3 = try tree.game("Games/HI3", "BH3.exe")
+        try Data("jp_official".utf8).write(to: hi3.appendingPathComponent("PKG_AREA_NAME"))
+        let result = try await tree.scanner().scan()
+        #expect(!result.truncated)
+        #expect(result.candidates.map(\.gameID) == ["hi3-jp", "petit-planet-cn"])
+        #expect(Set(result.candidates.map(\.folder)) == [cn, hi3])
+    }
+
+    @Test func standardRootsRetainAllRealCaseVariants() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let base = "Home/Library/Application Support"
+        _ = try tree.game("\(base)/CrossOver/Bottles/First/drive_c/First", "GenshinImpact.exe")
+        _ = try tree.game("\(base)/crossover/bottles/Second/DRIVE_C/Second", "GenshinImpact.exe")
+        _ = try tree.game("Home/Library/Containers/com.isaacmarovitz.whisky/BOTTLES/B/Drive_C/Third", "GenshinImpact.exe")
+        _ = try tree.game("Disk/games/Fourth", "GenshinImpact.exe")
+        _ = try tree.game("Disk/Other/Fifth", "GenshinImpact.exe")
+        let bottle = "\(base)/crossover/bottles/Linked"
+        _ = try tree.directory(bottle)
+        try tree.link("\(bottle)/DRIVE_C", to: tree.url("Disk/Other"))
+        let roots = InstallationScanner.defaultRoots(home: tree.url("Home"), volumes: [tree.url("Disk")])
+        let result = try await InstallationScanner(roots: roots).scan()
+        #expect(!result.truncated)
+        #expect(result.candidates.count == 4)
+        let sources = Dictionary(grouping: result.candidates, by: \.source)
+        #expect(sources[.crossOver]?.map { $0.folder.lastPathComponent }.sorted() == ["First", "Second"])
+        #expect(sources[.whisky]?.map { $0.folder.lastPathComponent } == ["Third"])
+        #expect(sources[.folder]?.map { $0.folder.lastPathComponent } == ["Fourth"])
+        for candidate in result.candidates {
+            #expect(FileManager.default.fileExists(atPath: candidate.folder.appendingPathComponent("GenshinImpact.exe").path))
+        }
+    }
+
+    @Test func incompleteDirectoryDoesNotSkipEditionEvidence() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let folder = try tree.game("Games/Partial", "PetitPlanet.exe")
+        try Data("game_biz=hyg_cn".utf8).write(to: folder.appendingPathComponent("CONFIG.INI"))
+        let scanner = InstallationScanner(roots: tree.roots("Games/Partial"), limits: .init(maximumEntries: 1))
+        let result = try await scanner.scan()
+        #expect(result.truncated && result.candidates.isEmpty)
+        let complete = try await InstallationScanner(roots: tree.roots("Games/Partial"), limits: .init(maximumEntries: 2)).scan()
+        #expect(!complete.truncated)
+        #expect(complete.candidates.map(\.gameID) == ["petit-planet-cn"])
+    }
+
+    @Test func caseCollisionsAreNotResolvedByListingOrder() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let folder = try tree.game("Games/Metadata", "PetitPlanet.exe", metadata: "game_biz=hyg_global")
+        guard !FileManager.default.fileExists(atPath: folder.appendingPathComponent("CONFIG.INI").path) else { return }
+        try Data("game_biz=hyg_cn".utf8).write(to: folder.appendingPathComponent("CONFIG.INI"))
+        _ = try tree.game("Games/Images", "PetitPlanet.exe")
+        _ = try tree.game("Games/Images", "petitplanet.exe")
+        let result = try await tree.scanner().scan()
+        #expect(result.candidates.isEmpty)
+        let fs = try ContainedFileSystem(root: folder)
+        let global = try #require(GameDefinition.find("petit-planet"))
+        #expect(throws: LauncherError.gameEditionUnknown) { try AdoptEditionValidator.validate(global, in: fs) }
+    }
+
     @Test func sharedExecutablesUseAdoptEvidence() async throws {
         let tree = try DiscoveryTree()
         defer { tree.remove() }
@@ -169,10 +258,12 @@ import LauncherCore
     }
 }
 
-private struct DiscoveryTree {
+struct DiscoveryTree {
     private let root: URL
     init() throws {
-        let temporary = FileManager.default.temporaryDirectory
+        let temporary = ProcessInfo.processInfo.environment["MACGACHA_SCAN_TEST_ROOT"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        } ?? FileManager.default.temporaryDirectory
         let canonical = try #require(temporary.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
         root = URL(filePath: canonical, directoryHint: .isDirectory)
             .appendingPathComponent("discovery-\(UUID())", isDirectory: true)

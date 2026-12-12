@@ -154,6 +154,11 @@ public struct ContainedFileSystem: Sendable, Hashable {
         return try body(fd)
     }
 
+    /// A filesystem without a case-sensitivity answer also needs explicit name matching.
+    package func needsCaseInsensitiveLookup() throws -> Bool {
+        try withRootDirectoryDescriptor { fpathconf($0, _PC_CASE_SENSITIVE) != 0 }
+    }
+
     /// Retains the checked root. Subsequent operations duplicate this descriptor
     /// instead of reopening a pathname that may now name an unrelated directory.
     package func pinRoot() throws -> Self {

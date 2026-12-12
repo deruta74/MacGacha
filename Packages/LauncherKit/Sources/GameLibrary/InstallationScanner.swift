@@ -30,17 +30,31 @@ public struct InstallationScanResult: Sendable, Equatable {
 /// An explicit read-only scan. No launcher settings, network, or install records are changed.
 public struct InstallationScanner: Sendable {
     public struct ScanRoot: Sendable {
-        fileprivate enum Layout: Sendable { case directory, bottles, applicationSupport }
-        public let url: URL
-        public let source: InstallationSource
-        fileprivate let layout: Layout
+        fileprivate enum Step: Sendable {
+            case named(String), bottle, yaagl
 
-        public init(url: URL, source: InstallationSource) {
-            self.init(url: url, source: source, layout: .directory)
+            func matches(_ name: String) -> Bool {
+                switch self {
+                case .named(let expected): name.lowercased() == expected.lowercased()
+                case .bottle: true
+                case .yaagl: name.lowercased().hasPrefix("yaagl")
+                }
+            }
         }
 
-        fileprivate init(url: URL, source: InstallationSource, layout: Layout) {
-            self.url = url; self.source = source; self.layout = layout
+        public let url: URL
+        public let source: InstallationSource
+        fileprivate let base: URL
+        fileprivate let steps: [Step]
+
+        public init(url: URL, source: InstallationSource) {
+            self.url = url; self.source = source; base = url; steps = []
+        }
+
+        fileprivate init(base: URL, path: String, source: InstallationSource, children: [Step] = []) {
+            self.url = base.appendingPathComponent(path, isDirectory: true)
+            self.source = source; self.base = base
+            steps = path.split(separator: "/").map { .named(String($0)) } + children
         }
     }
 
@@ -71,17 +85,16 @@ public struct InstallationScanner: Sendable {
     /// Constructs search descriptors only. Wildcards are expanded on BlockingIO
     /// by the scan, under the same entry and deadline budgets as game discovery.
     public static func defaultRoots(home: URL, volumes: [URL]) -> [ScanRoot] {
-        let support = home.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let bottles: [ScanRoot.Step] = [.bottle, .named("drive_c")]
         return [
-            ScanRoot(url: support.appendingPathComponent("CrossOver/Bottles", isDirectory: true),
-                source: .crossOver, layout: .bottles),
-            ScanRoot(url: home.appendingPathComponent("Library/Containers/com.isaacmarovitz.Whisky/Bottles", isDirectory: true),
-                source: .whisky, layout: .bottles),
+            ScanRoot(base: home, path: "Library/Application Support/CrossOver/Bottles",
+                source: .crossOver, children: bottles),
+            ScanRoot(base: home, path: "Library/Containers/com.isaacmarovitz.Whisky/Bottles",
+                source: .whisky, children: bottles),
             // Yaagl's build-app.js uses Application Support/<distribution name>.
-            // Match that prefix, including regional/legacy variants, not custom paths saved in launcher settings.
-            ScanRoot(url: support, source: .yaagl, layout: .applicationSupport),
-            ScanRoot(url: home.appendingPathComponent("Games", isDirectory: true), source: .folder)
-        ] + volumes.map { ScanRoot(url: $0.appendingPathComponent("Games", isDirectory: true), source: .folder) }
+            ScanRoot(base: home, path: "Library/Application Support", source: .yaagl, children: [.yaagl]),
+            ScanRoot(base: home, path: "Games", source: .folder)
+        ] + volumes.map { ScanRoot(base: $0, path: "Games", source: .folder) }
     }
 
     public func scan() async throws -> InstallationScanResult {
@@ -114,9 +127,6 @@ private extension InstallationScanner {
     struct ScanLimitReached: Error {}
 
     struct Walk {
-        private static let editions = Dictionary(grouping: GameDefinition.all) { $0.executableName.lowercased() }
-        private static let driveC = try! SafeRelativePath("drive_c")
-
         let limits: Limits
         let now: @Sendable () -> ContinuousClock.Instant
         let deadline: ContinuousClock.Instant
@@ -147,28 +157,32 @@ private extension InstallationScanner {
 
         mutating func scan(_ root: ScanRoot) throws {
             try checkTime()
-            guard root.url.isFileURL, let fs = try Self.ifAvailable({ try Self.openRoot(root.url) }) ?? nil else { return }
-            switch root.layout {
-            case .directory:
-                try scanDirectory(fs, folder: root.url, source: root.source, depth: 0)
-            case .bottles, .applicationSupport:
-                try Self.ifAvailable {
-                    try fs.visitRootEntries { name, isDirectory in
-                        try consumeEntry()
-                        guard isDirectory, let name else { return }
-                        let folder = root.url.appendingPathComponent(name.description, isDirectory: true)
-                        if root.layout == .applicationSupport, !name.description.lowercased().hasPrefix("yaagl") { return }
-                        guard let child = try Self.ifAvailable({ try fs.pinDirectoryIfPresent(at: name) }) ?? nil else { return }
-                        switch root.layout {
-                        case .bottles:
-                            guard let drive = try Self.ifAvailable({ try child.pinDirectoryIfPresent(at: Self.driveC) }) ?? nil else { return }
-                            try scanDirectory(drive, folder: folder.appendingPathComponent("drive_c", isDirectory: true),
-                                source: root.source, depth: 0)
-                        case .applicationSupport:
-                            try scanDirectory(child, folder: folder, source: root.source, depth: 0)
-                        case .directory: break
-                        }
-                    }
+            guard root.base.isFileURL, let fs = try Self.ifAvailable({ try Self.openRoot(root.base) }) ?? nil else { return }
+            try resolve(root.steps[...], in: fs, folder: root.base, source: root.source)
+        }
+
+        /// Only the standard layout under the supplied base is case-insensitive.
+        /// Custom roots and the ancestors of the base are always opened exactly as supplied.
+        private mutating func resolve(_ steps: ArraySlice<ScanRoot.Step>, in fs: ContainedFileSystem,
+            folder: URL, source: InstallationSource) throws {
+            guard let step = steps.first else {
+                try scanDirectory(fs, folder: folder, source: source, depth: 0)
+                return
+            }
+            try Self.ifAvailable {
+                if case .named(let component) = step, try !fs.needsCaseInsensitiveLookup() {
+                    let name = try SafeRelativePath(component)
+                    guard let child = try fs.pinDirectoryIfPresent(at: name) else { return }
+                    try resolve(steps.dropFirst(), in: child, folder: folder.appendingPathComponent(component, isDirectory: true),
+                        source: source)
+                    return
+                }
+                try fs.visitRootEntries { name, isDirectory in
+                    try consumeEntry()
+                    guard isDirectory, let name, step.matches(name.description),
+                        let child = try Self.ifAvailable({ try fs.pinDirectoryIfPresent(at: name) }) ?? nil else { return }
+                    try resolve(steps.dropFirst(), in: child, folder: folder.appendingPathComponent(name.description, isDirectory: true),
+                        source: source)
                 }
             }
         }
@@ -177,29 +191,38 @@ private extension InstallationScanner {
             try checkTime()
             if depth == 0 { scannedRoots += 1 }
             try Self.ifAvailable {
+                // Finish the directory's evidence before descending into potentially large game data.
+                var files = AdoptEditionValidator.FileNames()
+                var children: [SafeRelativePath] = []
                 try fs.visitRootEntries { name, isDirectory in
                     try consumeEntry()
                     guard let name else { return }
+                    files.observe(name)
                     if isDirectory {
                         guard depth < limits.maximumDepth else { truncated = true; return }
-                        if let child = try Self.ifAvailable({ try fs.pinDirectoryIfPresent(at: name) }) ?? nil {
-                            try scanDirectory(child, folder: folder.appendingPathComponent(name.description, isDirectory: true),
-                                source: source, depth: depth + 1)
-                        }
-                    } else if let editions = Self.editions[name.description.lowercased()] {
-                        try checkMatch(editions, in: fs, folder: folder, source: source)
+                        children.append(name)
+                    }
+                }
+                if let matches = files.candidates {
+                    try checkMatch(matches, files: files, in: fs, folder: folder, source: source)
+                }
+                for name in children {
+                    try checkTime()
+                    if let child = try Self.ifAvailable({ try fs.pinDirectoryIfPresent(at: name) }) ?? nil {
+                        try scanDirectory(child, folder: folder.appendingPathComponent(name.description, isDirectory: true),
+                            source: source, depth: depth + 1)
                     }
                 }
             }
         }
 
-        private mutating func checkMatch(_ editions: [GameDefinition], in fs: ContainedFileSystem,
-            folder: URL, source: InstallationSource) throws {
+        private mutating func checkMatch(_ editions: [GameDefinition], files: AdoptEditionValidator.FileNames,
+            in fs: ContainedFileSystem, folder: URL, source: InstallationSource) throws {
             let key = folder.path
             guard !recordedPaths.contains(key), !matchedPaths.contains(key) else { return }
             let identity = try Self.ifAvailable { try fs.rootIdentity() }
             if let identity, recordedIdentities.contains(identity) || matchedIdentities.contains(identity) { return }
-            guard let evidence = try Self.ifAvailable({ try AdoptEditionValidator.readEvidence(in: fs) }) else { return }
+            guard let evidence = try Self.ifAvailable({ try AdoptEditionValidator.readEvidence(in: fs, files: files) }) else { return }
             for edition in editions {
                 try checkTime()
                 guard try Self.ifAvailable({ try AdoptEditionValidator.validate(edition, in: fs, evidence: evidence) }) != nil else { continue }
