@@ -46,14 +46,20 @@ public struct InstallationScanner: Sendable {
         public let source: InstallationSource
         fileprivate let base: URL
         fileprivate let steps: [Step]
+        fileprivate let isRequired: Bool
 
         public init(url: URL, source: InstallationSource) {
-            self.url = url; self.source = source; base = url; steps = []
+            self.url = url; self.source = source; base = url; steps = []; isRequired = false
+        }
+
+        /// Report an inaccessible user selection instead of treating it like an absent default location.
+        public init(selectedFolder: URL) {
+            url = selectedFolder; source = .folder; base = selectedFolder; steps = []; isRequired = true
         }
 
         fileprivate init(base: URL, path: String, source: InstallationSource, children: [Step] = []) {
             self.url = base.appendingPathComponent(path, isDirectory: true)
-            self.source = source; self.base = base
+            self.source = source; self.base = base; isRequired = false
             steps = path.split(separator: "/").map { .named(String($0)) } + children
         }
     }
@@ -157,8 +163,17 @@ private extension InstallationScanner {
 
         mutating func scan(_ root: ScanRoot) throws {
             try checkTime()
-            guard root.base.isFileURL, let fs = try Self.ifAvailable({ try Self.openRoot(root.base) }) ?? nil else { return }
-            try resolve(root.steps[...], in: fs, folder: root.base, source: root.source)
+            guard let fs = try Self.ifAvailable(required: root.isRequired, {
+                guard root.base.isFileURL, let fs = try Self.openRoot(root.base) else {
+                    throw LauncherError.io("Search folder unavailable")
+                }
+                return fs
+            }) else { return }
+            if root.isRequired {
+                try scanDirectory(fs, folder: root.base, source: root.source, depth: 0, required: true)
+            } else {
+                try resolve(root.steps[...], in: fs, folder: root.base, source: root.source)
+            }
         }
 
         /// Only the standard layout under the supplied base is case-insensitive.
@@ -187,10 +202,11 @@ private extension InstallationScanner {
             }
         }
 
-        private mutating func scanDirectory(_ fs: ContainedFileSystem, folder: URL, source: InstallationSource, depth: Int) throws {
+        private mutating func scanDirectory(_ fs: ContainedFileSystem, folder: URL, source: InstallationSource,
+            depth: Int, required: Bool = false) throws {
             try checkTime()
             if depth == 0 { scannedRoots += 1 }
-            try Self.ifAvailable {
+            try Self.ifAvailable(required: required) {
                 // Finish the directory's evidence before descending into potentially large game data.
                 var files = AdoptEditionValidator.FileNames()
                 var children: [SafeRelativePath] = []
@@ -256,10 +272,10 @@ private extension InstallationScanner {
         }
 
         @discardableResult
-        private static func ifAvailable<T>(_ body: () throws -> T) throws -> T? {
+        private static func ifAvailable<T>(required: Bool = false, _ body: () throws -> T) throws -> T? {
             do { return try body() }
             catch LauncherError.cancelled { throw CancellationError() }
-            catch is LauncherError { return nil } // Missing, unreadable, or refused installation data.
+            catch is LauncherError where !required { return nil } // Missing, unreadable, or refused installation data.
         }
     }
 }
