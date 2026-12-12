@@ -496,6 +496,24 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
         #expect(try libraryStateFiles(at: f.install) == original)
     }
 
+    @Test func discoveredMixedCaseExecutablePassesNormalAdoption() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let folder = try tree.game("Games/Test", "genshinimpact.exe")
+        let result = try await tree.scanner().scan()
+        let match = try #require(result.candidates.first)
+        #expect(match.gameID == game.id)
+        #expect(match.folder == folder)
+        let fixture = try LibraryFixture()
+        try fixture.advertise(1)
+        let events = try await libraryCollect(await fixture.library.adopt(game, folder: match.folder, voices: ["en-us"]))
+        #expect(events.last == .phase(.completed))
+        let record = try #require(try await fixture.store.load(game.id))
+        #expect(record.ownership == .adopted)
+        let fs = try ContainedFileSystem(root: record.installPath)
+        #expect(try fs.itemType(at: record.executable) == .regularFile)
+    }
+
     @Test func adoptExistingFolderRepairsDifferences() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try f.seedExisting()
         let events = try await libraryCollect(await f.library.adopt(game, folder: f.install, voices: ["en-us"]))
