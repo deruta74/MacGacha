@@ -101,7 +101,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 let age = now.timeIntervalSince(date)
                 return age.isFinite && age >= 0 && age < 24 * 60 * 60
             }
-            if !force && recent == true, let current { return current }
+            if !force && recent == true, let current { return try await Self.followRecommendedHelpers(service, services, current) }
             let metadata = try await fetch(current?.catalog.revision)
             try Task.checkCancellation()
             let result = try await service.accept(metadata: metadata.body, signature: metadata.signature)
@@ -109,7 +109,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 let fs = try ContainedFileSystem(root: paths.root)
                 try fs.writeAtomically(JSONEncoder().encode(now), to: SafeRelativePath("RuntimeCatalog/last-check.json"))
             }
-            return result
+            return try await Self.followRecommendedHelpers(service, services, result)
         }
         refreshing = task
         defer { refreshing = nil }
@@ -125,6 +125,19 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
             installedBundleIDs: Set(bundles.keys.compactMap { try? SafeIdentifier($0) }),
             installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest),
             unavailableOptionalHelpers: unavailableOptionalHelpers)
+    }
+    /// A helper never installed follows the recommendation, including a cached
+    /// revision during the 24-hour throttle. A busy runtime store skips this pass.
+    private static func followRecommendedHelpers(_ service: RuntimeCatalogService, _ services: any RuntimeServices,
+        _ snapshot: RuntimeCatalogSnapshot) async throws -> RuntimeCatalogSnapshot {
+        let scan: RuntimeScan
+        do { scan = try await services.scan() }
+        catch {
+            if error is CancellationError || (error as? LauncherError) == .cancelled { throw error }
+            return snapshot
+        }
+        try Task.checkCancellation()
+        return try await service.followRecommendedHelpers(installedComponentIDs: componentIDs(scan, manifest: snapshot.catalog.manifest))
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
         Set(manifest.components.filter { component in

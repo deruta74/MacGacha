@@ -204,6 +204,23 @@ import RuntimeManager
         #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id.rawValue == "surround-audio-wine-11.20-1")
     }
 
+    @Test(arguments: [false, true]) func absentHelperFollowsRecommendationOnRefresh(force: Bool) async throws {
+        let f = try await CatalogModelFixture.make()
+        let old = try #require(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio))
+        #expect(old.id != f.revision3.id)
+        // Startup already checked the catalog, so an unforced refresh stays throttled.
+        f.services.state.withLock { $0.components = [] }
+        let calls = Mutex(0)
+        let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline,
+            fetch: { calls.withLock { $0 += 1 }; return f.metadata })
+        #expect(try await access.snapshot().selections.helpers[.surroundAudio]?.id == old.id)
+        let result = try await access.refresh(force: force)
+        #expect(calls.withLock { $0 } == (force ? 1 : 0))
+        #expect(result.selections.helpers[.surroundAudio] == RuntimeCatalogSelection(id: f.revision3.id))
+        let restored = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline, fetch: { f.metadata })
+        #expect(try await restored.snapshot().selections.helpers[.surroundAudio]?.id == f.revision3.id)
+    }
+
     @Test func automaticChecksAreThrottledAndInvalidFutureDatesCannotSuppressRefresh() async throws {
         let f = try await CatalogModelFixture.make()
         let calls = Mutex(0), date = Mutex(Date(timeIntervalSince1970: 1000))

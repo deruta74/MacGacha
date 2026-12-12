@@ -145,6 +145,21 @@ public struct RuntimeCatalogSnapshot: Sendable {
         }
         return try replacingSelections(selections)
     }
+    /// An unpinned helper preference with no installed copy names nothing on
+    /// disk, so it follows the catalog recommendation and a first install takes
+    /// the current revision. Installed or pinned helpers keep their selection.
+    /// Returns nil when nothing changes or no compatible recommendation exists.
+    public func followingRecommendedHelpers(installedComponentIDs: Set<SafeIdentifier>) -> RuntimeCatalogSnapshot? {
+        var result = self, changed = false
+        for kind in selections.helpers.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            guard let current = result.selections.helpers[kind], !current.pinned, !installedComponentIDs.contains(current.id),
+                let target = catalog.recommendedHelpers[kind], target != current.id else { continue }
+            var proposed = result.selections
+            proposed.helpers[kind] = .init(id: target)
+            if let next = try? result.replacingSelections(proposed) { result = next; changed = true }
+        }
+        return changed ? result : nil
+    }
     public var recommendedSelections: RuntimeCatalogSelections {
         RuntimeCatalogSelections(bundles: catalog.recommendedBundles.mapValues { RuntimeCatalogSelection(id: $0) },
             helpers: catalog.recommendedHelpers.mapValues { RuntimeCatalogSelection(id: $0) })
