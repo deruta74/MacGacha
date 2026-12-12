@@ -503,6 +503,7 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
         let result = try await tree.scanner().scan()
         let match = try #require(result.candidates.first)
         #expect(match.gameID == game.id)
+        #expect(match.folder == folder)
         let fixture = try LibraryFixture()
         try fixture.advertise(1)
         let events = try await libraryCollect(await fixture.library.adopt(game, folder: match.folder, voices: ["en-us"]))
