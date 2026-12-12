@@ -141,6 +141,32 @@ import LauncherCore
         ])
     }
 
+    @Test func selectedFolderIncludesItselfAndHonorsScanLimits() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let selected = try tree.game("Custom", "GenshinImpact.exe")
+        _ = try tree.game("Custom/Nested", "YuanShen.exe")
+        let roots: [InstallationScanner.ScanRoot] = [.init(selectedFolder: selected)]
+        let shallow = try await InstallationScanner(roots: roots, limits: .init(maximumDepth: 0)).scan()
+        #expect(shallow.truncated)
+        #expect(shallow.candidates == [.init(gameID: "genshin", folder: selected, source: .folder, version: nil)])
+        let partial = try await InstallationScanner(roots: roots, limits: .init(maximumEntries: 1)).scan()
+        #expect(partial.truncated && partial.candidates.isEmpty)
+    }
+
+    @Test func unavailableSelectedFolderThrowsWhileOptionalRootsAreSkipped() async throws {
+        let tree = try DiscoveryTree()
+        defer { tree.remove() }
+        let game = try tree.game("Outside/Game", "GenshinImpact.exe")
+        try tree.link("Link", to: tree.url("Outside"))
+        for url in [tree.url("Link/Game"), tree.url("Missing"), game.appendingPathComponent("GenshinImpact.exe")] {
+            let selected = InstallationScanner(roots: [.init(selectedFolder: url)])
+            await #expect(throws: LauncherError.self) { _ = try await selected.scan() }
+            let optional = try await InstallationScanner(roots: [.init(url: url, source: .folder)]).scan()
+            #expect(optional.candidates.isEmpty && !optional.truncated)
+        }
+    }
+
     @Test func depthIncludesTheBoundaryAndContinuesToOtherRoots() async throws {
         let tree = try DiscoveryTree()
         defer { tree.remove() }

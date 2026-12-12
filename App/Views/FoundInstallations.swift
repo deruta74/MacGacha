@@ -9,50 +9,67 @@ struct FoundInstallations: View {
     @Environment(AppModel.self) private var model
     let game: LauncherGame
     let disabled: Bool
+    let chooseFolder: () -> Void
     let use: (InstallationCandidate) -> Void
 
     var body: some View {
         Section {
-            switch model.installationScan {
-            case .idle:
-                HStack {
-                    Text("Already have \(game.name) in CrossOver, Whisky or another folder?",
-                        comment: "The argument is the game's name. CrossOver and Whisky are app names")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Find on This Mac") { model.scanForInstalledGames() }
-                }
-            case .scanning:
+            if model.installationScan == .scanning {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Searching this Mac…").foregroundStyle(.secondary)
+                    if let folder = model.installationScanFolder {
+                        Text("Searching \(folder.lastPathComponent)…", comment: "The argument is the name of a folder.")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(folder.path(percentEncoded: false))
+                    } else {
+                        Text("Searching this Mac…")
+                    }
                     Spacer()
                     Button("Stop") { model.cancelInstallationScan() }
                 }
-            case .finished(let result):
-                let matches = result.candidates.filter { $0.gameID == game.id }
-                if matches.isEmpty {
-                    HStack {
-                        Text("No other copies of \(game.name) found.", comment: "The argument is the game's name")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.installationScan == .idle {
+                        Text("Already have \(game.name) in CrossOver, Whisky or another folder?",
+                            comment: "The argument is the game's name. CrossOver and Whisky are app names")
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Search Again") { model.scanForInstalledGames() }
                     }
-                } else {
-                    ForEach(matches, id: \.folder) { candidate in
-                        row(candidate)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { searchButtons }
+                        VStack(alignment: .leading) { searchButtons }
                     }
                 }
-                if result.truncated {
-                    Text("The search stopped early, so some folders weren't checked.")
-                        .font(.caption)
+                if let folder = model.installationScanFolder {
+                    let path = folder.path(percentEncoded: false)
+                    HStack {
+                        Label(path, systemImage: "folder")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(path)
+                        Spacer()
+                        Button("Search Again") { model.scanForInstalledGames(in: folder) }
+                    }
+                }
+                if case .failed(let message) = model.installationScan {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.secondary)
                 }
-            case .failed(let message):
-                HStack {
-                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Try Again") { model.scanForInstalledGames() }
+                if case .finished(let result) = model.installationScan {
+                    let matches = result.candidates.filter { $0.gameID == game.id }
+                    if matches.isEmpty {
+                        Text("No other copies of \(game.name) found.", comment: "The argument is the game's name")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(matches, id: \.folder) { candidate in
+                            row(candidate)
+                        }
+                    }
+                    if result.truncated {
+                        Text("The search stopped early, so some folders weren't checked.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {
@@ -62,9 +79,11 @@ struct FoundInstallations: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .onDisappear {
-            if model.installationScan == .scanning { model.cancelInstallationScan() }
-        }
+    }
+
+    @ViewBuilder private var searchButtons: some View {
+        Button("Find on This Mac") { model.scanForInstalledGames() }
+        Button("Search Folder…", action: chooseFolder)
     }
 
     private func row(_ candidate: InstallationCandidate) -> some View {

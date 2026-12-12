@@ -24,7 +24,7 @@ struct InstallSheet: View {
     @State private var startDate = InstallSheet.defaultStartDate()
     @State private var scheduling = false
 
-    private enum PickMode { case location, existing }
+    private enum PickMode { case location, existing, search }
 
     /// The size check for the current location and voices: running, done, or refused with a reason.
     private enum SizeCheck: Equatable {
@@ -119,7 +119,10 @@ struct InstallSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                FoundInstallations(game: game, disabled: needsVoiceSelection || adoptionBlocked) { candidate in
+                FoundInstallations(game: game, disabled: needsVoiceSelection || adoptionBlocked, chooseFolder: {
+                    pickMode = .search
+                    picking = true
+                }) { candidate in
                     model.adoptGame(candidate, voices: voices)
                     dismiss()
                 }
@@ -141,11 +144,14 @@ struct InstallSheet: View {
             .padding(.vertical, 16)
         }
         .frame(width: 540)
+        .onDisappear { model.cancelInstallationScan() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             guard case .success(let folder) = result else { return }
             switch pickMode {
             case .location:
                 location = folder.appendingPathComponent(game.defaultInstallDirectoryName, isDirectory: true)
+            case .search:
+                model.scanForInstalledGames(in: folder)
             case .existing:
                 guard !needsVoiceSelection, !adoptionBlocked else { return }
                 model.adoptGame(game.id, folder: folder, voices: voices)

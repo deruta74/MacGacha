@@ -216,6 +216,7 @@ final class AppModel {
     @ObservationIgnored let purgeableSpace: any PurgeableSpaceProbe
     @ObservationIgnored let gameServices: any GameServices
     var installationScan: InstallationScanState = .idle
+    var installationScanFolder: URL?
     @ObservationIgnored var installationScanTask: Task<Void, Never>?
     var gameLocationPauseReasons: [String: LauncherError] = [:]
     @ObservationIgnored var volumeEventTask: Task<Void, Never>?
