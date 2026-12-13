@@ -11,6 +11,12 @@ protocol RuntimeCatalogAccess: Sendable {
     func persistSelection() async throws -> RuntimeCatalogSnapshot
     func refresh(force: Bool) async throws -> RuntimeCatalogSnapshot
     func activate(_ selections: RuntimeCatalogSelections) async throws -> RuntimeCatalogSnapshot
+    /// Moves unpinned helper preferences with no installed copy to the recommendation.
+    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot
+}
+
+extension RuntimeCatalogAccess {
+    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot { try await snapshot() }
 }
 
 actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
@@ -101,7 +107,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 let age = now.timeIntervalSince(date)
                 return age.isFinite && age >= 0 && age < 24 * 60 * 60
             }
-            if !force && recent == true, let current { return try await Self.followRecommendedHelpers(service, services, current) }
+            if !force && recent == true, let current { return current }
             let metadata = try await fetch(current?.catalog.revision)
             try Task.checkCancellation()
             let result = try await service.accept(metadata: metadata.body, signature: metadata.signature)
@@ -109,7 +115,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
                 let fs = try ContainedFileSystem(root: paths.root)
                 try fs.writeAtomically(JSONEncoder().encode(now), to: SafeRelativePath("RuntimeCatalog/last-check.json"))
             }
-            return try await Self.followRecommendedHelpers(service, services, result)
+            return result
         }
         refreshing = task
         defer { refreshing = nil }
@@ -126,18 +132,18 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
             installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest),
             unavailableOptionalHelpers: unavailableOptionalHelpers)
     }
-    /// A helper never installed follows the recommendation, including a cached
-    /// revision during the 24-hour throttle. A busy runtime store skips this pass.
-    private static func followRecommendedHelpers(_ service: RuntimeCatalogService, _ services: any RuntimeServices,
-        _ snapshot: RuntimeCatalogSnapshot) async throws -> RuntimeCatalogSnapshot {
+    /// The caller holds the catalog mutation reservation, so no setup can be
+    /// installing the helper this pass treats as absent. A busy store skips it.
+    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot {
+        let service = try await service(), current = try await service.snapshot()
         let scan: RuntimeScan
         do { scan = try await services.scan() }
         catch {
             if error is CancellationError || (error as? LauncherError) == .cancelled { throw error }
-            return snapshot
+            return current
         }
         try Task.checkCancellation()
-        return try await service.followRecommendedHelpers(installedComponentIDs: componentIDs(scan, manifest: snapshot.catalog.manifest))
+        return try await service.followRecommendedHelpers(installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
         Set(manifest.components.filter { component in

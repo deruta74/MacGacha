@@ -204,21 +204,34 @@ import RuntimeManager
         #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id.rawValue == "surround-audio-wine-11.20-1")
     }
 
-    @Test(arguments: [false, true]) func absentHelperFollowsRecommendationOnRefresh(force: Bool) async throws {
+    @Test(arguments: [false, true]) func absentHelperFollowsRecommendationOnlyWhileCatalogIsIdle(force: Bool) async throws {
         let f = try await CatalogModelFixture.make()
         let old = try #require(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio))
         #expect(old.id != f.revision3.id)
-        // Startup already checked the catalog, so an unforced refresh stays throttled.
         f.services.state.withLock { $0.components = [] }
-        let calls = Mutex(0)
-        let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline,
-            fetch: { calls.withLock { $0 += 1 }; return f.metadata })
-        #expect(try await access.snapshot().selections.helpers[.surroundAudio]?.id == old.id)
-        let result = try await access.refresh(force: force)
-        #expect(calls.withLock { $0 } == (force ? 1 : 0))
-        #expect(result.selections.helpers[.surroundAudio] == RuntimeCatalogSelection(id: f.revision3.id))
+        try await f.model.scanAndApply()
+        // Setup or another catalog change holds the reservation: keep the captured choice.
+        f.model.runtimeCatalogMutationID = "setup"
+        await f.model.refreshRuntimeCatalog(force: force)
+        #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id == old.id)
+        f.model.runtimeCatalogMutationID = nil
+        // Startup already checked the catalog, so an unforced refresh stays throttled.
+        await f.model.refreshRuntimeCatalog(force: force)
+        #expect(f.model.runtimeCatalog?.selections.helpers[.surroundAudio] == RuntimeCatalogSelection(id: f.revision3.id))
+        #expect(f.model.runtimeCatalogMutationID == nil)
         let restored = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline, fetch: { f.metadata })
         #expect(try await restored.snapshot().selections.helpers[.surroundAudio]?.id == f.revision3.id)
+    }
+
+    @Test func installedHelperIsNotFollowedAndRefreshAloneChangesNothing() async throws {
+        let f = try await CatalogModelFixture.make()
+        let old = try #require(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio))
+        await f.model.followRecommendedRuntimeHelpers()
+        #expect(f.model.runtimeCatalog?.selectedHelper(for: .surroundAudio)?.id == old.id)
+        f.services.state.withLock { $0.components = [] }
+        let access = LiveRuntimeCatalogAccess(signatureVerifier: nil, paths: f.paths, services: f.services, baseline: f.baseline, fetch: { f.metadata })
+        #expect(try await access.refresh(force: true).selections.helpers[.surroundAudio]?.id == old.id)
+        #expect(try await access.followRecommendedHelpers().selections.helpers[.surroundAudio]?.id == f.revision3.id)
     }
 
     @Test func automaticChecksAreThrottledAndInvalidFutureDatesCannotSuppressRefresh() async throws {

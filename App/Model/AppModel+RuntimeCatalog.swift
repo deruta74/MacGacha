@@ -37,12 +37,32 @@ struct RuntimeInstallContext: Sendable {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             applyRuntimeCatalog(result)
             try await scanAndApply()
+            await followRecommendedRuntimeHelpers(withinRefresh: true)
         } catch {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             // A rename may have published before an fsync error. Re-read the
             // shared authority before releasing any mutation reservation.
             await reconcileRuntimeCatalog()
             if force && !Task.isCancelled { show(error) }
+        }
+    }
+    /// A helper preference with no installed copy follows the catalog
+    /// recommendation, so a first install takes the current revision. The
+    /// catalog reservation keeps setup from installing the old one meanwhile.
+    func followRecommendedRuntimeHelpers(withinRefresh: Bool = false) async {
+        // A concurrent refresh could apply its older result over this one.
+        guard let catalogAccess, let current = runtimeCatalog, canChangeRuntimeCatalog,
+            withinRefresh || !runtimeCatalogRefreshing else { return }
+        let installedIDs = Set(installed.compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
+        guard current.followingRecommendedHelpers(installedComponentIDs: installedIDs) != nil else { return }
+        let id = "follow-recommended-helpers"
+        runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()
+        defer { if runtimeCatalogMutationID == id { runtimeCatalogMutationID = nil } }
+        do { applyRuntimeCatalog(try await catalogAccess.followRecommendedHelpers()) }
+        catch {
+            if let publication = error as? RuntimeCatalogPublicationFailure, let actual = publication.persistedSnapshot {
+                applyRuntimeCatalog(actual)
+            } else { await reconcileRuntimeCatalog() }
         }
     }
     func reconcileRuntimeCatalog() async {
