@@ -289,7 +289,8 @@ import TestSupport
         let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let bytes = try Data(contentsOf: root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json"))
         let service = RuntimeCatalogService(baseline: baseline)
-        let snapshot = try await service.accept(metadata: bytes)
+        _ = try await service.accept(metadata: bytes)
+        let snapshot = try await service.followRecommendedHelpers(installedComponentIDs: [])
         #expect(snapshot.catalog.revision >= 1)
         #expect(snapshot.selectedHelper(for: .surroundAudio)?.id == snapshot.catalog.recommendedHelpers[.surroundAudio])
         let migrated = RuntimeCatalogService(baseline: baseline,

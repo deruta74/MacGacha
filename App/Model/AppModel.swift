@@ -667,7 +667,16 @@ final class AppModel {
         if defaults?.data(forKey: LanguageRestartContinuation.defaultsKey) != nil { setLanguageRestart(UUID()) }
         startArtStartup()
         let eventsHydration = hydrateGameEvents()
-        defer { isStarting = false; scheduleDependencyAutoUpdates() }
+        defer {
+            isStarting = false
+            // The startup catalog check may finish while still starting, when
+            // the catalog cannot change. Follow once it has completed.
+            Task { [weak self] in
+                await self?.catalogRefreshTask?.value
+                await self?.followRecommendedRuntimeHelpers()
+            }
+            scheduleDependencyAutoUpdates()
+        }
         refreshConnectedDisplays()
         await loadUpdateQueue()
         await ensureGameStartup().value

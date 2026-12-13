@@ -107,7 +107,10 @@ class CatalogPublicationTests(unittest.TestCase):
                 module.validate(candidate, self.baseline)
 
     def test_rejects_identity_reuse_and_unknown_profile(self):
-        for mutate in [lambda c: c["manifest"]["components"][0].update(size=1),
+        baseline_ids = {component["id"] for component in self.baseline["components"]}
+        def reuse_identity(c):
+            next(x for x in c["manifest"]["components"] if x["id"] in baseline_ids).update(size=1)
+        for mutate in [reuse_identity,
                        lambda c: c["bundleBindings"][0].update(profileID="unknown"),
                        lambda c: c.update(clientContract="unknown")]:
             candidate = copy.deepcopy(self.catalog)
