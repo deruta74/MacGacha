@@ -450,6 +450,7 @@ struct RuntimeErrorLog {
             fields["host"] = url.host ?? "unknown"; fields["status"] = String(status)
         case .fileTooLarge(_, let limit): fields["limit"] = String(limit)
         case .processFailed(_, let exitCode, _): fields["exitCode"] = String(exitCode)
+        case .journalCorrupt: fields["reason"] = error.journalLogReason
         default: break
         }
         metadata = fields

@@ -26,7 +26,7 @@ struct LiveRuntimeServicesTests {
             (.processFailed(executable: payload, exitCode: 3, stderrTail: payload), "processFailed"),
             (.cancelled, "cancelled"), (.journalCorrupt(payload), "journalCorrupt")
         ]
-        let allowed = Set(["case", "host", "status", "expectedSize", "actualSize", "required", "available", "limit", "exitCode"])
+        let allowed = Set(["case", "host", "status", "expectedSize", "actualSize", "required", "available", "limit", "exitCode", "reason"])
         for (error, name) in errors {
             let entry = RuntimeErrorLog(error)
             #expect(entry.message == (error == .cancelled ? "Runtime operation cancelled" : "Runtime operation failed"))
@@ -38,6 +38,7 @@ struct LiveRuntimeServicesTests {
                 #expect(entry.metadata["host"] == "example.invalid" && entry.metadata["status"] == "503")
             } else { #expect(!text.contains("example.invalid")) }
         }
+        #expect(RuntimeErrorLog(.journalCorrupt("Reopen journal after failed append")).metadata["reason"] == "Reopen journal after failed append")
     }
 
     @Test(.timeLimit(.minutes(1)))

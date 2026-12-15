@@ -72,6 +72,18 @@ public extension LauncherError {
     }
 }
 
+public extension LauncherError {
+    /// Journal reasons are fixed developer strings naming the failed check. Keep
+    /// one only while it is short plain text with no path separator, so a future
+    /// reason that interpolates a path or payload is dropped instead of logged.
+    var journalLogReason: String? {
+        guard case .journalCorrupt(let reason) = self, (1...80).contains(reason.utf8.count),
+            reason.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || " -".unicodeScalars.contains($0)) })
+        else { return nil }
+        return reason
+    }
+}
+
 extension LauncherError {
     /// Foundation can wrap posix_spawn's errno in a Cocoa error. Keep only the
     /// typed code; localized descriptions often contain the executable's path.
