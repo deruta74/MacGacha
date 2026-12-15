@@ -30,4 +30,15 @@ struct LauncherErrorLoggingTests {
         #expect(LauncherError.io("Spawning process: EBADARCH /Users/private-person token=planted-secret").logReason == nil)
         #expect(LauncherError.transport("planted-secret").logReason == nil)
     }
+
+    @Test func journalReasonsKeepOnlyFixedPlainText() {
+        #expect(LauncherError.journalCorrupt("Reopen journal after failed append").journalLogReason == "Reopen journal after failed append")
+        #expect(LauncherError.journalCorrupt("commitStarted without batchStarted").journalLogReason == "commitStarted without batchStarted")
+        #expect(LauncherError.journalCorrupt("Journal record exceeds 65536 bytes").journalLogReason == "Journal record exceeds 65536 bytes")
+        #expect(LauncherError.journalCorrupt("Missing /Users/private-person/Games/plan.json").journalLogReason == nil)
+        #expect(LauncherError.journalCorrupt("token=planted-secret").journalLogReason == nil)
+        #expect(LauncherError.journalCorrupt("").journalLogReason == nil)
+        #expect(LauncherError.journalCorrupt(String(repeating: "a", count: 81)).journalLogReason == nil)
+        #expect(LauncherError.io("Reopen journal after failed append").journalLogReason == nil)
+    }
 }
