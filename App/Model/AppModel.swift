@@ -121,6 +121,9 @@ final class AppModel {
         }
     }
     private(set) var games: [String: GameState] = Dictionary(uniqueKeysWithValues: GameDefinition.all.map { ($0.id, GameState(status: .unknown)) })
+    var moveSuggestionHosts: [String: AdoptionHost] = [:]
+    @ObservationIgnored var moveSuggestionHistory: MoveSuggestionHistory
+    @ObservationIgnored var moveSuggestionChecks: [String: Task<Void, Never>] = [:]
     private(set) var gameRecords: [String: GameRecord] = [:]
     private(set) var localGameRecordsRead: Set<String> = []
     @ObservationIgnored var localGameRecordsTask: Task<Void, Never>?
@@ -212,6 +215,7 @@ final class AppModel {
     @ObservationIgnored var artTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadingEnabled = true
+    @ObservationIgnored let home: URL
     @ObservationIgnored let defaults: UserDefaults?
     @ObservationIgnored let purgeableSpace: any PurgeableSpaceProbe
     @ObservationIgnored let gameServices: any GameServices
@@ -390,7 +394,7 @@ final class AppModel {
 
 
     init(paths: AppPaths = .standard(), manifest: RuntimeManifest? = nil,
-        services: (any RuntimeServices)? = nil, catalogAccess: (any RuntimeCatalogAccess)? = nil, defaults: UserDefaults? = .standard,
+        services: (any RuntimeServices)? = nil, catalogAccess: (any RuntimeCatalogAccess)? = nil, defaults: UserDefaults? = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser,
         artService: any GameArtProviding = EmptyGameArtProvider(),
         artServices: [Region: any GameArtProviding] = [:],
         eventsServices: [Region: any GameEventsProviding] = [:],
@@ -461,6 +465,8 @@ final class AppModel {
         self.catalogAccess = catalogAccess
         self.paths = paths; self.manifest = manifest; self.gameServices = gameServices; self.purgeableSpace = purgeable
         self.services = services ?? LiveRuntimeServices(paths: paths)
+        self.home = home
+        self.moveSuggestionHistory = MoveSuggestionHistory.load(defaults)
         self.defaults = defaults; self.now = now
         if let defaults { UserDefaultsBackgroundSelectionStore.migrateLegacyHonkaiSelection(in: defaults) }
         if defaults?.string(forKey: Self.selectedGameKey) == "honkai-impact-3rd" {
@@ -482,7 +488,7 @@ final class AppModel {
         }
         let stored = defaults?.string(forKey: "installRoot")
         self.installRoot = stored.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Games/MacGacha", isDirectory: true)
+            ?? home.appendingPathComponent("Games/MacGacha", isDirectory: true)
         rebuildRows()
         revalidateGameEvents()
         configureNotifications()
@@ -518,6 +524,7 @@ final class AppModel {
     func setGameRecord(_ id: String, _ record: GameRecord?) {
         gameRecords[id] = record
         localGameRecordsRead.insert(id)
+        reconcileMoveSuggestion(id, record: record)
         if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
     }
     func markGameRecordUnread(_ id: String) {
@@ -705,6 +712,7 @@ final class AppModel {
         for waiter in waiters { waiter.resume() }
         await refreshGames()
         await eventsHydration.value
+        for check in moveSuggestionChecks.values { await check.value }
         scheduleRuntimeCatalogRefresh()
         updater.start { [weak self] in self?.isBusyForUpdates ?? true }
         startupFinished = true

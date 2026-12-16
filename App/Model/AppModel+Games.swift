@@ -418,9 +418,9 @@ private struct GameSnapshot: Sendable {
         }
     }
 
-    func moveGame(_ id: String, to folder: URL) {
-        guard canMoveGame(id) else { return }
-        beginGame(id, .move(folder))
+    @discardableResult func moveGame(_ id: String, to folder: URL) -> Bool {
+        guard canMoveGame(id) else { return false }
+        return beginGame(id, .move(folder)) != nil
     }
 
     func uninstallGame(_ id: String) async { await beginGame(id, .uninstall)?.value }
@@ -561,6 +561,15 @@ private struct GameSnapshot: Sendable {
                     deferredForGameUpdate: sandboxDeferred, failure: failure)
                 return
             }
+            // Resolve only the folder the user adopted. Do this before capturing
+            // the final record so publication and reservation release stay atomic.
+            var adoptionHost: AdoptionHost?
+            if completed, case .adopt(let folder, _) = request, let home = self?.home {
+                adoptionHost = await Task.detached {
+                    try? await BlockingIO.run { try AdoptionHost.classify(folder, home: home) }
+                }.value
+                guard self?.gameOperation == token else { return }
+            }
             // Retire older location reads before capture, preserving later events.
             let finalizationRevision = UUID()
             self?.gameRevisions[id] = finalizationRevision
@@ -610,6 +619,9 @@ private struct GameSnapshot: Sendable {
             // No suspension may separate this publication from releasing the token.
             let finalRevision = snapshotRevision
             self.applyGame(snapshot, id: id, activity: activity, reportError: !token.isQueuedUpdate && failure == nil && !moveStoppedByEject)
+            if let adoptionHost, let record = snapshot.record, record.installPath == token.installPath {
+                self.offerMoveAfterAdoption(id, record: record, host: adoptionHost)
+            }
             if let cacheInfo {
                 self.preDownloadRevisions[id] = UUID()
                 self.preDownloads[id] = PreDownloadOverlay(info: cacheInfo)
