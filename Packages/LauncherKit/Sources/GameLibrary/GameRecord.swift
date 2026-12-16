@@ -168,12 +168,18 @@ public enum GameRecordRules {
     // Keep synthetic homes scoped to one test and its operation tasks.
     @TaskLocal static var homeOverride: URL?
 
+    /// Resolve links even when a games folder has not been created yet.
+    /// Call on BlockingIO before probing the destination volume.
+    public static func resolvedInstallLocation(_ folder: URL) throws -> URL {
+        try checkFolderURL(folder)
+        return try resolvedURL(folder)
+    }
+
     /// Existing symlinks are resolved before component-wise, case-folded overlap
     /// checks. Home, filesystem and volume roots are anchors: their children may
     /// contain games. Reserved app data stays protected for both ownership modes.
     public static func checkLocation(_ folder: URL, others: [GameRecord], reserved: [URL], ownership: FolderOwnership = .created) throws {
-        try checkFolderURL(folder)
-        let resolved = try resolvedURL(folder)
+        let resolved = try resolvedInstallLocation(folder)
         let key = try locationKey(resolved)
         let home = try resolvedURL(homeOverride ?? FileManager.default.homeDirectoryForCurrentUser)
         let homeKey = try locationKey(home)
@@ -353,14 +359,16 @@ public enum AdoptionHost: Sendable, Equatable {
     private static func classify(relative path: [String]) -> Self? {
         guard path.count >= 3, path[0] == "library" else { return nil }
         let app = path[2]
+        // Only games below Bottles/<name>/ share the lifetime of a bottle.
+        let insideBottle = path.count >= 6 && path[3] == "bottles"
         switch path[1] {
         case "application support":
             guard app != "macgacha" else { return nil }
-            if path.count > 3, app == "crossover" { return .crossOver }
+            if insideBottle, app == "crossover" { return .crossOver }
             if path.count > 3, app.hasPrefix("yaagl") { return .yaagl }
             return .otherApp
         case "containers":
-            return path.count > 3 && app == "com.isaacmarovitz.whisky" ? .whisky : .otherApp
+            return insideBottle && app == "com.isaacmarovitz.whisky" ? .whisky : .otherApp
         default: return nil
         }
     }

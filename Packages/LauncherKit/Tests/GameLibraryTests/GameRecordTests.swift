@@ -320,12 +320,28 @@ import TestSupport
         }
     }
 
+    @Test func installLocationResolvesLinksBeforeMissingDirectories() throws {
+        let temp = try TempDir()
+        let link = temp.url.appendingPathComponent("Games")
+        let volume = URL(fileURLWithPath: "/Volumes/MacGacha-absent-\(UUID())", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: volume)
+        let root = try GameRecordRules.resolvedInstallLocation(link.appendingPathComponent("Missing/Games"))
+        #expect(GameLocation.volumeRoot(for: root)?.path == volume.path)
+        #expect(throws: LauncherError.installVolumeUnavailable) {
+            try SystemGameLocationProbe(mountedVolumes: { [] }).requireAvailable(at: root)
+        }
+    }
+
     @Test func adoptionHostMatchesWholeComponents() throws {
         let home = try TempDir()
         let cases: [(String, AdoptionHost?)] = [
             ("Library/Application Support/cRoSsOvEr/Bottles/Test/drive_c/Game", .crossOver),
             ("Library/Application Support/CrossOverBackup/Game", .otherApp),
-            ("library/containers/COM.isaacmarovitz.Whisky/Bottles/Game", .whisky),
+            ("Library/Application Support/CrossOver/Cache/Game", .otherApp),
+            ("Library/Application Support/CrossOver/Bottles/Test", .otherApp),
+            ("library/containers/COM.isaacmarovitz.Whisky/bOTTLes/Test/Game", .whisky),
+            ("Library/Containers/com.isaacmarovitz.Whisky/Bottles/Test", .otherApp),
+            ("Library/Containers/com.isaacmarovitz.Whisky/Data/Test/Game", .otherApp),
             ("Library/Containers/com.isaacmarovitz.WhiskyBeta/Game", .otherApp),
             ("Library/Application Support/yAaGl OS/Game", .yaagl),
             ("Library/Application Support/Yaagl/Game", .yaagl),
@@ -344,13 +360,13 @@ import TestSupport
 
     @Test func adoptionHostResolvesAliasesOnEitherSide() throws {
         let home = try TempDir()
-        let bottle = home.url.appendingPathComponent("Library/Application Support/CrossOver/Bottles")
+        let bottle = home.url.appendingPathComponent("Library/Application Support/CrossOver/Bottles/Test")
         try ContainedFileSystem(root: bottle).createRootDurably()
         let link = home.url.appendingPathComponent("Alias")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bottle)
         #expect(try AdoptionHost.classify(link.appendingPathComponent("Game"), home: home.url) == .crossOver)
         let alias = URL(fileURLWithPath: "/System/Volumes/Data" + home.url.resolvingSymlinksInPath().path)
-        let relative = "Library/Application Support/CrossOver/Bottles/Game"
+        let relative = "Library/Application Support/CrossOver/Bottles/Test/Game"
         #expect(try AdoptionHost.classify(alias.appendingPathComponent(relative), home: home.url) == .crossOver)
         #expect(try AdoptionHost.classify(bottle.appendingPathComponent("Game"), home: alias) == .crossOver)
     }
