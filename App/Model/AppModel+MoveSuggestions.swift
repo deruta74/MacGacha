@@ -108,6 +108,14 @@ struct MoveSuggestionHistory: Codable {
         moveSuggestionHistory.save(defaults)
     }
 
+    /// Declines only the installation the dialog showed, so a replacement
+    /// installation of the same edition keeps its own offer.
+    func declineMoveSuggestion(_ offer: GameMoveSuggestion) {
+        guard let installation = moveSuggestionHistory.pending[offer.gameID],
+            MoveSuggestionKey(gameID: offer.gameID, installIdentity: installation.identity) == offer.key else { return }
+        declineMoveSuggestion(offer.gameID)
+    }
+
     func declineMoveSuggestion(_ id: String) {
         guard let installation = moveSuggestionHistory.pending[id] else { return }
         moveSuggestionHistory.declined[id, default: []].insert(installation.identity)

@@ -1747,7 +1747,11 @@ struct GameMoveSuggestionTests {
         #expect(await model.acceptMoveSuggestion(first) == .stale)
         #expect(model.moveSuggestion(for: id) == replacement)
         #expect(!fake.calls.contains { $0.action == "move" })
-        model.declineMoveSuggestion(id)
+        // Declining the dialog's old offer must not decline the replacement.
+        model.declineMoveSuggestion(first)
+        #expect(model.moveSuggestion(for: id) == replacement)
+        model.declineMoveSuggestion(replacement)
+        #expect(model.moveSuggestion(for: id) == nil)
         #expect(await model.acceptMoveSuggestion(id) == .unavailable)
     }
 
