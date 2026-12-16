@@ -350,3 +350,100 @@ private func writeRuntimeMarker(_ record: InstalledComponent, paths: AppPaths) t
     #expect(scan.components == [installed])
     #expect(scan.invalid.map(\.rawName) == ["unknown"])
 }
+
+@Suite
+struct RuntimeBackupTests {
+    private static func excluded(_ directory: URL) throws -> Bool {
+        try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+    }
+
+    @Test func freshStoreExcludesOnlyRuntimesAndSkipsRepeatWrites() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            let fs = try ContainedFileSystem(root: paths.root)
+            let store = RuntimeStore(paths: paths)
+            for name in ["Prefixes", "Games", "Logs", "Caches"] {
+                try fs.createDirectory(at: SafeRelativePath(name))
+            }
+            _ = try RuntimeStoreLease(store: store)
+            #expect(try Self.excluded(paths.runtimes))
+            try store.prepareDirectory(in: fs, startupLog: EventLog(directory: paths.logs)) { _ in
+                Issue.record("Already excluded directory was written again")
+            }
+            for url in [paths.root, paths.prefixes, paths.games, paths.logs, paths.root.appendingPathComponent("Caches")] {
+                #expect(try !Self.excluded(url))
+            }
+        }
+    }
+
+    @Test func startupUpgradesExistingStore() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            let fs = try ContainedFileSystem(root: paths.root)
+            try fs.createDirectory(at: SafeRelativePath("Runtimes/bundles"))
+            #expect(try !Self.excluded(paths.runtimes))
+            try RuntimeStore(paths: paths).withStoreLock(startupLog: EventLog(directory: paths.logs)) {}
+            #expect(try Self.excluded(paths.runtimes))
+        }
+    }
+
+    @Test func firstPinCreatesExcludedStore() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            _ = try RuntimeStore.componentLocks(paths: paths, componentIDs: ["wine"], mode: .shared)
+            #expect(try Self.excluded(paths.runtimes))
+        }
+    }
+
+    @Test func symlinkSwapCannotRedirectWrite() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir(), outside = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            let fs = try ContainedFileSystem(root: paths.root)
+            try RuntimeStore(paths: paths).prepareDirectory(in: fs) { url in
+                try fs.moveItem(at: SafeRelativePath("Runtimes"), to: SafeRelativePath("original"))
+                try FileManager.default.createSymbolicLink(at: paths.runtimes, withDestinationURL: outside.url)
+                try RuntimeStore.excludeFromBackup(url)
+            }
+            #expect(try Self.excluded(paths.root.appendingPathComponent("original")))
+            #expect(try !Self.excluded(outside.url))
+        }
+    }
+
+    @Test func refusesSymlink() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir(), outside = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            let fs = try ContainedFileSystem(root: paths.root)
+            try FileManager.default.createSymbolicLink(at: paths.runtimes, withDestinationURL: outside.url)
+            #expect(throws: LauncherError.self) {
+                try RuntimeStore(paths: paths).prepareDirectory(in: fs, startupLog: EventLog(directory: paths.logs))
+            }
+            #expect(try !Self.excluded(outside.url))
+        }
+    }
+
+    @Test func failedWritePostsOnePathFreeWarning() async throws {
+        try await BlockingIO.run {
+            let directory = try TempDir()
+            let paths = AppPaths(root: directory.url)
+            let fs = try ContainedFileSystem(root: paths.root)
+            let log = EventLog(directory: paths.logs)
+            try RuntimeStore(paths: paths).prepareDirectory(in: fs, startupLog: log) { _ in
+                throw LauncherError.io(paths.root.path)
+            }
+            await log.flush()
+            let records = try Data(contentsOf: paths.logs.appendingPathComponent("macgacha.log"))
+                .split(separator: 10).map { try JSONDecoder().decode(EventLog.Record.self, from: $0) }
+            #expect(records.count == 1)
+            let record = try #require(records.first)
+            #expect(record.category == "runtime")
+            #expect(record.level == .warning)
+            #expect(record.message == "Could not exclude downloaded runtimes from backups")
+            #expect(record.metadata.isEmpty)
+        }
+    }
+}

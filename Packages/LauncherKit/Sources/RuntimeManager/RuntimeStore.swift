@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
 import Foundation
 import LauncherCore
 import DownloadEngine
@@ -65,6 +66,50 @@ public struct RuntimeStore: Sendable {
     private static let invalidPathReason = String(localized: "Invalid runtime path component", bundle: .module)
 
     public init(paths: AppPaths) { self.paths = paths }
+
+    /// Called on BlockingIO. Startup also covers older stores and restores an
+    /// exclusion removed by hand. Other callers only need to handle creation.
+    @discardableResult
+    func prepareDirectory(in fs: ContainedFileSystem, startupLog: EventLog? = nil,
+        write: (URL) throws -> Void = RuntimeStore.excludeFromBackup) throws -> SafeRelativePath {
+        let path = try RuntimeJSONFile.relativePath(paths.runtimes, root: paths.root)
+        if try fs.itemType(at: path) == .directory {
+            if startupLog == nil { return path }
+        } else {
+            try fs.createDirectory(at: path)
+        }
+
+        do {
+            guard let directory = try fs.pinDirectoryIfPresent(at: path) else {
+                throw LauncherError.io("Runtime directory is missing")
+            }
+            try directory.withRootDirectoryDescriptor { fd in
+                // Address the pinned inode through macOS volfs so a replacement
+                // symlink at the original name cannot redirect Foundation's write.
+                var info = stat()
+                guard fstat(fd, &info) == 0 else { throw LauncherError.io("Cannot identify runtime directory") }
+                let url = URL(fileURLWithPath: "/.vol/\(info.st_dev)/\(info.st_ino)", isDirectory: true)
+                if try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true {
+                    try write(url)
+                }
+            }
+        } catch {
+            (startupLog ?? EventLog(directory: paths.logs)).post(.warning, "runtime",
+                "Could not exclude downloaded runtimes from backups")
+        }
+        return path
+    }
+
+    static func excludeFromBackup(_ directory: URL) throws {
+        var url = directory, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+    }
+
+    public func withStoreLock<T>(startupLog: EventLog? = nil, _ body: () throws -> T) throws -> T {
+        let lease = try RuntimeStoreLease(store: self, startupLog: startupLog)
+        return try withExtendedLifetime(lease) { try body() }
+    }
 
     public func installURL(for c: RuntimeComponent) -> URL {
         paths.runtimes.appendingPathComponent(c.kind.rawValue, isDirectory: true)
@@ -149,6 +194,8 @@ public struct RuntimeStore: Sendable {
     package static func componentLocks(paths: AppPaths, componentIDs: [String], mode: InstallLock.Mode) throws -> [InstallLock] {
         let ids = try Set(componentIDs.map { try SafeIdentifier($0).rawValue }).sorted()
         let fs = try ContainedFileSystem(root: paths.root)
+        // Opening the first pin can otherwise create the store implicitly.
+        if !ids.isEmpty { try RuntimeStore(paths: paths).prepareDirectory(in: fs) }
         return try ids.map { try InstallLock(fs: fs, path: SafeRelativePath("Runtimes/.pin-\($0).lock"), mode: mode) }
     }
 

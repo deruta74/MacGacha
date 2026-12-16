@@ -147,8 +147,7 @@ fileprivate actor ComponentInstallSession {
                     guard component.kind == .d3dmetal, candidate != nil else { throw LauncherError.io("GPTK import requires a D3DMetal candidate") }
                 }
                 let fs = try ContainedFileSystem(root: store.paths.root, fileOps: fileOps)
-                let runtimes = try RuntimeJSONFile.relativePath(store.paths.runtimes, root: store.paths.root)
-                try fs.createDirectory(at: runtimes)
+                let runtimes = try await BlockingIO.run { [store] in try store.prepareDirectory(in: fs) }
                 if lease == nil { lock = try InstallLock(fs: fs, path: SafeRelativePath("\(runtimes)/.lock")) }
                 self.fs = fs
                 if pins == nil { pins = try RuntimeRemovalLease(paths: store.paths, componentIDs: [component.id.rawValue]) }

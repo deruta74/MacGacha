@@ -8,10 +8,9 @@ import DownloadEngine
 final class RuntimeStoreLease: Sendable {
     let lock: InstallLock
     /// `retries` is only for read-only inspection: mutations still refuse a held lock at once.
-    init(store: RuntimeStore, retries: Int = 0) throws {
+    init(store: RuntimeStore, retries: Int = 0, startupLog: EventLog? = nil) throws {
         let fs = try ContainedFileSystem(root: store.paths.root)
-        let path = try RuntimeJSONFile.relativePath(store.paths.runtimes, root: store.paths.root)
-        try fs.createDirectory(at: path)
+        let path = try store.prepareDirectory(in: fs, startupLog: startupLog)
         lock = try InstallLock(fs: fs, path: SafeRelativePath("\(path)/.lock"), retries: retries)
     }
 }
@@ -104,10 +103,14 @@ public struct RuntimeBundleManager: Sendable {
         let stageStore = RuntimeStore(paths: stagePaths)
         let prepared = try await BlockingIO.run { () throws -> (RuntimeAutomaticStageLease, [SafeIdentifier: InstalledComponent]) in
             let sourceFS = try ContainedFileSystem(root: store.paths.root).pinRoot()
+            try store.prepareDirectory(in: sourceFS)
             try sourceFS.createDirectory(at: relative)
             var prepared = false
             defer { if !prepared { try? sourceFS.removeItem(at: relative) } }
             let targetFS = try ContainedFileSystem(root: stagePaths.root).pinRoot()
+            // The nested store inherits the outer exclusion. Only the app's
+            // top-level Runtimes directory should carry the attribute.
+            try targetFS.createDirectory(at: SafeRelativePath("Runtimes"))
             let lifetime = try RuntimeAutomaticStageLease(fs: targetFS)
             var expected: [SafeIdentifier: InstalledComponent] = [:]
             // Shared component pins permit the active runtime's launch/session
