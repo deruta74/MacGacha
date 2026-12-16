@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import AppKit
+import GameLibrary
 import Launch
 import LauncherCore
 import SwiftUI
@@ -233,6 +234,8 @@ struct RootView: View {
         } message: { notice in
             Text(recoveryMessage(notice))
         }
+        // Errors, recovery notices, panels and game sheets come first.
+        .modifier(MoveSuggestionAlerts(blocked: model.lastError != nil || !model.recoveryNotices.isEmpty || panel != nil || gameSheet != nil))
         // A sheet belongs to one game; once its region is hidden it must not act on it.
         .onChange(of: model.region) { gameSheet = nil }
         .onChange(of: model.selectedHonkaiServer) { old, new in
@@ -298,7 +301,7 @@ struct RootView: View {
     }
     #endif
 
-    private static func game(_ id: String) -> LauncherGame {
+    static func game(_ id: String) -> LauncherGame {
         LauncherGame.all.first { $0.id == id } ?? LauncherGame.all[0]
     }
 
@@ -394,5 +397,119 @@ private struct OutgoingBackdropView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Offers, once per adoption, to move a game out of another app's data.
+struct MoveSuggestionAlerts: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let blocked: Bool
+    // Installations whose offer was postponed or couldn't start. They are offered
+    // again on the next launch; Move… in the game menu stays available meanwhile.
+    @State private var postponed: Set<MoveSuggestionKey> = []
+    @State private var failure: MoveSuggestionFailure?
+    // The offer on screen. Each offer gets its own presentation, so the next
+    // one appears after the previous alert has actually closed.
+    @State private var presented: GameMoveSuggestion?
+    // The next offer waits until an accepted one has started its move or reported why not.
+    @State private var accepting = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(title, isPresented: offerBinding, presenting: presented) { offer in
+                Button("Move to Games Folder") {
+                    postponed.insert(offer.key)
+                    accepting = true
+                    Task {
+                        let result = await model.acceptMoveSuggestion(offer)
+                        if let reason = MoveSuggestionFailure(result, gameID: offer.gameID) { failure = reason }
+                        accepting = false
+                    }
+                }
+                Button("Keep It There") { model.declineMoveSuggestion(offer) }
+                Button("Not Now", role: .cancel) { postponed.insert(offer.key) }
+            } message: { offer in
+                Text(message(offer))
+            }
+            .alert(failureTitle, isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }), presenting: failure) { _ in
+                Button("OK", role: .cancel) { failure = nil }
+            } message: { failure in
+                Text(failure.message)
+            }
+            .onChange(of: next?.key, initial: true) { presentNext() }
+    }
+
+    private var next: GameMoveSuggestion? {
+        guard !blocked, !accepting, failure == nil else { return nil }
+        return model.presentableMoveSuggestion(excluding: postponed)
+    }
+
+    private var offerBinding: Binding<Bool> {
+        Binding(get: { presented != nil }, set: { shown in
+            guard !shown else { return }
+            presented = nil
+            // Wait for the closing transition before presenting the next offer.
+            Task { @MainActor in presentNext() }
+        })
+    }
+
+    private func presentNext() {
+        guard presented == nil, let offer = next else { return }
+        presented = offer
+    }
+
+    private var title: Text {
+        guard let offer = presented else { return Text(verbatim: "") }
+        return Text("Move \(RootView.game(offer.gameID).name) to the games folder?", comment: "Alert title; the argument is the game's name")
+    }
+
+    private func message(_ offer: GameMoveSuggestion) -> String {
+        let name = RootView.game(offer.gameID).name
+        let destination = (offer.destination.path as NSString).abbreviatingWithTildeInPath
+        let risk = switch offer.host {
+        case .crossOver:
+            String(localized: "\(name) is inside a CrossOver bottle. Deleting the bottle in CrossOver would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .whisky:
+            String(localized: "\(name) is inside a Whisky bottle. Deleting the bottle in Whisky would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .yaagl:
+            String(localized: "\(name) is inside Yaagl's data folder. Removing Yaagl's data would delete the game too.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        case .otherApp:
+            String(localized: "\(name) is inside another app's data folder. If that app removes its data, the game goes with it.",
+                comment: "Move offer after adopting a game; the argument is the game's name")
+        }
+        let move = String(localized: "MacGacha can move it to \(destination). The other app won't find the game there afterwards.",
+            comment: "Move offer after adopting a game; the argument is a folder path")
+        return risk + "\n\n" + move
+    }
+
+    private var failureTitle: Text {
+        guard let failure else { return Text(verbatim: "") }
+        return Text("\(RootView.game(failure.gameID).name) wasn't moved", comment: "Alert title; the argument is the game's name")
+    }
+}
+
+/// Why an accepted move offer didn't start.
+struct MoveSuggestionFailure: Equatable {
+    let gameID: String
+    let message: String
+
+    init?(_ result: MoveSuggestionResult, gameID: String) {
+        self.gameID = gameID
+        switch result {
+        case .started: return nil
+        case .stale:
+            message = String(localized: "The game's folder changed while this question was open, so nothing was moved.")
+        case .playing:
+            message = String(localized: "The game is running. Quit it, then use Move… in the game menu.")
+        case .busy:
+            message = String(localized: "MacGacha is busy with another task. Try again later with Move… in the game menu.")
+        case .destinationExists:
+            message = String(localized: "The games folder already has a folder with this name. Choose another place with Move… in the game menu.")
+        case .unavailable:
+            message = String(localized: "The game or the games folder isn't available right now. Try again later with Move… in the game menu.")
+        }
     }
 }

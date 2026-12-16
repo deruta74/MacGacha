@@ -333,6 +333,338 @@
         }
       }
     },
+    "%@ is inside a CrossOver bottle. Deleting the bottle in CrossOver would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ befindet sich in einer CrossOver-Flasche. Wenn du diese Flasche in CrossOver löschst, wird auch das Spiel gelöscht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en una botella de CrossOver. Si eliminas la botella en CrossOver, también se eliminará el juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se trouve dans une bouteille CrossOver. Si vous supprimez cette bouteille dans CrossOver, le jeu sera également supprimé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ada di dalam botol CrossOver. Jika Anda menghapus botol tersebut di CrossOver, game ini juga akan terhapus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はCrossOverのボトル内にあります。CrossOverでこのボトルを削除すると、ゲームも削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임이 CrossOver 보틀 안에 있습니다. CrossOver에서 이 보틀을 삭제하면 게임도 삭제됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está em uma garrafa do CrossOver. Se você apagar essa garrafa no CrossOver, o jogo também será apagado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ находится в бутылке CrossOver. Если удалить эту бутылку в CrossOver, игра тоже удалится."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ อยู่ในบอตเทิลของ CrossOver หากคุณลบบอตเทิลนี้ใน CrossOver เกมจะถูกลบไปด้วย"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ розташовано в пляшці CrossOver. Якщо видалити цю пляшку в CrossOver, гру також буде видалено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ nằm trong một Bottle của CrossOver. Nếu bạn xóa Bottle này trong CrossOver, trò chơi cũng sẽ bị xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位于 CrossOver 容器中。如果在 CrossOver 中删除此容器，游戏也会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位於 CrossOver 容器中。如果在 CrossOver 中刪除此容器，遊戲也會一併刪除。"
+          }
+        }
+      }
+    },
+    "%@ is inside a Whisky bottle. Deleting the bottle in Whisky would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ befindet sich in einer Whisky-Flasche. Wenn du diese Flasche in Whisky löschst, wird auch das Spiel gelöscht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en una botella de Whisky. Si eliminas la botella en Whisky, también se eliminará el juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se trouve dans une bouteille Whisky. Si vous supprimez cette bouteille dans Whisky, le jeu sera également supprimé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ada di dalam botol Whisky. Jika Anda menghapus botol tersebut di Whisky, game ini juga akan terhapus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はWhiskyのボトル内にあります。Whiskyでこのボトルを削除すると、ゲームも削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임이 Whisky 보틀 안에 있습니다. Whisky에서 이 보틀을 삭제하면 게임도 삭제됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está em uma garrafa do Whisky. Se você apagar essa garrafa no Whisky, o jogo também será apagado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ находится в бутылке Whisky. Если удалить эту бутылку в Whisky, игра тоже удалится."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ อยู่ในบอตเทิลของ Whisky หากคุณลบบอตเทิลนี้ใน Whisky เกมจะถูกลบไปด้วย"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ розташовано в пляшці Whisky. Якщо видалити цю пляшку в Whisky, гру також буде видалено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ nằm trong một Bottle của Whisky. Nếu bạn xóa Bottle này trong Whisky, trò chơi cũng sẽ bị xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位于 Whisky 容器中。如果在 Whisky 中删除此容器，游戏也会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位於 Whisky 容器中。如果在 Whisky 中刪除此容器，遊戲也會一併刪除。"
+          }
+        }
+      }
+    },
+    "%@ is inside another app's data folder. If that app removes its data, the game goes with it." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ liegt im Datenordner einer anderen App. Wenn diese App ihre Daten löscht, wird auch das Spiel gelöscht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en la carpeta de datos de otra app. Si esa app elimina sus datos, también se eliminará el juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se trouve dans le dossier de données d’une autre app. Si cette app supprime ses données, le jeu sera également supprimé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ada di folder data aplikasi lain. Jika aplikasi tersebut menghapus datanya, game ini juga akan terhapus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はほかのアプリのデータフォルダ内にあります。そのアプリがデータを削除すると、ゲームも削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임이 다른 앱의 데이터 폴더에 있습니다. 해당 앱이 데이터를 삭제하면 게임도 삭제됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está na pasta de dados de outro app. Se esse app apagar os próprios dados, o jogo também será apagado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ находится в папке данных другого приложения. Если приложение удалит свои данные, игра тоже удалится."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ อยู่ในโฟลเดอร์ข้อมูลของแอปอื่น หากแอปนั้นลบข้อมูลของตัวเอง เกมจะถูกลบไปด้วย"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ розташовано в папці даних іншої програми. Якщо програма видалить свої дані, гру також буде видалено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ nằm trong thư mục dữ liệu của một ứng dụng khác. Nếu ứng dụng đó xóa dữ liệu của mình, trò chơi cũng sẽ bị xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位于另一个 App 的数据文件夹中。如果该 App 清除自身数据，游戏也会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位於另一個 App 的資料夾中。如果該 App 清除自己的資料，遊戲也會一併刪除。"
+          }
+        }
+      }
+    },
+    "%@ is inside Yaagl's data folder. Removing Yaagl's data would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ liegt im Datenordner von Yaagl. Wenn du die Daten von Yaagl löschst, wird auch das Spiel gelöscht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en la carpeta de datos de Yaagl. Si eliminas los datos de Yaagl, también se eliminará el juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se trouve dans le dossier de données de Yaagl. Si vous supprimez les données de Yaagl, le jeu sera également supprimé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ada di folder data Yaagl. Jika Anda menghapus data Yaagl, game ini juga akan terhapus."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はYaaglのデータフォルダ内にあります。Yaaglのデータを削除すると、ゲームも削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임이 Yaagl의 데이터 폴더에 있습니다. Yaagl의 데이터를 삭제하면 게임도 삭제됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está na pasta de dados do Yaagl. Se você apagar os dados do Yaagl, o jogo também será apagado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ находится в папке данных Yaagl. Если удалить данные Yaagl, игра тоже удалится."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ อยู่ในโฟลเดอร์ข้อมูลของ Yaagl หากคุณลบข้อมูลของ Yaagl เกมจะถูกลบไปด้วย"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ розташовано в папці даних Yaagl. Якщо видалити дані Yaagl, гру також буде видалено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ nằm trong thư mục dữ liệu của Yaagl. Nếu bạn xóa dữ liệu của Yaagl, trò chơi cũng sẽ bị xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位于 Yaagl 的数据文件夹中。如果删除 Yaagl 的数据，游戏也会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 位於 Yaagl 的資料夾中。如果刪除 Yaagl 的資料，遊戲也會一併刪除。"
+          }
+        }
+      }
+    },
     "%@ Settings" : {
       "comment" : "Sheet title; the argument is the game's name",
       "localizations" : {
@@ -1826,6 +2158,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 透過 Wine 執行，而 Wine 是為 Intel 處理器建置的。Apple 的 Rosetta 2 會在這台 Mac 上進行轉譯。Rosetta 2 由 Apple 免費提供，安裝約需一分鐘。"
+          }
+        }
+      }
+    },
+    "%@ wasn't moved" : {
+      "comment" : "Alert title; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wurde nicht verschoben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha movido %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n’a pas été déplacé"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tidak dipindahkan"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は移動されませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임을 이동하지 못했습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível mover %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось переместить %@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่สามารถย้าย %@ ได้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося перемістити %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể di chuyển %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能移动 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法移動 %@"
           }
         }
       }
@@ -20446,6 +20861,88 @@
         }
       }
     },
+    "Keep It There" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dort lassen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejar ahí"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laisser sur place"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biarkan di Sini"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのままにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 위치에 유지"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manter no local atual"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставить на месте"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เก็บไว้ที่เดิม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Залишити на місці"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giữ nguyên vị trí"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留在原处"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留在原處"
+          }
+        }
+      }
+    },
     "Keep MacGacha open while you play — it restores the game's files when you quit" : {
       "localizations" : {
         "de" : {
@@ -22509,6 +23006,171 @@
         }
       }
     },
+    "MacGacha can move it to %@. The other app won't find the game there afterwards." : {
+      "comment" : "Move offer after adopting a game; the argument is a folder path",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha kann das Spiel nach %@ verschieben. Die andere App kann es am neuen Speicherort nicht finden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha puede mover el juego a %@. Después, la otra app no podrá encontrarlo allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha peut déplacer le jeu vers %@. L’autre app ne pourra alors plus le retrouver à cet emplacement."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha dapat memindahkan game ke %@. Setelah itu, aplikasi lain tersebut tidak akan dapat menemukan game di sana."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGachaでゲームを%@に移動できます。移動後は、元のアプリからゲームを見つけられなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha에서 게임을 %@ 위치로 이동할 수 있습니다. 이동 후에는 다른 앱에서 게임을 찾을 수 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O MacGacha pode mover o jogo para %@. Depois disso, o outro app não conseguirá encontrar o jogo nesse local."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha может переместить игру в %@. После этого другое приложение не сможет найти игру в новой папке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha สามารถย้ายเกมไปยัง %@ ได้ หลังจากนั้นแอปอื่นจะหาเกมในตำแหน่งใหม่ไม่พบ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha може перемістити гру до %@. Після цього інша програма не зможе знайти гру в новій папці."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha có thể di chuyển trò chơi đến %@. Sau đó, ứng dụng kia sẽ không tìm thấy trò chơi ở vị trí mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha 可以将游戏移至 %@。移动后，另一个 App 将无法在新位置找到游戏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha 可以將遊戲移至 %@。移動後，另一個 App 將無法在新位置找到遊戲。"
+          }
+        }
+      }
+    },
+    "MacGacha is busy with another task. Try again later with Move… in the game menu." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha ist mit einer anderen Aufgabe beschäftigt. Versuche es später erneut über „Verschieben…“ im Spielmenü."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha está realizando otra tarea. Vuelve a intentarlo más tarde con «Mover…» en el menú del juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha effectue une autre tâche. Réessayez plus tard avec « Déplacer… » dans le menu du jeu."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha sedang menjalankan tugas lain. Coba lagi nanti melalui “Pindahkan…” di menu game."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGachaは別の処理を実行中です。あとでゲームメニューの「移動…」からもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha가 다른 작업을 수행 중입니다. 나중에 게임 메뉴에서 ‘이동…’을 선택해 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O MacGacha está executando outra tarefa. Tente novamente mais tarde com a opção “Mover…” no menu do jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha выполняет другую задачу. Повторите попытку позже, выбрав «Переместить…» в меню игры."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha กำลังทำงานอื่นอยู่ โปรดลองอีกครั้งในภายหลังโดยเลือก “ย้าย…” ในเมนูเกม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha виконує інше завдання. Спробуйте ще раз пізніше, вибравши «Перемістити…» у меню гри."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha đang thực hiện tác vụ khác. Hãy thử lại sau bằng cách chọn “Di chuyển…” trong menu trò chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha 正在执行其他任务。请稍后在游戏菜单中选择“移动…”重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacGacha 正在執行其他工作。請稍後在遊戲選單中選擇「移動…」再試一次。"
+          }
+        }
+      }
+    },
     "MacGacha is waiting to download %@" : {
       "localizations" : {
         "de" : {
@@ -24565,6 +25227,89 @@
         }
       }
     },
+    "Move %@ to the games folder?" : {
+      "comment" : "Alert title; the argument is the game's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ in den Spieleordner verschieben?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Mover %@ a la carpeta de juegos?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplacer %@ vers le dossier des jeux ?"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pindahkan %@ ke folder game?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@をゲームフォルダに移動しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 게임을 게임 폴더로 이동하시겠습니까?"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover %@ para a pasta de jogos?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить %@ в папку с играми?"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ย้าย %@ ไปยังโฟลเดอร์เกมหรือไม่"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемістити %@ до папки з іграми?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di chuyển %@ vào thư mục trò chơi?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将 %@ 移至游戏文件夹吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要將 %@ 移至遊戲資料夾嗎？"
+          }
+        }
+      }
+    },
     "Move Here" : {
       "localizations" : {
         "de" : {
@@ -24725,6 +25470,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "เลื่อนลง"
+          }
+        }
+      }
+    },
+    "Move to Games Folder" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In den Spieleordner verschieben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover a la carpeta de juegos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déplacer vers le dossier des jeux"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pindahkan ke Folder Game"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームフォルダに移動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임 폴더로 이동"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover para a pasta de jogos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переместить в папку с играми"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ย้ายไปยังโฟลเดอร์เกม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перемістити до папки з іграми"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di chuyển vào thư mục trò chơi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移至游戏文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移至遊戲資料夾"
           }
         }
       }
@@ -25628,6 +26455,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未安裝"
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht jetzt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora no"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas maintenant"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nanti Saja"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はしない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agora não"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не сейчас"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไว้ภายหลัง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не зараз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để sau"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在不要"
           }
         }
       }
@@ -37563,6 +38472,334 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示器可以休眠。闔上上蓋後，此 Mac 仍會進入睡眠狀態。"
+          }
+        }
+      }
+    },
+    "The game is running. Quit it, then use Move… in the game menu." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Spiel läuft. Beende es und wähle dann im Spielmenü „Verschieben…“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El juego está en ejecución. Ciérralo y selecciona «Mover…» en el menú del juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jeu est en cours d’exécution. Quittez-le, puis choisissez « Déplacer… » dans le menu du jeu."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game sedang berjalan. Tutup game, lalu pilih “Pindahkan…” di menu game."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームが起動中です。ゲームを終了してから、ゲームメニューで「移動…」を選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임이 실행 중입니다. 게임을 종료한 다음 게임 메뉴에서 ‘이동…’을 선택하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O jogo está em execução. Encerre o jogo e selecione “Mover…” no menu do jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра запущена. Закройте её и выберите «Переместить…» в меню игры."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เกมกำลังทำงานอยู่ ให้ออกจากเกมแล้วเลือก “ย้าย…” ในเมนูเกม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Гру запущено. Закрийте її та виберіть «Перемістити…» у меню гри."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trò chơi đang chạy. Hãy thoát trò chơi rồi chọn “Di chuyển…” trong menu trò chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏正在运行。请退出游戏，然后在游戏菜单中选择“移动…”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲正在執行。請結束遊戲，然後在遊戲選單中選擇「移動…」。"
+          }
+        }
+      }
+    },
+    "The game or the games folder isn't available right now. Try again later with Move… in the game menu." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Spiel oder der Spieleordner ist derzeit nicht verfügbar. Versuche es später erneut über „Verschieben…“ im Spielmenü."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El juego o la carpeta de juegos no están disponibles en este momento. Vuelve a intentarlo más tarde con «Mover…» en el menú del juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jeu ou le dossier des jeux est indisponible pour le moment. Réessayez plus tard avec « Déplacer… » dans le menu du jeu."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game atau folder game tidak tersedia saat ini. Coba lagi nanti melalui “Pindahkan…” di menu game."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在、ゲームまたはゲームフォルダを利用できません。あとでゲームメニューの「移動…」からもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 게임 또는 게임 폴더를 사용할 수 없습니다. 나중에 게임 메뉴에서 ‘이동…’을 선택해 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O jogo ou a pasta de jogos não está disponível no momento. Tente novamente mais tarde com a opção “Mover…” no menu do jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра или папка с играми сейчас недоступна. Повторите попытку позже, выбрав «Переместить…» в меню игры."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่สามารถเข้าถึงเกมหรือโฟลเดอร์เกมได้ในขณะนี้ โปรดลองอีกครั้งในภายหลังโดยเลือก “ย้าย…” ในเมนูเกม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Гра або папка з іграми зараз недоступна. Спробуйте ще раз пізніше, вибравши «Перемістити…» у меню гри."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện không thể truy cập trò chơi hoặc thư mục trò chơi. Hãy thử lại sau bằng cách chọn “Di chuyển…” trong menu trò chơi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前无法访问游戏或游戏文件夹。请稍后在游戏菜单中选择“移动…”重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前無法取用遊戲或遊戲資料夾。請稍後在遊戲選單中選擇「移動…」再試一次。"
+          }
+        }
+      }
+    },
+    "The game's folder changed while this question was open, so nothing was moved." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Spielordner hat sich geändert, während diese Frage offen war. Daher wurde nichts verschoben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La carpeta del juego cambió mientras esta pregunta estaba abierta, así que no se movió nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dossier du jeu a changé pendant que cette question était ouverte. Rien n'a donc été déplacé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder game berubah saat pertanyaan ini terbuka, jadi tidak ada yang dipindahkan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この確認を表示している間にゲームのフォルダが変更されたため、何も移動していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 질문이 열려 있는 동안 게임 폴더가 변경되어 아무것도 이동하지 않았습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pasta do jogo mudou enquanto esta pergunta estava aberta, por isso nada foi movido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока этот вопрос был открыт, папка игры изменилась, поэтому ничего не перемещено."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์เกมเปลี่ยนไปขณะที่คำถามนี้เปิดอยู่ จึงไม่มีการย้ายสิ่งใด"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поки це питання було відкрите, папка гри змінилася, тому нічого не переміщено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục trò chơi đã thay đổi trong khi câu hỏi này đang mở, nên không có gì được di chuyển."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此询问打开期间，游戏文件夹发生了变化，因此没有移动任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此詢問開啟期間，遊戲資料夾已變更，因此沒有移動任何內容。"
+          }
+        }
+      }
+    },
+    "The games folder already has a folder with this name. Choose another place with Move… in the game menu." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Spieleordner gibt es bereits einen Ordner mit diesem Namen. Wähle im Spielmenü „Verschieben…“ und dann einen anderen Speicherort."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya hay una carpeta con ese nombre en la carpeta de juegos. Elige otra ubicación con «Mover…» en el menú del juego."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dossier des jeux contient déjà un dossier de ce nom. Choisissez un autre emplacement avec « Déplacer… » dans le menu du jeu."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder game sudah berisi folder dengan nama ini. Pilih lokasi lain melalui “Pindahkan…” di menu game."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームフォルダには同じ名前のフォルダがすでにあります。ゲームメニューの「移動…」で別の場所を選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임 폴더에 같은 이름의 폴더가 이미 있습니다. 게임 메뉴에서 ‘이동…’을 선택해 다른 위치를 지정하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já existe uma pasta com esse nome na pasta de jogos. Escolha outro local com a opção “Mover…” no menu do jogo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В папке с играми уже есть папка с таким именем. Выберите «Переместить…» в меню игры и укажите другое место."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "มีโฟลเดอร์ชื่อนี้อยู่ในโฟลเดอร์เกมแล้ว เลือก “ย้าย…” ในเมนูเกมเพื่อเลือกตำแหน่งอื่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У папці з іграми вже є папка з такою назвою. Виберіть «Перемістити…» у меню гри та вкажіть інше місце."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục trò chơi đã có một thư mục trùng tên. Chọn “Di chuyển…” trong menu trò chơi để chọn vị trí khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏文件夹中已有同名文件夹。请在游戏菜单中选择“移动…”来选取其他位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲資料夾中已有同名的資料夾。請在遊戲選單中選擇「移動…」來選取其他位置。"
           }
         }
       }
