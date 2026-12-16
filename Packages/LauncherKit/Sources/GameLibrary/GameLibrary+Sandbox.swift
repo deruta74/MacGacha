@@ -217,7 +217,7 @@ extension GameLibrary {
     private func requireSandboxLocation(_ record: GameRecord, game: String) async throws {
         try locationProbe.requireAvailable(at: record.installPath)
         let others = try await store.records().filter { $0.key != game }.map(\.value)
-        try GameRecordRules.checkLocation(record.installPath, others: others, reserved: [paths.root, paths.runtimes])
+        try GameRecordRules.checkLocation(record.installPath, others: others, reserved: [paths.root, paths.runtimes], ownership: record.ownership)
     }
 
     /// Shares the outer operation's lease. Optional maintenance errors have their

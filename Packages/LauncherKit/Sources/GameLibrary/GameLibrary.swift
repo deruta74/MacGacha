@@ -163,7 +163,7 @@ public actor GameLibrary {
         // verified on read, so they do not require the exclusive operation lease.
         let records = try await store.records()
         try GameRecordRules.check(.install, record: records[game.id], others: others(records, game))
-        try checkNewLocation(location, records: records, game: game, empty: true)
+        try checkNewLocation(location, records: records, game: game, ownership: .created)
         let target = try await resolve(game, voices: voices)
         let id = try planID(game, kind: .install, build: target.build, categories: target.categories)
         let plan = try SophonPlanner.fullPlan(id: id, target: target.categories)
@@ -208,7 +208,7 @@ public actor GameLibrary {
         guard var record = records[game.id] else { throw LauncherError.io("game is not installed") }
         if !record.uninstallFilesRemoved {
             try locationProbe.requireAvailable(at: record.installPath)
-            try checkLocation(record.installPath, records: records, game: game)
+            try checkLocation(record.installPath, ownership: record.ownership, records: records, game: game)
             let fs: ContainedFileSystem?
             do { fs = try ContainedFileSystem(root: record.installPath, fileOps: fileOps).pinRootIfPresent() }
             catch LauncherError.unsafePath { throw LauncherError.io("install folder was replaced") }
@@ -218,7 +218,7 @@ public actor GameLibrary {
             } else if !record.uninstalling { throw LauncherError.io("install folder was replaced") }
             record.uninstalling = true
             try await store.save(record, for: game.id) // 1. Persist intent before removal.
-            try checkLocation(record.installPath, records: records, game: game)
+            try checkLocation(record.installPath, ownership: record.ownership, records: records, game: game)
             if let fs {
                 try PreDownloadStore(fs: fs).remove()
                 if record.ownership == .created {
@@ -321,7 +321,7 @@ public actor GameLibrary {
                 sandboxMode: record?.pending?.kind == .repair || record?.pending?.kind == .adopt ? .full : nil,
                 maintainsSandbox: record?.pending?.kind != .voices)
         case .install(let voices, let location, let approved):
-            try checkNewLocation(location, records: records, game: game, empty: true)
+            try checkNewLocation(location, records: records, game: game, ownership: .created)
             try await store.deleteState(Self.cleanupName, for: game.id)
             let config = try await gameConfig(game), target = try await resolve(game, voices: voices)
             let plan = try SophonPlanner.fullPlan(id: planID(game, kind: .install, build: target.build, categories: target.categories), target: target.categories)
@@ -329,7 +329,7 @@ public actor GameLibrary {
                 target: target.build, approved: approved, lease: lease, sandboxListPath: SandboxFiles.supportedList(config.wpfPackageVersion), managedPaths: target.managedPaths,
                 reservedLocations: [paths.root, paths.runtimes], profile: profile, queueOwner: expectation?.queueOwner))
         case .adopt(let voices, let location):
-            try checkNewLocation(location, records: records, game: game, empty: false)
+            try checkNewLocation(location, records: records, game: game, ownership: .adopted)
             let source = try ContainedFileSystem(root: location).pinRoot()
             try AdoptEditionValidator.validate(game, in: source)
             let identity = try source.rootIdentity()
@@ -552,13 +552,13 @@ public actor GameLibrary {
             metadata: ["game": game.id, "cache": kind, "action": action])
     }
 
-    private func checkNewLocation(_ location: URL, records: [String: GameRecord], game: GameDefinition, empty: Bool) throws {
+    private func checkNewLocation(_ location: URL, records: [String: GameRecord], game: GameDefinition, ownership: FolderOwnership) throws {
         try locationProbe.requireAvailable(at: location)
-        try checkLocation(location, records: records, game: game)
-        if empty { try GameRecordRules.checkInstallFolder(location) }
+        try checkLocation(location, ownership: ownership, records: records, game: game)
+        if ownership == .created { try GameRecordRules.checkInstallFolder(location) }
     }
-    private func checkLocation(_ location: URL, records: [String: GameRecord], game: GameDefinition) throws {
-        try GameRecordRules.checkLocation(location, others: others(records, game), reserved: [paths.root, paths.runtimes])
+    private func checkLocation(_ location: URL, ownership: FolderOwnership, records: [String: GameRecord], game: GameDefinition) throws {
+        try GameRecordRules.checkLocation(location, others: others(records, game), reserved: [paths.root, paths.runtimes], ownership: ownership)
     }
     private func others(_ records: [String: GameRecord], _ game: GameDefinition) -> [GameRecord] { records.filter { $0.key != game.id }.map(\.value) }
 

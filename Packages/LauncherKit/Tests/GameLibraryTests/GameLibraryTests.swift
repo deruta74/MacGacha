@@ -1020,6 +1020,42 @@ extension SandboxArchiveExtractor: SandboxPackageExtracting {}
         #expect(try f.fs.readFile(at: SafeRelativePath("foreign"), maxBytes: 100) == Data("arrived".utf8))
     }
 
+    @Test func adoptCrossOverGameInApplicationSupport() async throws {
+        let f = try LibraryFixture(installDirectory: "Library/Application Support/CrossOver/Bottles/Test/drive_c/Program Files/Genshin Impact Game")
+        try f.advertise(1)
+        try await GameRecordRules.$homeOverride.withValue(f.base) {
+            await #expect(throws: LauncherError.unsafePath("install location")) {
+                _ = try await f.library.estimate(game, voices: ["en-us"], at: f.install)
+            }
+            try f.seedExisting()
+            let adopted = try await libraryCollect(await f.library.adopt(game, folder: f.install, voices: ["en-us"]))
+            try #require(adopted.last == .phase(.completed))
+            #expect(try await f.store.load(game.id)?.ownership == .adopted)
+            let library = f.restarted()
+            await library.start()
+            let destination = f.base.appendingPathComponent("Library/Application Support/Yaagl")
+            try ContainedFileSystem(root: destination).createRootDurably()
+            await #expect(throws: LauncherError.unsafePath("install location")) {
+                _ = try await libraryCollect(await library.move(game, to: destination))
+            }
+            try f.fs.writeAtomically(Data("bad".utf8), to: SafeRelativePath("GenshinImpact.exe"))
+            let verified = try await libraryCollect(await library.verify(game, mode: .full))
+            #expect(verified.last == .phase(.completed))
+            try f.assertFiles(1)
+            try f.advertise(2)
+            let updated = try await libraryCollect(await library.update(game, approved: true))
+            #expect(updated.last == .phase(.completed))
+            try f.assertFiles(2)
+            _ = try f.advertiseSandbox()
+            let sandbox = try await libraryCollect(await library.installSandbox(game))
+            #expect(sandbox.last == .phase(.completed))
+            try f.fs.writeAtomically(Data("keep".utf8), to: SafeRelativePath("foreign"))
+            try await library.uninstall(game)
+            #expect(try await f.store.load(game.id) == nil)
+            #expect(try f.fs.readFile(at: SafeRelativePath("foreign"), maxBytes: 4) == Data("keep".utf8))
+        }
+    }
+
     @Test func adoptedUninstallIsOfflineWithoutManifestCache() async throws {
         let f = try LibraryFixture(); try f.advertise(1); try f.seedExisting()
         _ = try await libraryCollect(await f.library.adopt(game, folder: f.install, voices: ["en-us"]))
@@ -1142,9 +1178,10 @@ private struct LibraryFixture: ~Copyable {
     let region: Region
     var fs: ContainedFileSystem { get throws { try ContainedFileSystem(root: install) } }
     init(disk: any DiskSpaceProbe = FixedDiskSpace(bytes: Int64.max), purgeable: any PurgeableSpaceProbe = LibraryPurgeable(bytes: nil), metadataGate: LibraryMetadataGate? = nil, requestGate: LibraryRequestGate? = nil,
-        fileOps: any FileOps = SystemFileOps(), log: EventLog? = nil, region: Region = .global, pinnedDeliveryHost: String? = nil) throws {
+        fileOps: any FileOps = SystemFileOps(), log: EventLog? = nil, region: Region = .global, pinnedDeliveryHost: String? = nil,
+        installDirectory: String = "Install") throws {
         temp = try TempDir(); base = temp.url; paths = AppPaths(root: base.appendingPathComponent("App"))
-        install = base.appendingPathComponent("Install"); store = GameRecordStore(directory: paths.games, fileOps: fileOps)
+        install = base.appendingPathComponent(installDirectory); store = GameRecordStore(directory: paths.games, fileOps: fileOps)
         cdn = MockCDN(); self.disk = disk; self.region = region
         let http: any HTTPClient
         if let requestGate { http = LibraryGatedHTTP(cdn: cdn, gate: requestGate) }
