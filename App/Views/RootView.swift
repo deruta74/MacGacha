@@ -411,15 +411,19 @@ struct MoveSuggestionAlerts: ViewModifier {
     // The offer on screen. Each offer gets its own presentation, so the next
     // one appears after the previous alert has actually closed.
     @State private var presented: GameMoveSuggestion?
+    // The next offer waits until an accepted one has started its move or reported why not.
+    @State private var accepting = false
 
     func body(content: Content) -> some View {
         content
             .alert(title, isPresented: offerBinding, presenting: presented) { offer in
                 Button("Move to Games Folder") {
                     postponed.insert(offer.key)
+                    accepting = true
                     Task {
                         let result = await model.acceptMoveSuggestion(offer)
                         if let reason = MoveSuggestionFailure(result, gameID: offer.gameID) { failure = reason }
+                        accepting = false
                     }
                 }
                 Button("Keep It There") { model.declineMoveSuggestion(offer) }
@@ -436,7 +440,7 @@ struct MoveSuggestionAlerts: ViewModifier {
     }
 
     private var next: GameMoveSuggestion? {
-        guard !blocked, failure == nil else { return nil }
+        guard !blocked, !accepting, failure == nil else { return nil }
         return model.presentableMoveSuggestion(excluding: postponed)
     }
 
