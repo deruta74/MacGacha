@@ -220,7 +220,7 @@ public enum GameRecordRules {
         guard !hasDotComponent else { throw LauncherError.unsafePath("install location") }
     }
 
-    private static func resolvedURL(_ url: URL) throws -> URL {
+    fileprivate static func resolvedURL(_ url: URL) throws -> URL {
         guard localFileURL(url) else { throw LauncherError.unsafePath("install location") }
         // Foundation can leave an entire path unresolved when its tail is
         // missing. Walk existing components so a missing install directory does
@@ -264,7 +264,7 @@ public enum GameRecordRules {
     private static let maximumResolutionSteps = 4096
     private static let maximumSymlinks = 40
     private static let maximumLinkBytes = 4096
-    private static func pathKey(_ url: URL) -> [String] {
+    fileprivate static func pathKey(_ url: URL) -> [String] {
         url.pathComponents.map { $0.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX")) }
     }
     private struct FileIdentity: Hashable {
@@ -323,4 +323,45 @@ public enum GameRecordRules {
 private func localFileURL(_ url: URL) -> Bool {
     url.isFileURL && (url.host == nil || url.host == "" || url.host?.lowercased() == "localhost")
         && url.query == nil && url.fragment == nil && url.path.hasPrefix("/") && !url.path.utf8.contains(0)
+}
+
+public enum AdoptionHost: Sendable, Equatable {
+    case crossOver, whisky, yaagl, otherApp
+
+    /// Resolve existing ancestors on BlockingIO. Both Library data roots themselves
+    /// are excluded. This display classification never grants filesystem access.
+    public static func classify(_ folder: URL, home: URL) throws -> Self? {
+        let path = try components(folder), base = try components(home)
+        guard path.starts(with: base) else { return nil }
+        return classify(relative: Array(path.dropFirst(base.count)))
+    }
+
+    private static func components(_ url: URL) throws -> [String] {
+        // Strip the Data prefix before resolving links like /var, and again
+        // afterwards in case a symlink points into the Data volume.
+        func withoutDataPrefix(_ path: URL) -> URL {
+            guard GameRecordRules.pathKey(path).starts(with: ["/", "system", "volumes", "data"]) else { return path }
+            return path.pathComponents.dropFirst(4).reduce(URL(fileURLWithPath: "/", isDirectory: true)) {
+                $0.appendingPathComponent($1, isDirectory: true)
+            }
+        }
+        guard localFileURL(url) else { throw LauncherError.unsafePath("install location") }
+        let resolved = try GameRecordRules.resolvedURL(withoutDataPrefix(url))
+        return GameRecordRules.pathKey(withoutDataPrefix(resolved))
+    }
+
+    private static func classify(relative path: [String]) -> Self? {
+        guard path.count >= 3, path[0] == "library" else { return nil }
+        let app = path[2]
+        switch path[1] {
+        case "application support":
+            guard app != "macgacha" else { return nil }
+            if path.count > 3, app == "crossover" { return .crossOver }
+            if path.count > 3, app.hasPrefix("yaagl") { return .yaagl }
+            return .otherApp
+        case "containers":
+            return path.count > 3 && app == "com.isaacmarovitz.whisky" ? .whisky : .otherApp
+        default: return nil
+        }
+    }
 }

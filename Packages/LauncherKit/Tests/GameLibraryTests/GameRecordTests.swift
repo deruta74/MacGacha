@@ -320,6 +320,41 @@ import TestSupport
         }
     }
 
+    @Test func adoptionHostMatchesWholeComponents() throws {
+        let home = try TempDir()
+        let cases: [(String, AdoptionHost?)] = [
+            ("Library/Application Support/cRoSsOvEr/Bottles/Test/drive_c/Game", .crossOver),
+            ("Library/Application Support/CrossOverBackup/Game", .otherApp),
+            ("library/containers/COM.isaacmarovitz.Whisky/Bottles/Game", .whisky),
+            ("Library/Containers/com.isaacmarovitz.WhiskyBeta/Game", .otherApp),
+            ("Library/Application Support/yAaGl OS/Game", .yaagl),
+            ("Library/Application Support/Yaagl/Game", .yaagl),
+            ("Library/Application Support/Another/Game", .otherApp),
+            ("Library/Application Support/MacGacha/Prefixes/Game", nil),
+            ("Library/Application Support", nil), ("Library/Containers", nil),
+            ("Library/Application Support Copy/Game", nil), ("Games/MacGacha/Game", nil),
+            ("Library/Other/Game", nil)
+        ]
+        for (path, expected) in cases {
+            let game = home.url.appendingPathComponent(path)
+            #expect(try AdoptionHost.classify(game, home: home.url) == expected, "\(path)")
+        }
+        #expect(try AdoptionHost.classify(URL(fileURLWithPath: "/Volumes/External/Game"), home: home.url) == nil)
+    }
+
+    @Test func adoptionHostResolvesAliasesOnEitherSide() throws {
+        let home = try TempDir()
+        let bottle = home.url.appendingPathComponent("Library/Application Support/CrossOver/Bottles")
+        try ContainedFileSystem(root: bottle).createRootDurably()
+        let link = home.url.appendingPathComponent("Alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bottle)
+        #expect(try AdoptionHost.classify(link.appendingPathComponent("Game"), home: home.url) == .crossOver)
+        let alias = URL(fileURLWithPath: "/System/Volumes/Data" + home.url.resolvingSymlinksInPath().path)
+        let relative = "Library/Application Support/CrossOver/Bottles/Game"
+        #expect(try AdoptionHost.classify(alias.appendingPathComponent(relative), home: home.url) == .crossOver)
+        #expect(try AdoptionHost.classify(bottle.appendingPathComponent("Game"), home: alias) == .crossOver)
+    }
+
     @Test func reservedRootsRefused() throws {
         let temp = try TempDir()
         let support = temp.url.appendingPathComponent("Support")
