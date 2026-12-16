@@ -38640,6 +38640,88 @@
         }
       }
     },
+    "The game's folder changed while this question was open, so nothing was moved." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Spielordner hat sich geändert, während diese Frage offen war. Daher wurde nichts verschoben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La carpeta del juego cambió mientras esta pregunta estaba abierta, así que no se movió nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dossier du jeu a changé pendant que cette question était ouverte. Rien n'a donc été déplacé."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder game berubah saat pertanyaan ini terbuka, jadi tidak ada yang dipindahkan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この確認を表示している間にゲームのフォルダが変更されたため、何も移動していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 질문이 열려 있는 동안 게임 폴더가 변경되어 아무것도 이동하지 않았습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pasta do jogo mudou enquanto esta pergunta estava aberta, por isso nada foi movido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока этот вопрос был открыт, папка игры изменилась, поэтому ничего не перемещено."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์เกมเปลี่ยนไปขณะที่คำถามนี้เปิดอยู่ จึงไม่มีการย้ายสิ่งใด"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поки це питання було відкрите, папка гри змінилася, тому нічого не переміщено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục trò chơi đã thay đổi trong khi câu hỏi này đang mở, nên không có gì được di chuyển."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此询问打开期间，游戏文件夹发生了变化，因此没有移动任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此詢問開啟期間，遊戲資料夾已變更，因此沒有移動任何內容。"
+          }
+        }
+      }
+    },
     "The games folder already has a folder with this name. Choose another place with Move… in the game menu." : {
       "localizations" : {
         "de" : {

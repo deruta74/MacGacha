@@ -37,9 +37,9 @@ struct RootView: View {
     @State private var incomingVisible = true
     /// Sheets size themselves from the window, so they grow and shrink with it.
     @State private var windowHeight: CGFloat = 720
-    // Games whose move offer was postponed or couldn't start. They are offered
+    // Installations whose move offer was postponed or couldn't start. They are offered
     // again on the next launch; Move… in the game menu stays available meanwhile.
-    @State private var postponedMoveSuggestions: Set<String> = []
+    @State private var postponedMoveSuggestions: Set<MoveSuggestionKey> = []
     @State private var moveSuggestionFailure: MoveSuggestionFailure?
 
     /// The rail shows one region; a selection from the other region falls back to its first game.
@@ -240,14 +240,14 @@ struct RootView: View {
         }
         .alert(moveSuggestionTitle, isPresented: moveSuggestionBinding, presenting: moveSuggestion) { offer in
             Button("Move to Games Folder") {
-                postponedMoveSuggestions.insert(offer.gameID)
+                postponedMoveSuggestions.insert(offer.key)
                 Task {
-                    let result = await model.acceptMoveSuggestion(offer.gameID)
+                    let result = await model.acceptMoveSuggestion(offer)
                     if let failure = MoveSuggestionFailure(result, gameID: offer.gameID) { moveSuggestionFailure = failure }
                 }
             }
             Button("Keep It There") { model.declineMoveSuggestion(offer.gameID) }
-            Button("Not Now", role: .cancel) { postponedMoveSuggestions.insert(offer.gameID) }
+            Button("Not Now", role: .cancel) { postponedMoveSuggestions.insert(offer.key) }
         } message: { offer in
             Text(moveSuggestionMessage(offer))
         }
@@ -346,7 +346,7 @@ struct RootView: View {
     // Errors, recovery notices, panels and game sheets come first.
     private var moveSuggestion: GameMoveSuggestion? {
         guard model.lastError == nil, model.recoveryNotices.isEmpty, panel == nil, gameSheet == nil, moveSuggestionFailure == nil,
-            let offer = model.presentableMoveSuggestion, !postponedMoveSuggestions.contains(offer.gameID) else { return nil }
+            let offer = model.presentableMoveSuggestion(excluding: postponedMoveSuggestions) else { return nil }
         return offer
     }
 
@@ -464,7 +464,7 @@ private struct OutgoingBackdropView: View {
     }
 }
 
-/// Why an accepted move offer didn't start. A stale offer needs no message.
+/// Why an accepted move offer didn't start.
 struct MoveSuggestionFailure: Equatable {
     let gameID: String
     let message: String
@@ -472,7 +472,9 @@ struct MoveSuggestionFailure: Equatable {
     init?(_ result: MoveSuggestionResult, gameID: String) {
         self.gameID = gameID
         switch result {
-        case .started, .stale: return nil
+        case .started: return nil
+        case .stale:
+            message = String(localized: "The game's folder changed while this question was open, so nothing was moved.")
         case .playing:
             message = String(localized: "The game is running. Quit it, then use Move… in the game menu.")
         case .busy:
