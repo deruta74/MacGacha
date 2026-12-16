@@ -8,8 +8,9 @@ import LauncherCore
 enum GameModeSweep {
     private struct Source: Decodable { let sourceRoot: SafeRelativePath?; let surroundSource: SafeRelativePath? }
 
-    static func run(paths: AppPaths, fs: ContainedFileSystem, holding held: RuntimeRemovalLease?,
+    static func run(store: RuntimeStore, fs: ContainedFileSystem, holding held: RuntimeRemovalLease?,
         deleting: (ContainedFileSystem, SafeRelativePath) throws -> Void) throws {
+        let paths = store.paths
         let runtimes = try RuntimeJSONFile.relativePath(paths.runtimes, root: paths.root)
         let root = try SafeRelativePath("\(runtimes)/GameMode")
         guard let type = try fs.itemType(at: root) else { return }
@@ -22,7 +23,7 @@ enum GameModeSweep {
             return try SafeIdentifier(String(name.dropFirst(5).dropLast(5))).rawValue
         }
         let missing = Set(ids).subtracting(held?.componentIDs ?? [])
-        let pins = try RuntimeRemovalLease(paths: paths, componentIDs: Array(missing))
+        let pins = try RuntimeRemovalLease(store: store, componentIDs: Array(missing))
         defer { withExtendedLifetime(pins) {} }
         for bundle in try children(root, fs: fs) {
             try Task.checkCancellation()

@@ -65,24 +65,28 @@ public struct RuntimeStore: Sendable {
     let paths: AppPaths
     private static let invalidPathReason = String(localized: "Invalid runtime path component", bundle: .module)
 
-    public init(paths: AppPaths) { self.paths = paths }
+    private let excludesFromBackup: Bool
+
+    public init(paths: AppPaths) {
+        self.paths = paths
+        excludesFromBackup = true
+    }
+
+    init(stagingPaths: AppPaths) {
+        paths = stagingPaths
+        excludesFromBackup = false
+    }
 
     /// Called on BlockingIO. Startup also covers older stores and restores an
     /// exclusion removed by hand. Other callers only need to handle creation.
     @discardableResult
     func prepareDirectory(in fs: ContainedFileSystem, startupLog: EventLog? = nil,
-        write: (URL) throws -> Void = RuntimeStore.excludeFromBackup) throws -> SafeRelativePath {
+        beforePin: () throws -> Void = {}, write: (URL) throws -> Void = RuntimeStore.excludeFromBackup) throws -> SafeRelativePath {
         let path = try RuntimeJSONFile.relativePath(paths.runtimes, root: paths.root)
-        if try fs.itemType(at: path) == .directory {
-            if startupLog == nil { return path }
-        } else {
-            try fs.createDirectory(at: path)
-        }
+        let (directory, created) = try fs.pinOrCreateChildDirectory(at: path, beforePin: beforePin)
+        guard excludesFromBackup, created || startupLog != nil else { return path }
 
         do {
-            guard let directory = try fs.pinDirectoryIfPresent(at: path) else {
-                throw LauncherError.io("Runtime directory is missing")
-            }
             try directory.withRootDirectoryDescriptor { fd in
                 // Address the pinned inode through macOS volfs so a replacement
                 // symlink at the original name cannot redirect Foundation's write.
@@ -192,10 +196,14 @@ public struct RuntimeStore: Sendable {
     /// Validate every ID before creating anything; a failed multi-lock attempt
     /// releases its earlier locks. Sorting gives every caller the same order.
     package static func componentLocks(paths: AppPaths, componentIDs: [String], mode: InstallLock.Mode) throws -> [InstallLock] {
+        try RuntimeStore(paths: paths).componentLocks(componentIDs: componentIDs, mode: mode)
+    }
+
+    func componentLocks(componentIDs: [String], mode: InstallLock.Mode) throws -> [InstallLock] {
         let ids = try Set(componentIDs.map { try SafeIdentifier($0).rawValue }).sorted()
         let fs = try ContainedFileSystem(root: paths.root)
         // Opening the first pin can otherwise create the store implicitly.
-        if !ids.isEmpty { try RuntimeStore(paths: paths).prepareDirectory(in: fs) }
+        if !ids.isEmpty { try prepareDirectory(in: fs) }
         return try ids.map { try InstallLock(fs: fs, path: SafeRelativePath("Runtimes/.pin-\($0).lock"), mode: mode) }
     }
 
@@ -217,7 +225,7 @@ public struct RuntimeStore: Sendable {
     private func remove(_ c: InstalledComponent, componentLease: RuntimeRemovalLease?,
         deleting: (ContainedFileSystem, SafeRelativePath) throws -> Void) throws {
         let id = "\(c.kind.idPrefix)-\(c.version)"
-        let pins = try componentLease ?? RuntimeRemovalLease(paths: paths, componentIDs: [id])
+        let pins = try componentLease ?? RuntimeRemovalLease(store: self, componentIDs: [id])
         guard pins.componentIDs.contains(id) else { throw LauncherError.io("Missing runtime removal exclusion") }
         defer { withExtendedLifetime(pins) {} }
         let fs = try ContainedFileSystem(root: paths.root)
@@ -243,7 +251,7 @@ public struct RuntimeStore: Sendable {
         guard current.removable else { throw LauncherError.io("Runtime entry is report-only") }
         let componentLease: RuntimeRemovalLease?
         if let kind = entry.kind, let version = try? SafeIdentifier(entry.rawName) {
-            componentLease = try RuntimeRemovalLease(paths: paths, componentIDs: ["\(kind.idPrefix)-\(version)"])
+            componentLease = try RuntimeRemovalLease(store: self, componentIDs: ["\(kind.idPrefix)-\(version)"])
         } else { componentLease = nil }
         defer { withExtendedLifetime(componentLease) {} }
         let fs = try ContainedFileSystem(root: paths.root)
@@ -291,7 +299,7 @@ public struct RuntimeStore: Sendable {
             }
             try sweepDirectory(path, in: fs, incoming: true, deleting: deleting)
         }
-        try GameModeSweep.run(paths: paths, fs: fs, holding: pins, deleting: deleting)
+        try GameModeSweep.run(store: self, fs: fs, holding: pins, deleting: deleting)
     }
 
     private func sweepDirectory(_ path: SafeRelativePath, in fs: ContainedFileSystem, incoming: Bool,
@@ -359,9 +367,13 @@ public struct RuntimeStore: Sendable {
 final class RuntimeRemovalLease: Sendable {
     let componentIDs: Set<String>
     private let locks: [InstallLock]
-    init(paths: AppPaths, componentIDs: [String]) throws {
-        locks = try RuntimeStore.componentLocks(paths: paths, componentIDs: componentIDs, mode: .exclusive)
-        try LaunchMutationBarrier.requireNoJournals(paths: paths)
+    convenience init(paths: AppPaths, componentIDs: [String]) throws {
+        try self.init(store: RuntimeStore(paths: paths), componentIDs: componentIDs)
+    }
+
+    init(store: RuntimeStore, componentIDs: [String]) throws {
+        locks = try store.componentLocks(componentIDs: componentIDs, mode: .exclusive)
+        try LaunchMutationBarrier.requireNoJournals(paths: store.paths)
         self.componentIDs = Set(componentIDs)
     }
 }

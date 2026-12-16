@@ -150,7 +150,7 @@ fileprivate actor ComponentInstallSession {
                 let runtimes = try await BlockingIO.run { [store] in try store.prepareDirectory(in: fs) }
                 if lease == nil { lock = try InstallLock(fs: fs, path: SafeRelativePath("\(runtimes)/.lock")) }
                 self.fs = fs
-                if pins == nil { pins = try RuntimeRemovalLease(paths: store.paths, componentIDs: [component.id.rawValue]) }
+                if pins == nil { pins = try RuntimeRemovalLease(store: store, componentIDs: [component.id.rawValue]) }
                 try store.sweepStaging(holding: pins, deleting: { try $0.removeItem(at: $1) })
                 let kind = try SafeRelativePath("\(runtimes)/\(component.kind.rawValue)")
                 try fs.createDirectory(at: kind)
