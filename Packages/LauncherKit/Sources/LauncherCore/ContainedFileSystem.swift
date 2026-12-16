@@ -183,6 +183,41 @@ public struct ContainedFileSystem: Sendable, Hashable {
         return child
     }
 
+    /// Keep the parent open across lookup, creation and pinning. A different
+    /// directory substituted for the inspected child must never inherit its policy.
+    package func pinOrCreateChildDirectory(at path: SafeRelativePath,
+        beforePin: () throws -> Void = {}) throws -> (directory: Self, created: Bool) {
+        guard path.components.count == 1, let name = path.components.first,
+            let parent = try directory([], create: true) else { throw LauncherError.unsafePath(path.description) }
+        defer { close(parent) }
+        var expected = try entry(name, parent: parent)
+        var created = false
+        if expected == nil {
+            created = mkdirat(parent, name, 0o700) == 0
+            guard created || errno == EEXIST else {
+                throw LauncherError.fileSystemFailure("Cannot create contained directory")
+            }
+            expected = try entry(name, parent: parent)
+            if created { try synchronize(parent) }
+        }
+        guard let expected, expected.st_mode & S_IFMT == S_IFDIR else {
+            throw LauncherError.unsafePath(path.description)
+        }
+        try beforePin()
+        var child = try Self(root: path.resolved(against: root), fileOps: fileOps, identityProvider: identityProvider)
+        child.identifiesByContent = identifiesByContent
+        let fd = openat(parent, name, Self.directoryFlags)
+        guard fd >= 0 else { throw accessError(display(path.components)) }
+        child.pinnedRoot = RootDescriptor(fd)
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, opened.st_dev == expected.st_dev, opened.st_ino == expected.st_ino,
+            let current = try entry(name, parent: parent), current.st_mode & S_IFMT == S_IFDIR,
+            current.st_dev == opened.st_dev, current.st_ino == opened.st_ino else {
+            throw LauncherError.unsafePath(path.description)
+        }
+        return (child, created)
+    }
+
     /// Removes the pinned tree and unlinks its leaf only while it still names
     /// that directory. An exchanged pathname never redirects recursive deletion.
     package func removePinnedRoot(onlyIfEmpty: Bool, checkAvailability: () throws -> Void = { try Task.checkCancellation() }) throws {
