@@ -1693,10 +1693,10 @@ struct GameMoveSuggestionTests {
     private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private let suite = "GameMoveSuggestionTests." + UUID().uuidString
 
-    private func fixture() throws -> (AppModel, FakeGameServices) {
+    private func fixture(probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices) {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.set(Region.global.rawValue, forKey: "region")
-        let (model, fake, _) = try gameFixture(defaults: defaults, home: home)
+        let (model, fake, _) = try gameFixture(defaults: defaults, home: home, probe: probe)
         return (model, fake)
     }
 
@@ -1712,7 +1712,7 @@ struct GameMoveSuggestionTests {
             installIdentity: FileSystemIdentity(volumeUUID: nil, device: 1, inode: inode))
     }
 
-    private func run(_ model: AppModel, _ fake: FakeGameServices, _ record: GameRecord, action: String = "adopt") async throws {
+    private func run(_ model: AppModel, _ fake: FakeGameServices, _ record: GameRecord, action: String = "adopt", id: String = "genshin") async throws {
         var opened = fake.opened.stream.makeAsyncIterator()
         if action == "install" { model.installGame(id, voices: [], at: record.installPath, approved: true) }
         else { model.adoptGame(id, folder: record.installPath, voices: []) }
@@ -1727,6 +1727,56 @@ struct GameMoveSuggestionTests {
         default: fake.emit(.phase(.completed)); fake.finish()
         }
         await task.value
+    }
+
+    @Test func postponedKeysSkipOnlyTheSameEditionAndInstallation() async throws {
+        defer { cleanUp() }
+        let (model, fake) = try fixture()
+        await model.start()
+        try await run(model, fake, record())
+        try await run(model, fake, record(inode: 2, folder: "Yaagl/StarRail"), id: "starrail")
+        let first = try #require(model.presentableMoveSuggestion)
+        #expect(first.gameID == id)
+        let second = try #require(model.presentableMoveSuggestion(excluding: [first.key]))
+        #expect(second.gameID == "starrail")
+        #expect(model.presentableMoveSuggestion(excluding: [first.key, second.key]) == nil)
+        try await run(model, fake, record(inode: 3))
+        let replacement = try #require(model.presentableMoveSuggestion(excluding: [first.key]))
+        #expect(replacement.gameID == id)
+        #expect(replacement.key != first.key)
+        #expect(await model.acceptMoveSuggestion(first) == .stale)
+        #expect(model.moveSuggestion(for: id) == replacement)
+        #expect(!fake.calls.contains { $0.action == "move" })
+        model.declineMoveSuggestion(id)
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
+    }
+
+    @Test(arguments: [false, true])
+    func disconnectedDestinationDoesNotCreateFolders(leafLink: Bool) async throws {
+        final class Disconnected: GameLocationProbing {
+            let seen = Mutex<URL?>(nil)
+            func requireAvailable(at root: URL) throws {
+                seen.withLock { $0 = root }
+                if root.path.hasSuffix("/Mount/Missing/Games") { throw LauncherError.installVolumeUnavailable }
+            }
+        }
+        defer { cleanUp() }
+        let probe = Disconnected()
+        let (model, fake) = try fixture(probe: probe)
+        await model.start()
+        try await run(model, fake, record())
+        let mount = home.appendingPathComponent("Mount")
+        try ContainedFileSystem(root: home).createDirectory(at: SafeRelativePath("Mount"))
+        let alias = home.appendingPathComponent("Alias")
+        let target = mount.appendingPathComponent("Missing/Games")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: leafLink ? target : mount)
+        model.setInstallRoot(leafLink ? alias : alias.appendingPathComponent("Missing/Games"))
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
+        let seen = try #require(probe.seen.withLock { $0 })
+        #expect(seen.path.hasSuffix("/Mount/Missing/Games"))
+        #expect(try ContainedFileSystem(root: mount).itemType(at: SafeRelativePath("Missing")) == nil)
+        #expect(model.moveSuggestion(for: id) != nil)
+        #expect(fake.calls.map(\.action) == ["adopt"])
     }
 
     @Test func pendingSurvivesRestartAndDeclineBindsToIdentity() async throws {
@@ -1811,8 +1861,8 @@ struct GameMoveSuggestionTests {
             try fm.removeItem(at: alias)
             try fm.createSymbolicLink(at: alias, withDestinationURL: target)
         }
-        try ContainedFileSystem(root: support).createDirectory(at: SafeRelativePath("CrossOver"))
-        try fm.createSymbolicLink(at: alias, withDestinationURL: support.appendingPathComponent("CrossOver"))
+        try ContainedFileSystem(root: support).createDirectory(at: SafeRelativePath("CrossOver/Bottles/Test"))
+        try fm.createSymbolicLink(at: alias, withDestinationURL: support.appendingPathComponent("CrossOver/Bottles/Test"))
         var original = try record()
         original.installPath = alias.appendingPathComponent("Game")
         await model.start()
@@ -1822,21 +1872,24 @@ struct GameMoveSuggestionTests {
         model.setGameRecord(id, original)
         await model.moveSuggestionChecks[id]?.value
         #expect(model.moveSuggestion(for: id) == nil)
+        #expect(await model.acceptMoveSuggestion(id) == .unavailable)
         try point(to: support.appendingPathComponent("Yaagl"))
         let (next, services) = try fixture()
         services.setRecord(original, for: id)
         services.setStatus(.installed(tag: "1"), for: id)
         await next.start()
         try #require(next.moveSuggestion(for: id)?.host == .yaagl)
-        try point(to: support.appendingPathComponent("CrossOver"))
+        try point(to: support.appendingPathComponent("CrossOver/Bottles/Test"))
         #expect(await next.acceptMoveSuggestion(id) == .stale)
-        await next.moveSuggestionChecks[id]?.value
-        #expect(next.moveSuggestion(for: id)?.host == .crossOver)
+        #expect(next.moveSuggestion(for: id) == nil)
+        #expect(next.moveSuggestionHistory.pending[id] == nil)
+        try await run(next, services, original)
+        try #require(next.moveSuggestion(for: id)?.host == .crossOver)
         try point(to: home.appendingPathComponent("Games"))
         next.setGameRecord(id, original)
         await next.moveSuggestionChecks[id]?.value
         #expect(next.moveSuggestion(for: id) == nil)
-        #expect(services.calls.isEmpty)
+        #expect(services.calls.map(\.action) == ["adopt"])
     }
 
     @Test func busyAndCollisionKeepOfferThenAcceptUsesOrdinaryMove() async throws {
@@ -1863,17 +1916,21 @@ struct GameMoveSuggestionTests {
         #expect(model.moveSuggestion(for: id) == nil)
         let task = try #require(model.gameTask)
         _ = await opened.next()
-        #expect(fake.calls.last == GameCall(action: "move", id: id, folder: model.installRoot))
+        let destination = try GameRecordRules.resolvedInstallLocation(model.installRoot)
+        #expect(fake.calls.last?.action == "move")
+        #expect(fake.calls.last?.id == id)
+        #expect(fake.calls.last?.folder?.path == destination.path)
+        #expect(destination.path.hasSuffix("/Games/New Games"))
         fake.emit(.phase(.completed)); fake.finish()
         await task.value
     }
 }
 
 private let gameLocation = URL(fileURLWithPath: "/inert/Games/Genshin")
-@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(), hidden: Bool = false, defaults: UserDefaults? = nil, home: URL? = nil) throws -> (AppModel, FakeGameServices, GameTestClock) {
+@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(), hidden: Bool = false, defaults: UserDefaults? = nil, home: URL? = nil, probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices, GameTestClock) {
     let clock = GameTestClock()
     let model = AppModel(paths: AppPaths(root: home?.appendingPathComponent("AppSupport") ?? URL(fileURLWithPath: "/inert/AppSupport")),
-        manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: defaults, home: home ?? FileManager.default.homeDirectoryForCurrentUser,
+        manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: defaults, home: home ?? FileManager.default.homeDirectoryForCurrentUser, moveDestinationProbe: probe,
         gameServices: fake, volumeEvents: volumeEvents, purgeable: purgeable, launchServices: launches, notifications: notifications, notificationIsFrontmost: { false }, now: { clock.time },
         launchArguments: hidden ? [GameShortcut.launchArgument] : [])
     return (model, fake, clock)

@@ -4,12 +4,18 @@ import Foundation
 import GameLibrary
 import LauncherCore
 
-struct GameMoveSuggestion: Equatable, Identifiable, Sendable {
+struct MoveSuggestionKey: Hashable, Sendable {
     let gameID: String
+    let installIdentity: FileSystemIdentity
+}
+
+struct GameMoveSuggestion: Equatable, Identifiable, Sendable {
+    let key: MoveSuggestionKey
+    var gameID: String { key.gameID }
     let host: AdoptionHost
     let installPath: URL
     let destination: URL
-    var id: String { gameID }
+    var id: MoveSuggestionKey { key }
 }
 
 enum MoveSuggestionResult: Equatable {
@@ -46,14 +52,17 @@ struct MoveSuggestionHistory: Codable {
     func moveSuggestion(for id: String) -> GameMoveSuggestion? {
         guard localGameRecordsRead.contains(id), let host = moveSuggestionHosts[id],
             let installation = moveSuggestionHistory.pending[id] else { return nil }
-        return GameMoveSuggestion(gameID: id, host: host, installPath: installation.path, destination: installRoot)
+        let key = MoveSuggestionKey(gameID: id, installIdentity: installation.identity)
+        return GameMoveSuggestion(key: key, host: host, installPath: installation.path, destination: installRoot)
     }
 
-    /// The view also defers presentation while it owns a sheet.
-    var presentableMoveSuggestion: GameMoveSuggestion? {
+    var presentableMoveSuggestion: GameMoveSuggestion? { presentableMoveSuggestion(excluding: []) }
+
+    /// The view owns postponements for this session and defers presentation over other sheets.
+    func presentableMoveSuggestion(excluding postponed: Set<MoveSuggestionKey>) -> GameMoveSuggestion? {
         guard consentRequest == nil, importState == nil, canBeginGameOrRuntimeOperation(reportBusy: false) else { return nil }
         for game in GameDefinition.inRegion(region) {
-            if let offer = moveSuggestion(for: game.id), canMoveGame(game.id) { return offer }
+            if let offer = moveSuggestion(for: game.id), !postponed.contains(offer.key), canMoveGame(game.id) { return offer }
         }
         return nil
     }
@@ -112,25 +121,50 @@ struct MoveSuggestionHistory: Codable {
     }
 
     func acceptMoveSuggestion(_ id: String) async -> MoveSuggestionResult {
-        guard let game = GameDefinition.find(id), let offer = moveSuggestion(for: id),
-            let installation = moveSuggestionHistory.pending[id] else { return .stale }
-        if let blocker = moveBlocker(id) { return blocker }
+        guard let offer = moveSuggestion(for: id) else { return .unavailable }
+        return await acceptMoveSuggestion(offer)
+    }
+
+    // An alert can outlive the installation it described. Never dismiss or
+    // move a replacement, even when the edition and folder name are unchanged.
+    private func acceptanceBlocker(_ offer: GameMoveSuggestion) -> MoveSuggestionResult? {
+        let id = offer.gameID
+        guard localGameRecordsRead.contains(id) else { return .unavailable }
+        guard let installation = MoveSuggestionHistory.Installation(gameRecords[id]),
+            installation.identity == offer.key.installIdentity, installation.path == offer.installPath else { return .stale }
+        guard let pending = moveSuggestion(for: id) else { return .unavailable }
+        guard pending.host == offer.host else {
+            clearMoveSuggestion(id)
+            return .stale
+        }
+        guard offer.destination == installRoot else { return .busy }
+        return moveBlocker(id)
+    }
+
+    /// Pass the displayed offer to bind acceptance to the user's original choice.
+    func acceptMoveSuggestion(_ offer: GameMoveSuggestion) async -> MoveSuggestionResult {
+        let id = offer.gameID
+        if let blocker = acceptanceBlocker(offer) { return blocker }
+        guard let game = GameDefinition.find(id), let installation = moveSuggestionHistory.pending[id] else { return .unavailable }
         let current: GameRecord?
         do { current = try await gameServices.record(id) }
         catch { return .unavailable }
-        guard moveSuggestionHistory.pending[id] == installation else { return .stale }
+        if let blocker = acceptanceBlocker(offer) { return blocker }
         guard MoveSuggestionHistory.Installation(current) == installation else {
             clearMoveSuggestion(id)
             return .stale
         }
-        guard current == gameRecords[id], offer.destination == installRoot else { return .busy }
-        if let blocker = moveBlocker(id) { return blocker }
-        let root = offer.destination, records = Array(gameRecords.values)
-        let result: MoveSuggestionResult?
+        guard current == gameRecords[id] else { return .busy }
+        enum Preflight: Sendable { case ready(URL), destinationExists, stale }
+        let records = Array(gameRecords.values)
+        let result: Preflight
         do {
-            result = try await BlockingIO.run { [home, paths] in
+            result = try await BlockingIO.run { [home, paths, moveDestinationProbe] in
                 guard try AdoptionHost.classify(installation.path, home: home) == offer.host else { return .stale }
-                try SystemGameLocationProbe().requireAvailable(at: root)
+                // Even a missing tail can sit behind a link to a disconnected
+                // volume. Probe and move through the same resolved parent.
+                let root = try GameRecordRules.resolvedInstallLocation(offer.destination)
+                try moveDestinationProbe.requireAvailable(at: root)
                 let fs = try ContainedFileSystem(root: root)
                 let name = try SafeRelativePath(game.defaultInstallDirectoryName)
                 guard try fs.itemType(at: name, allowingLeafSymlink: true) == nil else { return .destinationExists }
@@ -138,22 +172,23 @@ struct MoveSuggestionHistory: Codable {
                 // first install, so the default games folder may not exist yet.
                 try GameRecordRules.checkLocation(name.resolved(against: root), others: records, reserved: [paths.root, paths.runtimes])
                 if root.path != "/" {
-                    let parent = root.deletingLastPathComponent().resolvingSymlinksInPath()
+                    let parent = root.deletingLastPathComponent()
                     try ContainedFileSystem(root: parent).createDirectory(at: SafeRelativePath(root.lastPathComponent))
                 }
-                return nil
+                return .ready(root)
             }
         } catch { return .unavailable }
-        guard moveSuggestionHistory.pending[id] == installation else { return .stale }
-        if result == .stale {
-            reconcileMoveSuggestion(id, record: gameRecords[id])
+        if let blocker = acceptanceBlocker(offer) { return blocker }
+        switch result {
+        case .stale:
+            clearMoveSuggestion(id)
             return .stale
+        case .destinationExists: return .destinationExists
+        case .ready(let root):
+            guard !Task.isCancelled else { return .busy }
+            guard moveGame(id, to: root) else { return .busy }
+            clearMoveSuggestion(id)
+            return .started
         }
-        if let result { return result }
-        guard !Task.isCancelled, moveSuggestion(for: id) == offer else { return .busy }
-        if let blocker = moveBlocker(id) { return blocker }
-        guard moveGame(id, to: root) else { return .busy }
-        clearMoveSuggestion(id)
-        return .started
     }
 }

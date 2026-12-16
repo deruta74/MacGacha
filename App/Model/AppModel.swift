@@ -215,6 +215,7 @@ final class AppModel {
     @ObservationIgnored var artTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadTasks: [Region: Task<Void, Never>] = [:]
     @ObservationIgnored var regionLoadingEnabled = true
+    @ObservationIgnored let moveDestinationProbe: any GameLocationProbing
     @ObservationIgnored let home: URL
     @ObservationIgnored let defaults: UserDefaults?
     @ObservationIgnored let purgeableSpace: any PurgeableSpaceProbe
@@ -395,6 +396,7 @@ final class AppModel {
 
     init(paths: AppPaths = .standard(), manifest: RuntimeManifest? = nil,
         services: (any RuntimeServices)? = nil, catalogAccess: (any RuntimeCatalogAccess)? = nil, defaults: UserDefaults? = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        moveDestinationProbe: any GameLocationProbing = SystemGameLocationProbe(),
         artService: any GameArtProviding = EmptyGameArtProvider(),
         artServices: [Region: any GameArtProviding] = [:],
         eventsServices: [Region: any GameEventsProviding] = [:],
@@ -465,6 +467,7 @@ final class AppModel {
         self.catalogAccess = catalogAccess
         self.paths = paths; self.manifest = manifest; self.gameServices = gameServices; self.purgeableSpace = purgeable
         self.services = services ?? LiveRuntimeServices(paths: paths)
+        self.moveDestinationProbe = moveDestinationProbe
         self.home = home
         self.moveSuggestionHistory = MoveSuggestionHistory.load(defaults)
         self.defaults = defaults; self.now = now
