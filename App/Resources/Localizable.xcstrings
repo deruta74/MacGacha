@@ -333,6 +333,18 @@
         }
       }
     },
+    "%@ is inside a CrossOver bottle. Deleting the bottle in CrossOver would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name"
+    },
+    "%@ is inside a Whisky bottle. Deleting the bottle in Whisky would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name"
+    },
+    "%@ is inside another app's data folder. If that app removes its data, the game goes with it." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name"
+    },
+    "%@ is inside Yaagl's data folder. Removing Yaagl's data would delete the game too." : {
+      "comment" : "Move offer after adopting a game; the argument is the game's name"
+    },
     "%@ Settings" : {
       "comment" : "Sheet title; the argument is the game's name",
       "localizations" : {
@@ -1829,6 +1841,9 @@
           }
         }
       }
+    },
+    "%@ wasn't moved" : {
+      "comment" : "Alert title; the argument is the game's name"
     },
     "%@ will be removed after the first game session on the new version." : {
       "localizations" : {
@@ -20446,6 +20461,7 @@
         }
       }
     },
+    "Keep It There" : {},
     "Keep MacGacha open while you play — it restores the game's files when you quit" : {
       "localizations" : {
         "de" : {
@@ -22509,6 +22525,10 @@
         }
       }
     },
+    "MacGacha can move it to %@. The other app won't find the game there afterwards." : {
+      "comment" : "Move offer after adopting a game; the argument is a folder path"
+    },
+    "MacGacha is busy with another task. Try again later with Move… in the game menu." : {},
     "MacGacha is waiting to download %@" : {
       "localizations" : {
         "de" : {
@@ -24565,6 +24585,9 @@
         }
       }
     },
+    "Move %@ to the games folder?" : {
+      "comment" : "Alert title; the argument is the game's name"
+    },
     "Move Here" : {
       "localizations" : {
         "de" : {
@@ -24729,6 +24752,7 @@
         }
       }
     },
+    "Move to Games Folder" : {},
     "Move up" : {
       "localizations" : {
         "de" : {
@@ -25632,6 +25656,7 @@
         }
       }
     },
+    "Not Now" : {},
     "Nothing to clean up." : {
       "localizations" : {
         "de" : {
@@ -37567,6 +37592,9 @@
         }
       }
     },
+    "The game is running. Quit it, then use Move… in the game menu." : {},
+    "The game or the games folder isn't available right now. Try again later with Move… in the game menu." : {},
+    "The games folder already has a folder with this name. Choose another place with Move… in the game menu." : {},
     "The Miliastra Wonderland editor. The game opens it when you edit a stage or test-play it." : {
       "localizations" : {
         "de" : {
