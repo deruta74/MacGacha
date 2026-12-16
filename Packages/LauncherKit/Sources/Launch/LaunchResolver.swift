@@ -209,7 +209,7 @@ public enum LaunchResolver {
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },
                 wpfSoftwareRendering: definition?.family == .genshin,
                 gameData: definition.map {
-                    GameDataTransferRequest(gameID: $0.id, product: $0.unityLogProductName, installRoot: installRoot,
+                    GameDataTransferRequest(gameID: settings.accountProfile.prefixNamespace(for: $0.id), product: $0.unityLogProductName, installRoot: installRoot,
                         albumDataDirectory: $0.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil)
                 }),
             requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: display?.isFallback ?? false,

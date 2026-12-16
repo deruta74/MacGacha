@@ -218,3 +218,26 @@ private struct ResetIdleInspector: ProcessInspector {
     func isAlive(_ id: ProcessIdentity) -> Bool { false }
     func processes(environmentContains key: String, value: String, scope: ProcessInspectionScope) throws -> [InspectedProcess] { try inspect(value) }
 }
+
+extension WinePrefixResetTests {
+    @Test func manualCopyOnlyTouchesSelectedProfile() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        var settings = LaunchSettings.defaults(for: "genshin")
+        settings.accountProfile = .second
+        try LaunchSettingsStore(paths: paths).save(settings, for: "genshin")
+        let selected = ["genshin-profile2-dxmt", "genshin-profile2-d3dmetal"]
+        let others = ["genshin-dxmt", "genshin-profile3-dxmt", "genshin-cn-profile2-dxmt"]
+        for name in selected + others {
+            for file in ["user.reg", GameDataTransfer.markerName] {
+                try fs.writeAtomically(Data("test".utf8), to: SafeRelativePath("Prefixes/\(name)/\(file)"))
+            }
+        }
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        #expect(try await resetter.gameDataPrefixCount(game: "genshin") == 2)
+        #expect(try await resetter.requestGameDataCopy(game: "genshin") == 1)
+        for name in selected + others {
+            let marker = try SafeRelativePath("Prefixes/\(name)/\(GameDataTransfer.markerName)")
+            #expect(try fs.itemType(at: marker) == (others.contains(name) ? .regularFile : nil))
+        }
+    }
+}

@@ -810,6 +810,20 @@ struct GameMenu: View {
                     Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
                 if isInstalled {
+                    Picker("Account for Next Launch", selection: Binding(
+                        get: { model.launchSettings(for: game.id).accountProfile },
+                        set: { profile in
+                            var settings = model.launchSettings(for: game.id)
+                            settings.accountProfile = profile
+                            do { try model.saveLaunchSettings(settings, for: game.id) }
+                            catch { model.show(error) }
+                        }
+                    )) {
+                        ForEach(AccountProfile.allCases, id: \.self) { profile in
+                            Text("Account \(profile.rawValue)").tag(profile)
+                        }
+                    }
+                    .pickerStyle(.menu)
                     Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
                     if model.hasLaunchDetails(game.id) {
                         Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }

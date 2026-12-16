@@ -71,11 +71,13 @@ public struct WinePrefixResetter: WinePrefixResetting {
     private func scanPrefixes(game: String) throws -> (fs: ContainedFileSystem, registries: Int, markers: [SafeRelativePath])? {
         let app = try ContainedFileSystem(root: paths.root)
         guard let fs = try app.pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")) else { return nil }
+        let profile = try LaunchSettingsStore(paths: paths).load(game).accountProfile
+        let namespace = profile.prefixNamespace(for: game)
         var registries = 0
         var markers: [SafeRelativePath] = []
         for prefix in try fs.contentsOfRootDirectory() {
             try Task.checkCancellation()
-            guard GameDataTransfer.isSourcePrefixName(prefix.description, gameID: game),
+            guard GameDataTransfer.isSourcePrefixName(prefix.description, gameID: namespace),
                   try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory else { continue }
             let registry = try SafeRelativePath("\(prefix)/user.reg")
             if try fs.modificationDate(at: registry) != nil { registries += 1 }

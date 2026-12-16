@@ -50,7 +50,17 @@ public enum MetalHUDSize: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Only fixed slot numbers enter prefix paths. Slot one preserves existing installations.
+public enum AccountProfile: Int, Codable, CaseIterable, Sendable {
+    case primary = 1, second, third, fourth, fifth, sixth, seventh, eighth
+
+    func prefixNamespace(for game: String) -> String {
+        self == .primary ? game : "\(game)-profile\(rawValue)"
+    }
+}
+
 public struct LaunchSettings: Codable, Equatable, Sendable {
+    public var accountProfile: AccountProfile = .primary
     public var backend: RuntimeBackend
     public var retina: Bool
     public var frameLimit: Int?
@@ -83,7 +93,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
             directX12: GameDefinition.find(game)?.family == .zzz, compatibilityPatches: true)
     }
 
-    private enum CodingKeys: CodingKey { case backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, metalHUD,
+    private enum CodingKeys: CodingKey { case accountProfile, backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, metalHUD,
         metalHUDContents, metalHUDElements, metalHUDPosition, metalHUDSize }
     // The store supplies the game so absent fields get that game's defaults.
     // A standalone decoder uses the shared defaults (60 FPS, DirectX 12 off).
@@ -98,6 +108,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         compatibilityPatches = try c.decodeIfPresent(Bool.self, forKey: .compatibilityPatches) ?? defaults.compatibilityPatches
         display = try c.decodeIfPresent(DisplayChoice.self, forKey: .display)
         surroundSound = try c.decodeIfPresent(Bool.self, forKey: .surroundSound) ?? false
+        accountProfile = try c.decodeIfPresent(AccountProfile.self, forKey: .accountProfile) ?? .primary
         metalHUD = try c.decodeIfPresent(Bool.self, forKey: .metalHUD) ?? false
         // Unknown HUD names in hand-edited files do not discard unrelated settings.
         metalHUDContents = MetalHUDContents(rawValue: try c.decodeIfPresent(String.self, forKey: .metalHUDContents) ?? "") ?? defaults.metalHUDContents
@@ -122,6 +133,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         try c.encode(directX12, forKey: .directX12); try c.encode(compatibilityPatches, forKey: .compatibilityPatches)
         try c.encodeIfPresent(display, forKey: .display)
         try c.encode(surroundSound, forKey: .surroundSound)
+        try c.encode(accountProfile, forKey: .accountProfile)
         try c.encode(metalHUD, forKey: .metalHUD)
         try c.encode(metalHUDContents, forKey: .metalHUDContents)
         try c.encode(metalHUDElements, forKey: .metalHUDElements)

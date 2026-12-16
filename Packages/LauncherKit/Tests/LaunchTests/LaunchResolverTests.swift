@@ -299,3 +299,10 @@ func windows11ProfileIsScopedAndIndependentOfPatches(game: String, backend: Runt
         #expect(value.preparation.windowsVersion == (["genshin", "zzz", "genshin-cn", "zzz-cn"].contains(game) ? .win11 : nil))
     }
 }
+
+@Test func gameDataTransferUsesSelectedAccount() throws {
+    var settings = LaunchSettings.defaults(for: "starrail")
+    settings.accountProfile = .second
+    let launch = try resolve("starrail", settings: settings)
+    #expect(launch.preparation.gameData?.gameID == "starrail-profile2")
+}

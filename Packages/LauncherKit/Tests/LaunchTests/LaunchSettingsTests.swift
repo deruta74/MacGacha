@@ -156,3 +156,29 @@ import TestSupport
         }
     }
 }
+
+@Suite struct AccountProfileTests {
+    @Test func legacyAndInvalidSlots() throws {
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(LaunchSettings.self, from: Data("{}".utf8))
+        #expect(legacy.accountProfile.prefixNamespace(for: "genshin") == "genshin")
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(LaunchSettings.self, from: Data(#"{"accountProfile":9}"#.utf8))
+        }
+    }
+
+    @Test(arguments: AccountProfile.allCases)
+    func roundTripAndTransferIsolation(profile: AccountProfile) throws {
+        var settings = LaunchSettings.defaults(for: "genshin-cn")
+        settings.accountProfile = profile
+        let data = try JSONEncoder().encode(settings)
+        let saved = try JSONDecoder().decode(LaunchSettings.self, from: data)
+        #expect(saved.accountProfile == profile)
+        let namespace = profile.prefixNamespace(for: "genshin-cn")
+        for other in AccountProfile.allCases {
+            let source = other.prefixNamespace(for: "genshin-cn") + "-dxmt-v1"
+            #expect(GameDataTransfer.isSourcePrefixName(source, gameID: namespace) == (other == profile))
+            #expect(!GameDataTransfer.isSourcePrefixName(source, gameID: profile.prefixNamespace(for: "genshin")))
+        }
+    }
+}
