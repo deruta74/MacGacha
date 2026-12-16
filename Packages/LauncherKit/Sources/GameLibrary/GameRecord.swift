@@ -200,7 +200,9 @@ public enum GameRecordRules {
         for protected in ownership == .created ? reserved + [applicationSupport] : reserved {
             let path = try resolvedURL(protected)
             let protectedKey = try locationKey(path)
-            if try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
+            // A mounted app data directory still owns its entire subtree during adoption.
+            if ownership == .created,
+               try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
                 guard !sameLocation(key, protectedKey) else { throw LauncherError.unsafePath("install location") }
             } else {
                 guard !overlaps(key, protectedKey) else { throw LauncherError.unsafePath("install location") }

@@ -307,6 +307,19 @@ import TestSupport
         }
     }
 
+    @Test func adoptionProtectsReservedAnchors() throws {
+        let home = try TempDir()
+        // The home anchor exercises the same exception as a mounted app data root.
+        let game = home.url.appendingPathComponent("Prefixes/Test/drive_c/Game")
+        try GameRecordRules.$homeOverride.withValue(home.url) {
+            try GameRecordRules.checkLocation(game, others: [], reserved: [], ownership: .adopted)
+            try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .created)
+            #expect(throws: LauncherError.unsafePath("install location")) {
+                try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .adopted)
+            }
+        }
+    }
+
     @Test func reservedRootsRefused() throws {
         let temp = try TempDir()
         let support = temp.url.appendingPathComponent("Support")
