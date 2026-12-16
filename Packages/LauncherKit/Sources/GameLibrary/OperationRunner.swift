@@ -249,7 +249,10 @@ private actor RunnerSession {
             guard existing == nil || existing == proposed else { throw LauncherError.busy("game record changed") }
             try locationProbe.requireAvailable(at: proposal.root)
             let others = try await store.records().filter { $0.key != game }.map(\.value)
-            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved)
+            // Standalone runners lack the launcher's reserved roots, so only
+            // library operations can admit an adopted game in Application Support.
+            let ownership: FolderOwnership = kind == .install || reserved.isEmpty ? .created : proposed?.ownership ?? .created
+            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved, ownership: ownership)
             let fresh = kind == .install && proposed?.installed == nil
             if fresh { try GameRecordRules.checkInstallFolder(proposal.root) }
             let root = try ContainedFileSystem(root: proposal.root, fileOps: fileOps,
@@ -262,7 +265,7 @@ private actor RunnerSession {
             hooks.reach(.afterGamePlanSaved)
             current = proposed ?? GameRecord(installPath: proposal.root, ownership: .created, executable: proposal.executable, installIdentity: identity, sandboxListPath: proposal.sandboxListPath)
             try await store.prepareManagedPaths(managedPaths, target: target, record: current, for: game)
-            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved)
+            try GameRecordRules.checkLocation(proposal.root, others: others, reserved: reserved, ownership: ownership)
             if fresh, try !pinned.contentsOfRootDirectory().isEmpty {
                 throw LauncherError.io("folder is not empty — use an existing installation instead")
             }

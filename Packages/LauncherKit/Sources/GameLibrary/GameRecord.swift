@@ -165,14 +165,17 @@ public enum GameRecordRules {
         }
     }
 
+    // Keep synthetic homes scoped to one test and its operation tasks.
+    @TaskLocal static var homeOverride: URL?
+
     /// Existing symlinks are resolved before component-wise, case-folded overlap
     /// checks. Home, filesystem and volume roots are anchors: their children may
-    /// contain games. Explicit protected trees (App Support/runtime roots) may not.
-    public static func checkLocation(_ folder: URL, others: [GameRecord], reserved: [URL]) throws {
+    /// contain games. Reserved app data stays protected for both ownership modes.
+    public static func checkLocation(_ folder: URL, others: [GameRecord], reserved: [URL], ownership: FolderOwnership = .created) throws {
         try checkFolderURL(folder)
         let resolved = try resolvedURL(folder)
         let key = try locationKey(resolved)
-        let home = try resolvedURL(FileManager.default.homeDirectoryForCurrentUser)
+        let home = try resolvedURL(homeOverride ?? FileManager.default.homeDirectoryForCurrentUser)
         let homeKey = try locationKey(home)
         let volumesKey = try locationKey(resolvedURL(URL(fileURLWithPath: "/Volumes")))
         let anchors = [homeKey, try locationKey(resolvedURL(URL(fileURLWithPath: "/"))), volumesKey]
@@ -185,10 +188,21 @@ public enum GameRecordRules {
             guard !overlaps(key, try locationKey(resolvedURL(record.installPath))) else { throw LauncherError.unsafePath("install location") }
         }
         let applicationSupport = home.appendingPathComponent("Library/Application Support", isDirectory: true)
-        for protected in reserved + [applicationSupport] {
+        // Other launchers keep existing games here. Adoption may select a child,
+        // but never Application Support itself or a folder containing it.
+        if ownership == .adopted {
+            let supportKey = try locationKey(resolvedURL(applicationSupport))
+            let libraryKey = try locationKey(resolvedURL(home.appendingPathComponent("Library")))
+            guard !contains(key, supportKey), !sameLocation(key, libraryKey) else {
+                throw LauncherError.unsafePath("install location")
+            }
+        }
+        for protected in ownership == .created ? reserved + [applicationSupport] : reserved {
             let path = try resolvedURL(protected)
             let protectedKey = try locationKey(path)
-            if try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
+            // A mounted app data directory still owns its entire subtree during adoption.
+            if ownership == .created,
+               try reservedAnchor(path, key: protectedKey, anchors: anchors, volumes: volumesKey) || volumeRoot(protected) {
                 guard !sameLocation(key, protectedKey) else { throw LauncherError.unsafePath("install location") }
             } else {
                 guard !overlaps(key, protectedKey) else { throw LauncherError.unsafePath("install location") }
@@ -285,9 +299,12 @@ public enum GameRecordRules {
         }
     }
     private static func overlaps(_ a: LocationKey, _ b: LocationKey) -> Bool {
-        a.components.starts(with: b.components) || b.components.starts(with: a.components)
+        contains(a, b) || contains(b, a)
+    }
+    private static func contains(_ a: LocationKey, _ b: LocationKey) -> Bool {
+        b.components.starts(with: a.components)
             || a.ancestors.contains { identity, suffix in
-                b.ancestors[identity].map { suffix.starts(with: $0) || $0.starts(with: suffix) } == true
+                b.ancestors[identity].map { $0.starts(with: suffix) } == true
             }
     }
     private static func reservedAnchor(_ url: URL, key: LocationKey, anchors: [LocationKey], volumes: LocationKey) throws -> Bool {

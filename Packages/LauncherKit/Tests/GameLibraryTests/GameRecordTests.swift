@@ -280,6 +280,46 @@ import TestSupport
         try GameRecordRules.checkLocation(alias.appendingPathComponent("Task16MissingVolume/Games/Test"), others: [], reserved: [])
     }
 
+    @Test func applicationSupportAllowsOnlyAdoptionOutsideProtectedTrees() throws {
+        let temp = try TempDir()
+        let library = temp.url.appendingPathComponent("Library")
+        let support = library.appendingPathComponent("Application Support")
+        let paths = AppPaths(root: support.appendingPathComponent("MacGacha"))
+        let game = support.appendingPathComponent("CrossOver/Bottles/Test/drive_c/Program Files/Genshin Impact Game")
+        try ContainedFileSystem(root: game).createRootDurably()
+        let reserved = [paths.root, paths.runtimes]
+        try GameRecordRules.$homeOverride.withValue(temp.url) {
+            try GameRecordRules.checkLocation(game, others: [], reserved: reserved, ownership: .adopted)
+            #expect(throws: LauncherError.unsafePath("install location")) {
+                try GameRecordRules.checkLocation(game, others: [], reserved: reserved)
+            }
+            for folder in [library, support] {
+                #expect(throws: LauncherError.unsafePath("install location")) {
+                    try GameRecordRules.checkLocation(folder, others: [], reserved: [], ownership: .adopted)
+                }
+            }
+            for folder in [paths.root, paths.games, paths.runtimes, paths.runtimes.appendingPathComponent("Wine"),
+                           game.deletingLastPathComponent(), game, game.appendingPathComponent("Data")] {
+                #expect(throws: LauncherError.unsafePath("install location")) {
+                    try GameRecordRules.checkLocation(folder, others: [sampleRecord(at: game)], reserved: reserved, ownership: .adopted)
+                }
+            }
+        }
+    }
+
+    @Test func adoptionProtectsReservedAnchors() throws {
+        let home = try TempDir()
+        // The home anchor exercises the same exception as a mounted app data root.
+        let game = home.url.appendingPathComponent("Prefixes/Test/drive_c/Game")
+        try GameRecordRules.$homeOverride.withValue(home.url) {
+            try GameRecordRules.checkLocation(game, others: [], reserved: [], ownership: .adopted)
+            try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .created)
+            #expect(throws: LauncherError.unsafePath("install location")) {
+                try GameRecordRules.checkLocation(game, others: [], reserved: [home.url], ownership: .adopted)
+            }
+        }
+    }
+
     @Test func reservedRootsRefused() throws {
         let temp = try TempDir()
         let support = temp.url.appendingPathComponent("Support")

@@ -12,6 +12,25 @@ import TestSupport
 @testable import GameLibrary
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct OperationRunnerTests {
+    @Test func standaloneRunnerRefusesAdoptedGameInApplicationSupport() async throws {
+        let home = try TempDir(), records = try TempDir(), cdn = MockCDN()
+        let store = GameRecordStore(directory: records.url)
+        let plan = try bridgePlan()
+        bridgeServe(cdn, plan)
+        var record = try bridgeRecord(home.url.appendingPathComponent("Library/Application Support/Yaagl/Game"))
+        record.ownership = .adopted
+        try await bridgeSave(record, store: store)
+        await GameRecordRules.$homeOverride.withValue(home.url) {
+            await #expect(throws: LauncherError.unsafePath("install location")) {
+                _ = try await bridgeCollect(await bridgeRunner(store, cdn).start("genshin", record: record,
+                    plan: plan, kind: .update, target: bridgeBuild("new"), approved: true,
+                    managedPaths: Set(plan.files.map(\.path))))
+            }
+        }
+        #expect(cdn.requestLog.isEmpty)
+        #expect(try await store.load("genshin") == record)
+    }
+
     @Test func missingInstallVolumeHasPathFreeTypedFailure() throws {
         let root = URL(fileURLWithPath: "/Volumes/MacGacha-absent-\(UUID())/Game")
         do {
