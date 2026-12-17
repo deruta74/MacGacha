@@ -20,6 +20,13 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 class CatalogPublicationTests(unittest.TestCase):
+    def test_bundle_ids_cannot_overlap_wine_profiles(self):
+        for slot in range(2, 9):
+            candidate = copy.deepcopy(self.catalog)
+            candidate["manifest"]["bundles"][0]["id"] = f"profile{slot}-dxmt-v1"
+            with self.assertRaisesRegex(ValueError, "Wine profile"):
+                module.validate(candidate, self.baseline)
+
     def test_surround_abi_scopes_cannot_cross_wine_versions(self):
         for identity, wrong_profile in [
             ("surround-audio-wine-11.22-1", "d3dmetal-wine11.20mg1.0-gptk4.0b3"),

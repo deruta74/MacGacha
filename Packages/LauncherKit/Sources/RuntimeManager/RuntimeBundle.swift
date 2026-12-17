@@ -24,6 +24,11 @@ public struct RuntimeBundle: Codable, Sendable, Identifiable, Equatable {
 
     public init(id: SafeIdentifier, displayName: String, summary: String? = nil, backend: RuntimeBackend,
         components: [SafeIdentifier], environment: [String: String] = [:]) throws {
+        // These path segments identify numbered Wine profiles on case-insensitive volumes.
+        let name = id.rawValue.lowercased()
+        guard !(2...8).contains(where: { name.hasPrefix("profile\($0)-") }) else {
+            throw LauncherError.io("Runtime bundle ID conflicts with a Wine profile")
+        }
         try validateRuntimeText(displayName, field: "bundle name")
         if let summary { try validateRuntimeText(summary, field: "bundle summary") }
         guard !components.isEmpty, components.count <= 16, Set(components).count == components.count,
