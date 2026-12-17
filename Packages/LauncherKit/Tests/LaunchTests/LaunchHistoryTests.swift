@@ -161,6 +161,17 @@ import GameLibrary
         #expect(LaunchFailureReason.classify(LauncherError.io("secret path and stderr")) == .unknown)
         #expect(LaunchFailureReason.classify(LauncherError.processSpawnFailed(errno: 1)) == .process)
     }
+    @Test func comparisonIgnoresProfileButKeepsRetryableSettings() throws {
+        let old = try configuration()
+        var settings = old.settings
+        settings.profileSlot = 2
+        let switched = try configuration(settings: settings)
+        #expect(LaunchComparison(previous: old, current: switched).changes.isEmpty)
+        settings.retina.toggle()
+        let changed = try configuration(settings: settings)
+        #expect(LaunchComparison(previous: old, current: changed).changes == [.settings])
+    }
+
     @Test func comparisonSeparatesBackendRuntimeAndGameChanges() throws {
         let old = try configuration()
         var settings = old.settings; settings.backend = .dxmt
@@ -186,9 +197,11 @@ import GameLibrary
         let restarted = f.manager()
         #expect(try await restarted.successfulLaunches()[f.game.id] == baseline)
         let prior = baseline.configuration
+        var switchedProfile = prior.settings
+        switchedProfile.profileSlot = 2
         let earlyAttempt = LaunchConfiguration(gameBuild: prior.gameBuild, gameBuildID: prior.gameBuildID, bundleID: prior.bundleID,
             runtimeProfileID: prior.runtimeProfileID, runtimeDigest: prior.runtimeDigest, componentIDs: prior.componentIDs,
-            compatibilityComponentIDs: prior.compatibilityComponentIDs, recipeVersion: prior.recipeVersion, settings: prior.settings)
+            compatibilityComponentIDs: prior.compatibilityComponentIDs, recipeVersion: prior.recipeVersion, settings: switchedProfile)
         let earlyFailure = await restarted.diagnose(game: f.game.id, gameBuild: prior.gameBuild, gameBuildID: prior.gameBuildID,
             reason: .unknown, attempted: earlyAttempt)
         #expect(earlyFailure.comparison?.changes.isEmpty == true)

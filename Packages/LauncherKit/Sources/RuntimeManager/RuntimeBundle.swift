@@ -24,6 +24,9 @@ public struct RuntimeBundle: Codable, Sendable, Identifiable, Equatable {
 
     public init(id: SafeIdentifier, displayName: String, summary: String? = nil, backend: RuntimeBackend,
         components: [SafeIdentifier], environment: [String: String] = [:]) throws {
+        guard Self.runtimeAfterProfile(in: id.rawValue) == nil else {
+            throw LauncherError.io("Runtime bundle ID conflicts with a Wine profile")
+        }
         try validateRuntimeText(displayName, field: "bundle name")
         if let summary { try validateRuntimeText(summary, field: "bundle summary") }
         guard !components.isEmpty, components.count <= 16, Set(components).count == components.count,
@@ -33,6 +36,17 @@ public struct RuntimeBundle: Codable, Sendable, Identifiable, Equatable {
             }) else { throw LauncherError.io("Invalid runtime bundle") }
         self.id = id; self.displayName = displayName; self.summary = summary; self.backend = backend
         self.components = components; self.environment = environment
+    }
+
+    /// Recognize newer profiles even when their slot number is too large for this client.
+    /// Match the namespace case-insensitively but keep the runtime ID intact for pin checks.
+    package static func runtimeAfterProfile(in suffix: String) -> String? {
+        guard let separator = suffix.firstIndex(of: "-") else { return nil }
+        let segment = suffix[..<separator].lowercased()
+        guard segment.hasPrefix("profile") else { return nil }
+        let digits = segment.dropFirst("profile".count)
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return String(suffix[suffix.index(after: separator)...])
     }
 
     private enum CodingKeys: CodingKey { case id, displayName, summary, backend, components, environment }

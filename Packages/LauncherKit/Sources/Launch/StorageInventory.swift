@@ -142,9 +142,13 @@ public struct StorageInventory: StorageServicing {
             }
             for prefix in editionPrefixes {
                 let suffix = String(prefix.components.last!.dropFirst(game.id.count + 1))
-                let selected = context.selectedRuntimeIDs.contains(suffix) || ["d3dmetal", "dxmt"].contains(suffix)
+                let profileRuntime = RuntimeBundle.runtimeAfterProfile(in: suffix)
+                // Storage must preserve profiles created by newer builds, even after a downgrade.
+                if profileRuntime != nil && record?.installed != nil { continue }
+                let runtime = profileRuntime ?? suffix
+                let selected = context.selectedRuntimeIDs.contains(runtime) || ["d3dmetal", "dxmt"].contains(runtime)
                 if journalsClear, !blockedGames.contains(game.id), record?.pending == nil, record?.uninstalling != true,
-                    (record?.installed == nil || (context.prefixSelectionKnown && !selected)), !context.pinnedRuntimeIDs.contains(suffix),
+                    (record?.installed == nil || (context.prefixSelectionKnown && !selected)), !context.pinnedRuntimeIDs.contains(runtime),
                     try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory,
                     let bytes = try sum(fs, [prefix]), let candidate = try candidate(.orphanedPrefix, targets: [prefix], bytes: bytes,
                         fs: fs, game: game.id) { candidates.append(candidate) }

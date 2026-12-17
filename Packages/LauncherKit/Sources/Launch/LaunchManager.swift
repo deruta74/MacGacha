@@ -293,7 +293,10 @@ public actor LaunchManager {
             guard let recipe else { throw LauncherError.io("Unknown launch game") }
             let paths = paths, journalFileOps = journalFileOps
             let (settings, globalSettings, riskRefused) = try await BlockingIO.run {
-                var settings = try previous?.settings ?? LaunchSettingsStore(paths: paths).load(game.id)
+                let saved = try LaunchSettingsStore(paths: paths).load(game.id)
+                var settings = previous?.settings ?? saved
+                // Retrying a graphics configuration must never switch accounts.
+                settings.profileSlot = saved.profileSlot
                 var global = try GlobalLaunchSettingsStore(paths: paths).load()
                 if let mode = previous?.gameModeEnabled { global.gameModeEnabled = mode }
                 let refused = GenshinFps.applies(to: game.id) && settings.unlockFPS && !global.genshinFpsRiskAcknowledged
@@ -301,6 +304,7 @@ public actor LaunchManager {
                 if refused { settings.unlockFPS = false }
                 return (settings, global, refused)
             }
+            let profile = try settings.requireProfile()
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
             if let matches = await inspectHostsFile(game.family), matches.totalCount > 0 {
                 hostsFileRedirects = matches
@@ -326,7 +330,8 @@ public actor LaunchManager {
             unverified = !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: selection.runtimeProfileID)
             event("Launch runtime selected", game: game.id, metadata: ["runtimeBundle": bundle.id.rawValue,
                 "buildVerification": unverified ? "unverified" : "verified"])
-            let prefix = try await prefixes.prefixURL(game: game.id, bundle: bundle)
+            let namespace = profile.prefixNamespace(for: game.id)
+            let prefix = try await prefixes.prefixURL(game: namespace, bundle: bundle)
             let supportsSurround = SurroundAudio.isSupported(on: operatingSystemVersion)
             if settings.surroundSound && !supportsSurround && SurroundAudio.applies(game: game.id, backend: settings.backend, bundleID: selection.runtimeProfileID) {
                 events.yield(.note(.surroundUnavailable))
@@ -442,7 +447,7 @@ public actor LaunchManager {
             context.session.sessionLogURL = context.log?.url
             try await persist(context.session)
             stage = .prepare; events.yield(.stage(stage)); note(context, "stage prepare")
-            let initialized = try await prefixes.createPrefix(game: game.id, bundle: bundle)
+            let initialized = try await prefixes.createPrefix(game: namespace, bundle: bundle)
             guard initialized.standardizedFileURL == prefix.standardizedFileURL else { throw LauncherError.io("Prefix changed during preparation") }
             let prepared = try await preparation.ensure(prefix: prefix, wineBinary: bundle.wineBinary, request: preview.preparation)
             if let frameRate = prepared.starRailFrameRate, frameRate == .missing || frameRate == .unreadable {

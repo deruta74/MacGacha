@@ -1182,6 +1182,10 @@ final class AppModel {
         }
     }
 
+    func showUnsupportedProfile() {
+        lastError = String(localized: "This Wine profile is unsupported. Choose another profile in the game menu before playing.")
+    }
+
     func show(_ error: any Error) {
         let error = launcherError(error)
         guard error != .cancelled else { return }

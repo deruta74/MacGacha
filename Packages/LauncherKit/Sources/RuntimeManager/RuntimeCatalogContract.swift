@@ -37,6 +37,10 @@ struct RuntimeCatalogContract: Sendable {
                 bundle.components.count == profile.components.count else {
                 throw catalogError("Unknown or incompatible bundle profile")
             }
+            // A remote ID like cn-dxmt-v1 would alias the CN edition's prefix.
+            guard bundle.id == profile.id || bundle.id.rawValue.hasPrefix(bundle.backend.rawValue + "-") else {
+                throw catalogError("Runtime bundle ID must start with its backend")
+            }
             for id in bundle.components {
                 guard let component = catalog.manifest.component(id: id),
                     profile.components.compactMap({ baseline.manifest.component(id: $0) })

@@ -8,6 +8,13 @@ import LauncherCore
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test(arguments: ["cn-profile2-dxmt-v1", "cn-dxmt-v1", "d3dmetal-wrong-backend"])
+    func remoteBundleIDsMustStartWithTheirBackend(id: String) throws {
+        let fixture = try CatalogFixture()
+        let catalog = try fixture.update(revision: 1, bundleID: id)
+        #expect(throws: LauncherError.self) { try RuntimeCatalogContract(fixture.baseline).validate(catalog) }
+    }
+
     @Test func newBaselineRecommendsBothMacGachaWineBundles() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let manifest = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
@@ -532,8 +539,8 @@ private final class CatalogFixture {
             consent: kind == .d3dmetal ? .appleGPTK : nil, rootPath: kind == .d3dmetal ? SafeRelativePath("wine") : nil,
             wineBinary: kind == .d3dmetal ? SafeRelativePath("bin/wine") : nil)
     }
-    func update(revision: UInt64) throws -> RuntimeCatalog {
-        let next = try RuntimeBundle(id: SafeIdentifier("dxmt-next"), displayName: "DXMT next", backend: .dxmt, components: baseline.bundles[0].components)
+    func update(revision: UInt64, bundleID: String = "dxmt-next") throws -> RuntimeCatalog {
+        let next = try RuntimeBundle(id: SafeIdentifier(bundleID), displayName: "DXMT next", backend: .dxmt, components: baseline.bundles[0].components)
         let manifest = try RuntimeManifest(components: baseline.components, bundles: [next, baseline.bundles[1]])
         return try RuntimeCatalog(revision: revision, manifest: manifest,
             bundleBindings: [RuntimeCatalogBundleBinding(bundleID: next.id, profileID: baseline.bundles[0].id),

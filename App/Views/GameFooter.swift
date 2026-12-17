@@ -810,6 +810,9 @@ struct GameMenu: View {
                     Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
                 if isInstalled {
+                    WineProfilePicker(gameID: game.id)
+                        .pickerStyle(.menu)
+                        .help(WineProfilePicker.explanation)
                     Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
                     if model.hasLaunchDetails(game.id) {
                         Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
@@ -1120,5 +1123,34 @@ private struct InfoCapsule: View {
         .launcherGlass(in: .capsule)
         .foregroundStyle(.white)
         .accessibilityElement(children: .ignore)
+    }
+}
+
+struct WineProfilePicker: View {
+    @Environment(AppModel.self) private var model
+    let gameID: String
+
+    static var explanation: String {
+        String(localized: "Each profile has separate Wine settings and game data within its Wine prefix. Some games may share a saved login across profiles.")
+    }
+
+    var body: some View {
+        Picker("Wine Profile", selection: Binding(
+            get: { model.launchSettings(for: gameID).profileSlot },
+            set: { slot in
+                var settings = model.launchSettings(for: gameID)
+                settings.profileSlot = slot
+                do { try model.saveLaunchSettings(settings, for: gameID) }
+                catch { model.show(error) }
+            }
+        )) {
+            let settings = model.launchSettings(for: gameID)
+            if settings.accountProfile == nil {
+                Text("Unsupported Profile").tag(settings.profileSlot).disabled(true)
+            }
+            ForEach(AccountProfile.allCases, id: \.self) { profile in
+                Text("Profile \(profile.rawValue)").tag(profile.rawValue)
+            }
+        }
     }
 }

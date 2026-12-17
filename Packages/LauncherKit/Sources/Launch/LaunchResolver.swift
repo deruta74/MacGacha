@@ -93,6 +93,7 @@ public enum LaunchResolver {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> ResolvedLaunch {
         guard Recipes.recipe(for: recipe.game) != nil else { throw LauncherError.io("Unknown launch game: \(recipe.game)") }
         try settings.validate(for: recipe.game)
+        let profile = try settings.requireProfile()
         for url in [installRoot, prefix, wineBinary] { try validateLocalURL(url) }
 
         let requiredComponents = requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: runtimeBundleID,
@@ -209,7 +210,7 @@ public enum LaunchResolver {
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },
                 wpfSoftwareRendering: definition?.family == .genshin,
                 gameData: definition.map {
-                    GameDataTransferRequest(gameID: $0.id, product: $0.unityLogProductName, installRoot: installRoot,
+                    GameDataTransferRequest(gameID: profile.prefixNamespace(for: $0.id), product: $0.unityLogProductName, installRoot: installRoot,
                         albumDataDirectory: $0.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil)
                 }),
             requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: display?.isFallback ?? false,
