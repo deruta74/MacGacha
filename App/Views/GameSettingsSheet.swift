@@ -16,7 +16,18 @@ struct GameSettingsSheet: View {
     @State private var confirmingPrefixReset = false
     @State private var confirmingGameDataCopy = false
     @State private var gameDataCopyResult: String?
-    @State private var hasOlderGameDataPrefix = false
+    private struct CopyCheck: Equatable {
+        let game: String
+        let slot: Int
+        let resetting: String?
+    }
+
+    private var copyCheck: CopyCheck {
+        CopyCheck(game: game.id, slot: settings.wrappedValue.profileSlot, resetting: model.prefixResetGame)
+    }
+
+    @State private var eligibleCopy: CopyCheck?
+    private var hasOlderGameDataPrefix: Bool { eligibleCopy == copyCheck }
     @State private var page = Page.graphics
 
     /// The sheet shows one page at a time. Audio appears only for games with a sound option.
@@ -259,6 +270,11 @@ struct GameSettingsSheet: View {
                         }
                     case .advanced:
                         Section {
+                            WineProfilePicker(gameID: game.id)
+                        } footer: {
+                            Text(WineProfilePicker.explanation).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Section {
                             Toggle("Compatibility patches", isOn: settings.compatibilityPatches)
                         } footer: {
                             Text(patchesFooter)
@@ -293,9 +309,12 @@ struct GameSettingsSheet: View {
             }
             .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
             // A reset removes prefixes, so the check repeats when a reservation ends.
-            .task(id: model.prefixResetGame) {
-                guard model.prefixResetGame == nil else { return }
-                hasOlderGameDataPrefix = await model.hasOlderGameDataPrefix(game.id)
+            .task(id: copyCheck) {
+                let check = copyCheck
+                eligibleCopy = nil
+                guard check.resetting == nil, await model.hasOlderGameDataPrefix(check.game),
+                    !Task.isCancelled, check == copyCheck else { return }
+                eligibleCopy = check
             }
             .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset) {
                 Button("Reset", role: .destructive) {

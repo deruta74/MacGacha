@@ -22,8 +22,8 @@ import TestSupport
         try fs.writeAtomically(keep, to: registry)
 
         let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
-        #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 0)
-        #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 0)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
 
         for name in own { #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(name)/\(marker)")) == nil) }
         for name in untouched { #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(name)/\(marker)")) == .regularFile) }
@@ -35,7 +35,7 @@ import TestSupport
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
         let log = EventLog(directory: paths.logs)
         let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector(), log: log)
-        #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 0)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 0)
         for name in ["petit-planet-dxmt", "petit-planet-d3dmetal", "petit-planet-dxmt-wine-12", "petit-planet-cn-dxmt"] {
             try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
         }
@@ -45,7 +45,7 @@ import TestSupport
         let cnMarker = try SafeRelativePath("Prefixes/petit-planet-cn-dxmt/\(GameDataTransfer.markerName)")
         try fs.writeAtomically(Data("marker".utf8), to: cnMarker)
 
-        #expect(try await resetter.requestGameDataCopy(game: "petit-planet") == 2)
+        #expect(try await resetter.requestGameDataCopy(game: "petit-planet", profile: .primary) == 2)
         #expect(try fs.itemType(at: cnMarker) == .regularFile)
 
         await log.flush()
@@ -61,7 +61,7 @@ import TestSupport
     @Test func prefixCountReadsWithoutRemovingMarkersOrTakingTheSession() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
         let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
-        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet") == 0)
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet", profile: .primary) == 0)
         for name in ["petit-planet-dxmt", "petit-planet-d3dmetal-wine-12", "petit-planet-cn-dxmt", "genshin-dxmt"] {
             try fs.writeAtomically(Data("registry".utf8), to: SafeRelativePath("Prefixes/\(name)/user.reg"))
         }
@@ -71,8 +71,8 @@ import TestSupport
         let lock = try InstallLock(fs: fs, path: SafeRelativePath("Games/petit-planet/.session.lock"))
         defer { withExtendedLifetime(lock) {} }
 
-        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet") == 2)
-        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet-cn") == 1)
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet", profile: .primary) == 2)
+        #expect(try await resetter.gameDataPrefixCount(game: "petit-planet-cn", profile: .primary) == 1)
         #expect(try fs.itemType(at: marker) == .regularFile)
     }
 
@@ -88,7 +88,7 @@ import TestSupport
         defer { withExtendedLifetime(lock) {} }
 
         await #expect(throws: LauncherError.self) {
-            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet")
+            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet", profile: .primary)
         }
         #expect(try fs.itemType(at: marker) == .regularFile)
     }
@@ -100,7 +100,7 @@ import TestSupport
         try fs.writeAtomically(bytes, to: child)
 
         await #expect(throws: LauncherError.self) {
-            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet")
+            try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).requestGameDataCopy(game: "petit-planet", profile: .primary)
         }
         #expect(try fs.readFile(at: child, maxBytes: 100) == bytes)
     }
@@ -222,9 +222,8 @@ private struct ResetIdleInspector: ProcessInspector {
 extension WinePrefixResetTests {
     @Test func manualCopyOnlyTouchesSelectedProfile() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
-        var settings = LaunchSettings.defaults(for: "genshin")
-        settings.accountProfile = .second
-        try LaunchSettingsStore(paths: paths).save(settings, for: "genshin")
+        // The picker has switched to slot two while the durable preference is still slot one.
+        try LaunchSettingsStore(paths: paths).save(.defaults(for: "genshin"), for: "genshin")
         let selected = ["genshin-profile2-dxmt", "genshin-profile2-d3dmetal"]
         let others = ["genshin-dxmt", "genshin-profile3-dxmt", "genshin-cn-profile2-dxmt"]
         for name in selected + others {
@@ -233,8 +232,8 @@ extension WinePrefixResetTests {
             }
         }
         let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
-        #expect(try await resetter.gameDataPrefixCount(game: "genshin") == 2)
-        #expect(try await resetter.requestGameDataCopy(game: "genshin") == 1)
+        #expect(try await resetter.gameDataPrefixCount(game: "genshin", profile: .second) == 2)
+        #expect(try await resetter.requestGameDataCopy(game: "genshin", profile: .second) == 1)
         for name in selected + others {
             let marker = try SafeRelativePath("Prefixes/\(name)/\(GameDataTransfer.markerName)")
             #expect(try fs.itemType(at: marker) == (others.contains(name) ? .regularFile : nil))

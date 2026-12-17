@@ -60,7 +60,15 @@ public enum AccountProfile: Int, Codable, CaseIterable, Sendable {
 }
 
 public struct LaunchSettings: Codable, Equatable, Sendable {
-    public var accountProfile: AccountProfile = .primary
+    // Preserve newer slot numbers across unrelated edits. Only known slots can form paths.
+    public var profileSlot = AccountProfile.primary.rawValue
+    public var accountProfile: AccountProfile? { AccountProfile(rawValue: profileSlot) }
+
+    public func requireProfile() throws -> AccountProfile {
+        guard let accountProfile else { throw LauncherError.io("Unsupported Wine profile") }
+        return accountProfile
+    }
+
     public var backend: RuntimeBackend
     public var retina: Bool
     public var frameLimit: Int?
@@ -108,7 +116,10 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         compatibilityPatches = try c.decodeIfPresent(Bool.self, forKey: .compatibilityPatches) ?? defaults.compatibilityPatches
         display = try c.decodeIfPresent(DisplayChoice.self, forKey: .display)
         surroundSound = try c.decodeIfPresent(Bool.self, forKey: .surroundSound) ?? false
-        accountProfile = try c.decodeIfPresent(AccountProfile.self, forKey: .accountProfile) ?? .primary
+        if c.contains(.accountProfile) {
+            // Reserve zero for malformed selections so they cannot silently launch slot one.
+            profileSlot = (try? c.decode(Int.self, forKey: .accountProfile)) ?? 0
+        }
         metalHUD = try c.decodeIfPresent(Bool.self, forKey: .metalHUD) ?? false
         // Unknown HUD names in hand-edited files do not discard unrelated settings.
         metalHUDContents = MetalHUDContents(rawValue: try c.decodeIfPresent(String.self, forKey: .metalHUDContents) ?? "") ?? defaults.metalHUDContents
@@ -133,7 +144,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         try c.encode(directX12, forKey: .directX12); try c.encode(compatibilityPatches, forKey: .compatibilityPatches)
         try c.encodeIfPresent(display, forKey: .display)
         try c.encode(surroundSound, forKey: .surroundSound)
-        try c.encode(accountProfile, forKey: .accountProfile)
+        try c.encode(profileSlot, forKey: .accountProfile)
         try c.encode(metalHUD, forKey: .metalHUD)
         try c.encode(metalHUDContents, forKey: .metalHUDContents)
         try c.encode(metalHUDElements, forKey: .metalHUDElements)

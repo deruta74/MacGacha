@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import GameLibrary
+import Launch
 import LauncherCore
 
 /// Confirmation presentation belongs to the settings view. The action rechecks
@@ -82,15 +83,17 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func requestGameDataCopy(_ id: String) async throws -> Bool {
-        try await withPrefixReservation(id) {
-            try await prefixResetter.requestGameDataCopy(game: id) > 0
+        let profile = try launchSettings(for: id).requireProfile()
+        return try await withPrefixReservation(id) {
+            try await prefixResetter.requestGameDataCopy(game: id, profile: profile) > 0
         }
     }
 
-    /// The current prefix counts as one of the edition's prefixes, so copying needs at least two.
+    /// The current prefix counts as one of the profile's prefixes, so copying needs at least two.
     /// A game that has not created its current prefix yet copies on first Play without a request.
     func hasOlderGameDataPrefix(_ id: String) async -> Bool {
-        ((try? await prefixResetter.gameDataPrefixCount(game: id)) ?? 0) > 1
+        guard let profile = launchSettings(for: id).accountProfile else { return false }
+        return ((try? await prefixResetter.gameDataPrefixCount(game: id, profile: profile)) ?? 0) > 1
     }
 
     private func withPrefixReservation<Result>(_ id: String, _ operation: @MainActor () async throws -> Result) async throws -> Result {

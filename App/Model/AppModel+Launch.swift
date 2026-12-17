@@ -202,6 +202,7 @@ import RuntimeManager
             canPlayAlongsideGameOperation(id),
             let game = GameDefinition.all.first(where: { $0.id == id }) else { return }
         if case .recoveryNeeded = launchStates[id] { return }
+        guard launchSettings(for: id).accountProfile != nil else { showUnsupportedProfile(for: id); return }
         let preDownload = gameOperation.flatMap { $0.id == id && $0.isPreDownload ? $0 : nil }
         let otherDownload = gameOperation.flatMap { $0.id != id && $0.permitsOtherGamePlay && !globalLaunchSettings.downloadWhilePlaying ? $0 : nil }
         let automaticSandbox = gameOperation.flatMap { $0.automaticSandboxVersion != nil ? $0 : nil }

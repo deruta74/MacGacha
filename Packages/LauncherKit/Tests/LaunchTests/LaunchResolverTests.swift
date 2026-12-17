@@ -302,7 +302,15 @@ func windows11ProfileIsScopedAndIndependentOfPatches(game: String, backend: Runt
 
 @Test func gameDataTransferUsesSelectedAccount() throws {
     var settings = LaunchSettings.defaults(for: "starrail")
-    settings.accountProfile = .second
+    settings.profileSlot = 2
     let launch = try resolve("starrail", settings: settings)
     #expect(launch.preparation.gameData?.gameID == "starrail-profile2")
+}
+
+@Test func unknownProfileCannotResolveToAnotherAccount() throws {
+    var settings = LaunchSettings.defaults(for: "starrail")
+    settings.profileSlot = 9
+    #expect(throws: LauncherError.self) { try resolve("starrail", settings: settings) }
+    settings.profileSlot = 1
+    #expect(try resolve("starrail", settings: settings).preparation.gameData?.gameID == "starrail")
 }

@@ -161,16 +161,22 @@ import TestSupport
     @Test func legacyAndInvalidSlots() throws {
         let decoder = JSONDecoder()
         let legacy = try decoder.decode(LaunchSettings.self, from: Data("{}".utf8))
-        #expect(legacy.accountProfile.prefixNamespace(for: "genshin") == "genshin")
-        #expect(throws: DecodingError.self) {
-            try decoder.decode(LaunchSettings.self, from: Data(#"{"accountProfile":9}"#.utf8))
+        #expect(legacy.accountProfile?.prefixNamespace(for: "genshin") == "genshin")
+        let future = try decoder.decode(LaunchSettings.self, from: Data(#"{"accountProfile":9,"retina":true}"#.utf8))
+        #expect(future.retina && future.accountProfile == nil)
+        #expect(throws: LauncherError.self) { try future.requireProfile() }
+        let saved = try decoder.decode(LaunchSettings.self, from: JSONEncoder().encode(future))
+        #expect(saved.profileSlot == 9)
+        for invalid in ["null", "false", "-1", "0", "1.5"] {
+            let data = Data("{\"accountProfile\":\(invalid)}".utf8)
+            #expect(try decoder.decode(LaunchSettings.self, from: data).accountProfile == nil)
         }
     }
 
     @Test(arguments: AccountProfile.allCases)
     func roundTripAndTransferIsolation(profile: AccountProfile) throws {
         var settings = LaunchSettings.defaults(for: "genshin-cn")
-        settings.accountProfile = profile
+        settings.profileSlot = profile.rawValue
         let data = try JSONEncoder().encode(settings)
         let saved = try JSONDecoder().decode(LaunchSettings.self, from: data)
         #expect(saved.accountProfile == profile)
