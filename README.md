@@ -60,7 +60,6 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 ## Features
 
 - **Five games, official servers.** Install, update, verify and repair Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd (five Global servers and Mainland China) and Petit Planet from HoYoverse's servers, with voice packs, pre-download and smaller patch updates where the game offers them. Mainland China editions are in beta. Petit Planet launches are unverified.
-- **Account profiles.** In the game menu, choose **Account for Next Launch** before pressing Play. Account 1 uses the existing Wine prefix. Sign in once in each additional slot (2–8) and check the in-game account before playing. Each slot uses extra disk space for separate Wine settings. Game files and any login data stored there remain shared. Sessions can expire. Reset Wine Prefix affects all slots for that edition.
 - **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it and puts everything back when it closes. macOS Game Mode is on by default for full-screen play. Runtimes update in the background and roll back in one click.
 - **Downloads on your terms.** Pause and resume, a speed limit, **Install After Current** to line up several games, **Install Later**, an update queue with quiet night downloads, and optional downloads while you play.
 - **Per-game settings.** Frame limit, display, Metal HUD, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.
