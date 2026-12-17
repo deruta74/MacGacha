@@ -1171,9 +1171,8 @@ final class AppModel {
         }
     }
 
-    func showUnsupportedProfile(for id: String) {
+    func showUnsupportedProfile() {
         lastError = String(localized: "This Wine profile is unsupported. Choose another profile in the game menu before playing.")
-        if launchedHidden { revealLauncher(selecting: id) }
     }
 
     func show(_ error: any Error) {

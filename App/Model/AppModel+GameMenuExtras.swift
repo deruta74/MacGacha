@@ -130,5 +130,7 @@ struct DockGame: Identifiable, Equatable {
     func playFromDock(_ id: String) {
         guard canPlayFromDock(id) else { return }
         play(id)
+        // Like shortcut Play, a refused Dock launch must surface its error even without a window.
+        if !liveLaunchGames.contains(id) { revealLauncher(selecting: id) }
     }
 }

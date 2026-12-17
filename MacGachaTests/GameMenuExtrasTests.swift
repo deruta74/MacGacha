@@ -110,6 +110,27 @@ import Launch
         #expect(running.items.contains { $0.state == .on && $0.title == model.dockRunningGame?.name })
     }
 
+    @Test func dockPlayRevealsUnsupportedProfileEvenWhenNotLaunchedHidden() async throws {
+        var reveals = 0
+        let fixture = try MenuExtrasFixture(notificationReveal: { reveals += 1 }), model = fixture.model
+        defer { fixture.remove() }
+        await model.start()
+        let game = try #require(GameDefinition.find("genshin"))
+        model.setGameRecord(game.id, fixture.record(game: game, root: fixture.paths.games))
+        model.setGameState(game.id, GameState(status: .installed(tag: "1")))
+        model.debugLaunchRuntimesReady = true
+        var settings = model.launchSettings(for: game.id)
+        settings.profileSlot = 9
+        model.launchSettingsCache[game.id] = settings
+        #expect(!model.launchedHidden && model.canPlayFromDock(game.id))
+        model.dismissError()
+        model.playFromDock(game.id)
+        #expect(reveals == 1)
+        #expect(model.notificationSelection?.gameID == game.id)
+        #expect(model.lastError != nil)
+        #expect(model.launchSlotOwner == nil && model.launchTasks[game.id] == nil)
+    }
+
     @Test func dockActionEntersSameImmediatePlayReservation() async throws {
         let fixture = try MenuExtrasFixture(), model = fixture.model
         defer { fixture.remove() }
@@ -281,11 +302,11 @@ import Launch
 @MainActor private struct MenuExtrasFixture {
     let paths: AppPaths
     let model: AppModel
-    init(resetter: (any WinePrefixResetting)? = nil) throws {
+    init(resetter: (any WinePrefixResetting)? = nil, notificationReveal: @escaping @MainActor () -> Void = {}) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Menu-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         paths = AppPaths(root: root)
-        model = AppModel(paths: paths, manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: nil, locale: Locale(identifier: "en_US"), prefixResetter: resetter)
+        model = AppModel(paths: paths, manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: nil, locale: Locale(identifier: "en_US"), notificationReveal: notificationReveal, prefixResetter: resetter)
     }
     func record(game: GameDefinition, root: URL) -> GameRecord {
         GameRecord(installPath: root, ownership: .created, executable: try! SafeRelativePath(game.executableName),
