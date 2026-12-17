@@ -9,6 +9,38 @@ import DownloadEngine
 @testable import Launch
 
 struct StorageInventoryTests {
+    @Test(arguments: ["genshin", "genshin-cn"])
+    func installedProfilesSurviveCleanupAndRuntimeChanges(game: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = AppPaths(root: root), fs = try ContainedFileSystem(root: root)
+        let service = StorageInventory(paths: paths)
+        let context = StorageContext(region: .global, selectedRuntimeIDs: ["d3dmetal-current"],
+            pinnedRuntimeIDs: ["dxmt-pinned"])
+        for slot in 2...8 {
+            for runtime in ["d3dmetal-current", "dxmt-previous", "dxmt-pinned"] {
+                try fs.createDirectory(at: SafeRelativePath("Prefixes/\(game)-profile\(slot)-\(runtime)"))
+            }
+        }
+        let before = try await service.refresh(context).candidates.filter { $0.kind == .orphanedPrefix }
+        #expect(before.count == 14)
+        #expect(before.allSatisfy { $0.gameID == game && $0.prefixIdentity?.hasSuffix("dxmt-pinned") == false })
+        let stale = try #require(before.first { $0.prefixIdentity == "profile2-dxmt-previous" })
+
+        try fs.createDirectory(at: SafeRelativePath("install"))
+        let install = try #require(try fs.pinDirectoryIfPresent(at: SafeRelativePath("install")))
+        let record = GameRecord(installPath: root.appendingPathComponent("install"), ownership: .created,
+            executable: try SafeRelativePath("game.exe"),
+            installed: InstalledBuild(tag: "1", buildID: "1", categories: [], voices: []),
+            installIdentity: try install.rootIdentity())
+        try await GameRecordStore(directory: paths.games).save(record, for: game)
+        let after = try await service.refresh(context)
+        #expect(after.candidates.allSatisfy { $0.kind != .orphanedPrefix })
+        await #expect(throws: (any Error).self) { try await service.cleanUp(stale, context: context) }
+        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/\(game)-profile2-dxmt-previous")) == .directory)
+    }
+
     @Test func everyEditionIsListedAndOnlyOrphanPrefixesCanBeCleaned() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

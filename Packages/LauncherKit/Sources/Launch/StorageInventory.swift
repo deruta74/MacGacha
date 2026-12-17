@@ -141,10 +141,17 @@ public struct StorageInventory: StorageServicing {
                 prefixSize = .unavailable
             }
             for prefix in editionPrefixes {
-                let suffix = String(prefix.components.last!.dropFirst(game.id.count + 1))
-                let selected = context.selectedRuntimeIDs.contains(suffix) || ["d3dmetal", "dxmt"].contains(suffix)
+                let name = prefix.components.last!
+                let profile = AccountProfile.allCases.first {
+                    $0 != .primary && name.hasPrefix($0.prefixNamespace(for: game.id) + "-")
+                } ?? .primary
+                // An inactive slot can hold its only saved state in a previous runtime's prefix.
+                if profile != .primary && record?.installed != nil { continue }
+                let namespace = profile.prefixNamespace(for: game.id)
+                let runtime = String(name.dropFirst(namespace.count + 1))
+                let selected = context.selectedRuntimeIDs.contains(runtime) || ["d3dmetal", "dxmt"].contains(runtime)
                 if journalsClear, !blockedGames.contains(game.id), record?.pending == nil, record?.uninstalling != true,
-                    (record?.installed == nil || (context.prefixSelectionKnown && !selected)), !context.pinnedRuntimeIDs.contains(suffix),
+                    (record?.installed == nil || (context.prefixSelectionKnown && !selected)), !context.pinnedRuntimeIDs.contains(runtime),
                     try fs.itemType(at: prefix, allowingLeafSymlink: true) == .directory,
                     let bytes = try sum(fs, [prefix]), let candidate = try candidate(.orphanedPrefix, targets: [prefix], bytes: bytes,
                         fs: fs, game: game.id) { candidates.append(candidate) }
