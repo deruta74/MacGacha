@@ -255,7 +255,7 @@ func rejectsExcessiveRuntimeSizes(field: String, value: Int64) throws {
     #expect(throws: (any Error).self) { try JSONDecoder().decode(RuntimeManifest.self, from: data) }
 }
 
-@Test(arguments: ["profile2-dxmt-v1", "Profile8-d3dmetal"])
+@Test(arguments: ["profile2-dxmt-v1", "Profile8-d3dmetal", "profile9-dxmt-v1", "PROFILE123-dxmt-v1"])
 func bundleIDsCannotOverlapWineProfiles(name: String) throws {
     let id = try SafeIdentifier(name)
     let component = try SafeIdentifier("wine")

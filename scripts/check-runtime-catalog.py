@@ -73,8 +73,8 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
     require(manifest["schemaVersion"] == 3, "Unsupported manifest schema")
     components = indexed(manifest["components"], "id")
     bundles = indexed(manifest["bundles"], "id")
-    for identity in bundles:
-        require(not re.match(r"profile[2-8]-", identity, re.IGNORECASE), "Bundle ID conflicts with a Wine profile")
+    for identity, bundle in bundles.items():
+        require(identity.startswith(bundle["backend"] + "-"), "Bundle ID must start with its backend")
     require(len(components) <= 256 and len(bundles) <= 64, "Catalog count exceeds limit")
     bindings = indexed(catalog["bundleBindings"], "bundleID")
     helpers = indexed(catalog["helperBindings"], "componentID")

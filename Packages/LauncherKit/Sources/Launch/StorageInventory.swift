@@ -141,14 +141,11 @@ public struct StorageInventory: StorageServicing {
                 prefixSize = .unavailable
             }
             for prefix in editionPrefixes {
-                let name = prefix.components.last!
-                let profile = AccountProfile.allCases.first {
-                    $0 != .primary && name.hasPrefix($0.prefixNamespace(for: game.id) + "-")
-                } ?? .primary
-                // An inactive slot can hold its only saved state in a previous runtime's prefix.
-                if profile != .primary && record?.installed != nil { continue }
-                let namespace = profile.prefixNamespace(for: game.id)
-                let runtime = String(name.dropFirst(namespace.count + 1))
+                let suffix = String(prefix.components.last!.dropFirst(game.id.count + 1))
+                let profileRuntime = RuntimeBundle.runtimeAfterProfile(in: suffix)
+                // Storage must preserve profiles created by newer builds, even after a downgrade.
+                if profileRuntime != nil && record?.installed != nil { continue }
+                let runtime = profileRuntime ?? suffix
                 let selected = context.selectedRuntimeIDs.contains(runtime) || ["d3dmetal", "dxmt"].contains(runtime)
                 if journalsClear, !blockedGames.contains(game.id), record?.pending == nil, record?.uninstalling != true,
                     (record?.installed == nil || (context.prefixSelectionKnown && !selected)), !context.pinnedRuntimeIDs.contains(runtime),
