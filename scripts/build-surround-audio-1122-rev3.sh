@@ -13,17 +13,19 @@ runtime_lock="$runtime_inputs/source-runtime-11.22.lock.json"
 verification_pin="$inputs/SHA256SUMS"
 cache=${SURROUND_AUDIO_CACHE_DIR:-"$repo_root/.build/surround-audio/sources"}
 fail() { printf 'surround-audio: %s\n' "$*" >&2; exit 1; }
-[[ $# -ge 1 ]] || fail 'usage: build-surround-audio-1122-rev3.sh OUTPUT [--fetch-only|--offline] [--verify]'
+[[ $# -ge 1 ]] || fail 'usage: build-surround-audio-1122-rev3.sh OUTPUT [--fetch-only|--offline] [--verify|--qualification]'
 output=$1; shift
-mode=build; verify=0
+mode=build; verify=0; qualification=0
 for option in "$@"; do
     case "$option" in
         --fetch-only|--offline) [[ "$mode" == build ]] || fail 'conflicting modes'; mode=$option ;;
+        --qualification) [[ "$qualification" == 0 ]] || fail 'duplicate --qualification'; qualification=1 ;;
         --verify) [[ "$verify" == 0 ]] || fail 'duplicate --verify'; verify=1 ;;
         *) fail "unknown option: $option" ;;
     esac
 done
 [[ "$mode" != --fetch-only || "$verify" == 0 ]] || fail '--verify requires build'
+[[ "$qualification" == 0 || ( "$verify" == 0 && "$mode" != --fetch-only ) ]] || fail 'qualification is a local build only'
 if [[ "$verify" == 1 && ! -r "$verification_pin" ]]; then
     fail "--verify needs the release's external SHA256SUMS at $verification_pin (the ZIP's root SHA256SUMS only pins the module)"
 fi
@@ -78,6 +80,16 @@ shutil.move(str(source), str(work / 'wine-11.22'))
 SOURCE
 /usr/bin/patch --batch --fuzz=0 -d "$work/wine-11.22" -p1 < "$inputs/winecoreaudio-surround.patch" > "$output/audit/patch.log"
 (
+    module_flags=
+    if [[ "$qualification" == 1 ]]; then
+        module_flags=-DMACGACHA_SURROUND_QUALIFICATION
+        driver="$work/wine-11.22/dlls/winecoreaudio.drv"
+        cp "$inputs/qualification-reader.h" "$driver/"
+        sed -i '' '/Insert qualification reader/c\
+#include "qualification-reader.h"
+' "$driver/macgacha-av.m"
+        sed -i '' '/^UNIX_LIBS/s/$/ -framework OSLog/' "$work/wine-11.22/dlls/winecoreaudio.drv/Makefile.in"
+    fi
     cd "$work/build"
     # crypt32 is PE-only: its native arm64 host compiler is NOT suitable here.
     # The pinned D3DMetal fixture loads x86_64-unix/winecoreaudio.so via Rosetta.
@@ -103,7 +115,7 @@ SOURCE
     # its msync object and enforce warnings as errors on the audio build.
     make -j"${SURROUND_JOBS:-4}" tools/widl/widl > "$output/audit/tools.log" 2>&1
     make CFLAGS="$CFLAGS -Wno-deprecated-declarations" dlls/ntdll/unix/msync.o >> "$output/audit/tools.log" 2>&1
-    make -j"${SURROUND_JOBS:-4}" CFLAGS="$CFLAGS -Werror" dlls/winecoreaudio.drv/winecoreaudio.so > "$output/audit/build.log" 2>&1
+    make -j"${SURROUND_JOBS:-4}" CFLAGS="$CFLAGS -Werror $module_flags" dlls/winecoreaudio.drv/winecoreaudio.so > "$output/audit/build.log" 2>&1
 )
 
 module="$work/build/dlls/winecoreaudio.drv/winecoreaudio.so"
@@ -119,6 +131,11 @@ cp "$module" "$target"
 /usr/bin/otool -L "$target" > "$output/audit/dependencies.txt"
 if /usr/bin/grep -E '/opt/homebrew/|/usr/local/|macgacha-surround\.' "$output/audit/dependencies.txt"; then
     fail 'non-system/build-path dependency in module'
+fi
+# Qualification builds never produce a distributable ZIP.
+if [[ "$qualification" == 1 ]]; then
+    python3 -I "$repo_root/scripts/check-surround-audio-1122-rev3.py" "$output" --qualification
+    exit 0
 fi
 cp "$work/wine-11.22/COPYING.LIB" "$output/COPYING.LIB"
 cp "$inputs/NOTICE.md" "$output/NOTICE.md"

@@ -48,11 +48,14 @@ GetBufferSize remains the rev2 client capacity. The producer retains the
 original PCM until the synchronizer reaches its PTS. A 256-entry ledger
 accounts for gaps and partial packets. Position is written minus all
 unplayed frames, in bytes for the shared clock. Padding includes unsent
-and scheduled PCM. To allow continuous refill on long-latency outputs,
-reserve two periods and two packets of client room. Lead beyond the
-remaining capacity belongs to a separate downstream queue in the ring's
-65,536-frame reserve (extended to one second above 65,536 Hz for the beta). Submitted frames within that excess interval are
-credited back to the writer. Clients smaller than two packets also use
+and scheduled PCM outside the device queue. The virtual device accepts
+the portion of each scheduled PCM interval before now plus the current
+lead. Only that portion earns downstream credit. Silence and timestamp
+gaps earn none. Advertised capacity does not predict the client's refill
+target. The fake client maintains 20 ms of padding in a 100 ms buffer
+with a 220 ms lead and checks uninterrupted 5 ms packet timestamps.
+The ring reserves 65,536 downstream frames (one second above 65,536 Hz
+for the beta). Clients smaller than two packets also use
 this reserve to accumulate partial writes without starving the producer. Thus written minus played equals client
 padding plus downstream frames during playback. Credited frames remain
 available for replay after a flush. A HAL lead above one second or 65,536 frames
@@ -60,7 +63,9 @@ selects rev2. Fallback issues no further credit. Each rev2 pull retires existing
 credits first, so pending writes remain valid and padding cannot jump up.
 
 On Stop the producer retires presentation through the paused playhead
-before clearing the ledger. An automatic flush caps retirement at the
+before clearing the ledger. Stop releases the ring lock and waits for
+the producer to acknowledge its generation after pause and flush.
+No AVFoundation call runs under the acknowledgment mutex. An automatic flush caps retirement at the
 earliest AVSampleBufferAudioRendererFlushTimeKey, even if processing
 was delayed. A missing timestamp conservatively retains all pending PCM. Reset clears
 the stopped ring and clock. Route changes, automatic flushes and output
@@ -76,7 +81,11 @@ handoff and Control Center Off, Fixed and Head Tracked options.
 Only shared virtual 7.1 with exact `MACGACHA_SURROUND=system` reads these
 controls. The per-game beta sets `MACGACHA_SURROUND_LOW_LATENCY=1`.
 The background default is the safe HAL lead above. The foreground default
-is the smaller of 150 ms and that lead. Explicit
+is the smaller of 150 ms and that lead when Game Mode is enabled.
+With Game Mode off the resolver leaves the beta inactive unless a manual
+override exists. A background-only override sets
+`MACGACHA_SURROUND_SAFE_FOCUSED=1` to keep the foreground automatic
+lead safe. There is no full-screen check. Explicit
 `MACGACHA_SURROUND_LEAD_FOCUSED_MS` (60–500) and
 `MACGACHA_SURROUND_LEAD_UNFOCUSED_MS` (60–1000) replace their respective
 defaults. Only canonical decimal integers are accepted. A short lead can
@@ -95,13 +104,21 @@ by pausing, accounting and rescheduling retained PCM with a gap.
 
 ### Diagnostic feedback
 
-Only an explicit `MACGACHA_SURROUND_ADAPTIVE=1` starts diagnostics.
+Release builds omit the log reader and adaptive policy. The checker
+rejects OSLog linkage, diagnostic symbols and gate strings in the module.
+For local qualification only, run
+`scripts/build-surround-audio-1122-rev3.sh OUTPUT --offline --qualification`
+from the checkout. This adds `qualification-reader.h`, defines
+`MACGACHA_SURROUND_QUALIFICATION` and emits a module without a ZIP.
+Only an explicit `MACGACHA_SURROUND_ADAPTIVE=1` in system mode starts diagnostics.
 It supersedes the fixed beta and starts at safe lead. The launcher never
 forwards inherited diagnostic flags. A utility thread reuses a process-only
 OSLogStore, advancing its date position and filtering com.apple.coremedia.
 It waits 750 ms between reads, backing off to two seconds on stable or
 absent feedback. Only the worst queue state crosses to the producer.
-No messages are copied to the game log. Three seconds at or above 50 ms
+The detached reader owns a reference to independent feedback state.
+Teardown signals cancellation and releases the producer reference without
+waiting for a query. No messages are copied to the game log. Three seconds at or above 50 ms
 permits a 10 ms decrease down to 60 ms. Below 30 ms, a discard, resync
 or absent feedback restores safe lead and holds for ten seconds.
 
@@ -138,10 +155,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 302,919 | `575d1f7cdf7e9e4fbad5ab585f8769a4e7ed23b0f8f1d4398d85924f710ebbe0` |
-| `x86_64-unix/winecoreaudio.so` | 133,632 | `783e7c951585752cb1c534370c7a6ac8f432c61afbb78b05a61d05c67dbafe96` |
+| `surround-audio-wine-11.22-3.zip` | 301,964 | `ce4b531c691bb27a9f76678d807ad6edda93007a668787ba7922531296f98fe0` |
+| `x86_64-unix/winecoreaudio.so` | 133,536 | `116220e07fed992ba67e79123e046cae538d62c75c4509647d5f21f9428cda07` |
 
-The ZIP expands to 1,142,905 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,145,798 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
@@ -154,8 +171,10 @@ lease/retry, stream-only gain and latency without opening devices.
 Only explicit Debug qualification with `-MacGachaDebugDraftComponents`
 (or `includeDraftComponents: true` in package tests)
 loads the pinned descriptor from `draftComponents`. Ordinary dependencies
-and Release exclude it. Move it into the released list when the catalog includes it.
-The package probe uses the bundled descriptor, installs in a temporary
+and Release exclude it. A previously selected local draft falls back to a
+compatible published recommendation without changing unrelated pins.
+Move it into the released list when the catalog includes it.
+The package probe uses the rev 3 fixture directly, installs in a temporary
 root, checks and loads the resulting module bytes, then removes the
 component. Real hardware and games are not exercised by these checks.
 

@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -446,6 +447,7 @@ static int mg_av_push(void *handle, const float *pcm, unsigned frames, int64_t p
 static OSStatus fake_start(AudioUnit unit) { return fail_standby ? kAudioUnitErr_FailedInitialization : fake_init(unit); }
 #define AudioOutputUnitStart fake_start
 #define MACGACHA_FAKE_AV
+#define MACGACHA_SURROUND_QUALIFICATION
 
 #include "macgacha-av.h"
 static int focused, focus_reads;
@@ -1172,6 +1174,83 @@ static void pcm_and_companded_gains(void)
     }
 }
 
+/* Cooperating producer waits until Stop has published the request. The
+ * synchronizer advances independently while the caller waits for the ACK. */
+struct delayed_tick { struct coreaudio_stream *s; int64_t advance; };
+static void *finish_stop(void *context)
+{
+    struct delayed_tick *tick = context;
+    BOOL playing;
+    do
+    {
+        os_unfair_lock_lock(&tick->s->lock);
+        playing = tick->s->playing;
+        os_unfair_lock_unlock(&tick->s->lock);
+        if (playing) sched_yield();
+    } while (playing);
+    fake_time += tick->advance;
+    assert(ca_system_tick(tick->s));
+    return NULL;
+}
+
+static void stop_and_check(struct coreaudio_stream *s, int64_t advance, uint64_t position)
+{
+    struct stop_params stop = {(uintptr_t)s, E_FAIL};
+    struct delayed_tick tick = {s, advance};
+    int previous = flushes;
+    pthread_t worker;
+    assert(!pthread_create(&worker, NULL, finish_stop, &tick));
+    assert(!unix_stop(&stop) && stop.result == S_OK);
+    assert(ca_played(s) == position && flushes == previous + 1 && !s->system->running);
+    assert(!pthread_join(worker, NULL));
+    fake_time += 48000;
+    assert(ca_system_tick(s) && ca_played(s) == position);
+}
+
+static void partial_client(void)
+{
+    WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
+    unsigned channels = 0;
+    stream_handle handle = 0;
+    struct create_stream_params init = {.device = MACGACHA_SURROUND_ENDPOINT "headphones",
+        .flow = eRender, .share = AUDCLNT_SHAREMODE_SHARED, .fmt = &fmt.Format,
+        .duration = 1000000, .period = 100000, .channel_count = &channels, .stream = &handle};
+    setenv("MACGACHA_SURROUND", "system", 1);
+    current_device = 1;
+    speaker_latency = 10560 - 2400 - 32 - 128 - 96;
+    fake_system = TRUE;
+    fake_time = pushes = 0;
+    macgacha_surround_mix_format(&fmt, 2);
+    assert(!unix_create_stream(&init) && init.result == S_OK);
+    struct coreaudio_stream *s = handle_get_stream(handle);
+    struct start_params start = {(uintptr_t)s, E_FAIL};
+    assert(unix_client_size(s) == 4800 && s->period_frames == 480);
+    assert(!unix_start(&start) && start.result == S_OK);
+    for (unsigned ms = 0; ms <= 2000; ms++)
+    {
+        fake_time = ms * 48;
+        fake_now += 1000000;
+        if (!(ms % 10))
+        {
+            unsigned padding = unix_client_padding(s);
+            assert(padding <= 960);
+            if (padding < 960) unix_queue_pcm(s, 960 - padding);
+        }
+        assert(ca_system_tick(s) && s->system->lead == 10560 && s->system->quantum == 240);
+        assert(last_pts == 10560 + (pushes - 1) * 240);
+        assert(ca_played(s) == (ms > 220 ? (ms - 220) * 48 : 0));
+        assert(s->written_frames == ca_played(s) + s->downstream + unix_client_padding(s));
+    }
+    stop_and_check(s, 0, ca_played(s));
+    ca_system_close(s);
+    release_ring(s);
+    free(s->fmt);
+    free(s);
+    speaker_latency = 108;
+    fake_system = FALSE;
+    puts("PASS: continuous two-period refill at 220 ms lead and synchronous Stop");
+}
+
 static void small_client(void)
 {
     WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
@@ -1188,7 +1267,6 @@ static void small_client(void)
     assert(!unix_create_stream(&init) && init.result == S_OK);
     struct coreaudio_stream *s = handle_get_stream(handle);
     struct start_params start = {(uintptr_t)s, E_FAIL};
-    struct stop_params stop = {(uintptr_t)s, E_FAIL};
     struct reset_params reset = {(uintptr_t)s, E_FAIL};
     assert(unix_client_size(s) == 128);
     assert(!unix_start(&start) && start.result == S_OK);
@@ -1196,7 +1274,7 @@ static void small_client(void)
     assert(ca_system_tick(s) && !pushes && !unix_client_padding(s));
     unix_queue_pcm(s, 128);
     assert(ca_system_tick(s) && pushes == 1 && s->system->submitted == 240);
-    assert(!unix_stop(&stop) && stop.result == S_OK);
+    stop_and_check(s, 0, ca_played(s));
     assert(!unix_reset(&reset) && reset.result == S_OK);
     assert(!unix_start(&start) && start.result == S_OK);
     unix_queue_pcm(s, 128);
@@ -1252,6 +1330,12 @@ static void latency_policy(void)
     assert(ca_target(&a, 0, FALSE) == 11520);
     assert(ca_target(&a, 1, TRUE) == 11520);
     assert(ca_target(&a, 2000000001ULL, TRUE) == 6000);
+    a.safe_focused = TRUE;
+    assert(ca_target(&a, 3000000000ULL, TRUE) == 6000);
+    a.focus_ms = 0;
+    assert(ca_target(&a, 3000000000ULL, TRUE) == a.safe);
+    a.safe_focused = FALSE;
+    a.focus_ms = 125;
     a.safe = 3000;
     assert(ca_target(&a, 3000000000ULL, TRUE) == 6000);
     a.focus_ms = 0;
@@ -1305,7 +1389,7 @@ static void system_playback(BOOL stalled)
     assert(!memcmp(first_frame, ordered, sizeof(ordered)));
     assert(unix_client_padding(s) == 4800 && !ca_played(s));
     fake_time = first_pts + 100;
-    assert(ca_system_tick(s) && ca_played(s) == 100 && unix_client_padding(s) == 4700);
+    assert(ca_system_tick(s) && ca_played(s) == 100 && unix_client_padding(s) == 4560);
     /* Producer processes the notification 30 ms after the first lost frame. */
     first_flushed = fake_time;
     fake_time += 1440;
@@ -1316,7 +1400,7 @@ static void system_playback(BOOL stalled)
     assert(ca_system_tick(s) && last_pts == fake_time + first_pts + 480);
     speaker_latency = 108;
     fake_changed = 1;
-    assert(ca_system_tick(s) && flushes && ca_played(s) == 100 && unix_client_padding(s) == 4700);
+    assert(ca_system_tick(s) && flushes && ca_played(s) == 100 && unix_client_padding(s) == 4560);
     assert(last_pts == fake_time + s->system->lead);
     int before_disconnect = pushes;
     current_device = kAudioObjectUnknown;
@@ -1326,7 +1410,7 @@ static void system_playback(BOOL stalled)
     assert(ca_system_tick(s) && ca_played(s) == 100);
     /* Bluetooth has 160 ms latency at 96 kHz, client 48 kHz. */
     assert(s->system->lead == 2400 + (15360 + 32 + 1024 + 96) / 2);
-    assert(unix_client_size(s) == 4800 && s->system->transport);
+    assert(unix_client_size(s) == 4800 && s->system->lead);
     assert(last_pts == fake_time + s->system->lead);
     set_muted(s, TRUE);
     ((float *)s->local_buffer)[(s->lcl_offs_frames + s->system->submitted) * 8] = 1;
@@ -1370,22 +1454,16 @@ static void system_playback(BOOL stalled)
     }
     else assert(!focus_reads);
     assert(!fake_muted && ca_played(s) > 30000 && s->held_frames > 4800);
-    assert(s->held_frames == 4800 + s->downstream && s->downstream <= s->system->transport);
+    assert(s->held_frames == 4800 + s->downstream && s->downstream <= s->system->lead);
     current_device = 1;
-    assert(ca_system_tick(s) && last_pts == fake_time + first_pts && !s->system->transport);
-    struct stop_params stop = {(uintptr_t)s, E_FAIL};
+    assert(ca_system_tick(s) && last_pts == fake_time + first_pts && s->system->lead == first_pts);
     struct reset_params reset = {(uintptr_t)s, E_FAIL};
     assert(!unix_reset(&reset) && reset.result == AUDCLNT_E_NOT_STOPPED);
-    fake_time = last_pts + 120;
     uint64_t stopped = ca_played(s) + 120;
-    int previous = flushes;
-    assert(!unix_stop(&stop) && stop.result == S_OK && flushes == previous);
-    assert(ca_system_tick(s) && ca_played(s) == stopped && flushes == previous + 1);
-    fake_time += 48000;
-    assert(ca_system_tick(s) && ca_played(s) == stopped);
+    stop_and_check(s, last_pts + 120 - fake_time, stopped);
     assert(!unix_start(&start) && start.result == S_OK && ca_system_tick(s));
     assert(ca_played(s) == stopped);
-    assert(!unix_stop(&stop) && stop.result == S_OK);
+    stop_and_check(s, 0, ca_played(s));
     assert(!unix_reset(&reset) && reset.result == S_OK);
     assert(ca_system_tick(s));
     assert(!ca_played(s) && !unix_client_padding(s) && !s->downstream && !s->system->submitted);
@@ -1427,6 +1505,7 @@ static void system_playback(BOOL stalled)
 
 int main(void)
 {
+    unsetenv("MACGACHA_SURROUND_SAFE_FOCUSED");
     unsetenv("MACGACHA_SURROUND_ADAPTIVE");
     unsetenv("MACGACHA_SURROUND_LOW_LATENCY");
     padding_before_start_and_drain();
@@ -1440,6 +1519,7 @@ int main(void)
     retry_budget_resets_on_device_change();
     mixer_render_lease();
     unix_volume_is_stream_only();
+    partial_client();
     small_client();
     latency_policy();
     system_playback(FALSE);

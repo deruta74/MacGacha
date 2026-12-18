@@ -6,7 +6,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 @@ -1,6 +1,7 @@
  UNIXLIB   = winecoreaudio.so
 -UNIX_LIBS = $(COREAUDIO_LIBS)
-+UNIX_LIBS = $(COREAUDIO_LIBS) -framework AVFoundation -framework CoreMedia -framework Foundation -framework AppKit -framework OSLog
++UNIX_LIBS = $(COREAUDIO_LIBS) -framework AVFoundation -framework CoreMedia -framework Foundation -framework AppKit
  
  SOURCES = \
  	coreaudio.c \
@@ -974,7 +974,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          hr = AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,44 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_AV_H
@@ -983,6 +983,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#include <stdlib.h>
 +#include <string.h>
 +
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +enum mg_feedback { MG_NONE, MG_HIGH, MG_STEADY, MG_LOW, MG_MISSING, MG_DISABLED };
 +
 +static inline int mg_classify(const char *message)
@@ -1001,9 +1002,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return seconds < .03 ? MG_LOW : seconds >= .05 ? MG_HIGH : MG_STEADY;
 +}
 +
++#endif
++
 +#ifndef MACGACHA_FAKE_AV
 +int mg_av_focused(void);
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +int mg_av_feedback(void *handle);
++#endif
 +
 +void *mg_av_create(unsigned rate);
 +void mg_av_destroy(void *handle);
@@ -1016,7 +1021,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.m
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,179 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#if 0
@@ -1026,9 +1031,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#import <AVFoundation/AVFoundation.h>
 +#import <CoreMedia/CoreMedia.h>
 +#import <AppKit/NSRunningApplication.h>
-+#import <OSLog/OSLog.h>
-+#include <pthread.h>
-+#include <unistd.h>
 +#import "macgacha-av.h"
 +
 +/* Wine's Objective-C sources use manual reference counting. The notification
@@ -1052,8 +1054,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    MacGachaWine1122RouteSignal *signal;
 +    id observers[2];
 +    int rate;
-+    pthread_t reader;
-+    int attempted, started, quit, feedback;
++#ifdef MACGACHA_SURROUND_QUALIFICATION
++    struct mg_reader *reader;
++#endif
 +};
 +
 +int mg_av_focused(void)
@@ -1063,83 +1066,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    @autoreleasepool { return NSRunningApplication.currentApplication.active; }
 +}
 +
-+/* Diagnostic only. Never enumerate logs on the producer. A slow poll
-+ * disqualifies this source for feedback even if local CPU cost is low. */
-+static void *mg_av_read_logs(void *handle)
-+{
-+    struct mg_av *av = handle;
-+    uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-+    uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-+    unsigned stable = 0;
-+
-+    pthread_setname_np("MacGacha audio diagnostics");
-+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-+    @autoreleasepool
-+    {
-+        OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier error:NULL];
-+        NSPredicate *predicate = [NSPredicate predicateWithFormat:@"subsystem == %@", @"com.apple.coremedia"];
-+        NSTimeInterval since = [NSDate timeIntervalSinceReferenceDate];
-+        while (!__atomic_load_n(&av->quit, __ATOMIC_ACQUIRE))
-+        @autoreleasepool
-+        {
-+            NSTimeInterval until = [NSDate timeIntervalSinceReferenceDate];
-+            NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:since];
-+            uint64_t poll = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), now, cost;
-+            OSLogEnumerator *entries = [store entriesEnumeratorWithOptions:0 position:[store positionWithDate:date]
-+                                                                 predicate:predicate error:NULL];
-+            int result = MG_NONE;
-+            unsigned i;
-+            BOOL slow;
-+            for (OSLogEntry *entry in entries)
-+            {
-+                NSTimeInterval timestamp = entry.date.timeIntervalSinceReferenceDate;
-+                int event;
-+                if (timestamp < since || timestamp >= until) continue;
-+                event = mg_classify(entry.composedMessage.UTF8String);
-+                if (event > result) result = event;
-+                if (result == MG_LOW || __atomic_load_n(&av->quit, __ATOMIC_ACQUIRE) ||
-+                    clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - poll > 1000000000ULL) break;
-+            }
-+            since = until;
-+            now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-+            cost = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu;
-+            slow = !entries || now - poll > 1000000000ULL || cost > 250000000;
-+            if (slow || now - start >= 60000000000ULL)
-+            {
-+                fprintf(stderr, "macgacha-surround: feedback=%s poll-ms=%.1f thread-cpu-ms/min=%.2f\n",
-+                        slow ? "disabled" : "active", (now - poll) / 1e6,
-+                        (double)cost * 60000 / (now - start + 1));
-+                start = now;
-+                cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-+            }
-+            if (slow)
-+            {
-+                __atomic_store_n(&av->feedback, MG_DISABLED, __ATOMIC_RELEASE);
-+                break;
-+            }
-+            if (result == MG_NONE) result = MG_MISSING;
-+            __atomic_fetch_max(&av->feedback, result, __ATOMIC_RELEASE);
-+            stable = result == MG_STEADY || result == MG_MISSING ? stable + 1 : 0;
-+            for (i = 0; i < (stable >= 5 ? 40 : 15); i++)
-+            {
-+                if (__atomic_load_n(&av->quit, __ATOMIC_ACQUIRE)) break;
-+                usleep(50000);
-+            }
-+        }
-+    }
-+    return NULL;
-+}
-+
-+int mg_av_feedback(void *handle)
-+{
-+    struct mg_av *av = handle;
-+    if (!av->attempted)
-+    {
-+        av->attempted = 1;
-+        av->started = !pthread_create(&av->reader, NULL, mg_av_read_logs, av);
-+    }
-+    return __atomic_exchange_n(&av->feedback, MG_NONE, __ATOMIC_ACQ_REL);
-+}
++#ifdef MACGACHA_SURROUND_QUALIFICATION
++/* Insert qualification reader here. */
++#endif
 +
 +int64_t mg_av_pause(void *handle)
 +{
@@ -1163,11 +1092,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +    struct mg_av *av = handle;
 +    if (!av) return;
-+    if (av->started)
++#ifdef MACGACHA_SURROUND_QUALIFICATION
++    if (av->reader)
 +    {
-+        __atomic_store_n(&av->quit, 1, __ATOMIC_RELEASE);
-+        pthread_join(av->reader, NULL);
++        __atomic_store_n(&av->reader->quit, 1, __ATOMIC_RELEASE);
++        mg_reader_release(av->reader);
 +    }
++#endif
 +    @autoreleasepool
 +    {
 +        for (unsigned i = 0; i < 2; i++)
@@ -1272,7 +1203,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +}
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-buffer.h
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,228 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_BUFFER_H
@@ -1349,17 +1280,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct stop_params *params = args;
 +    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 +
++    uint64_t generation = 0;
++
 +    os_unfair_lock_lock(&stream->lock);
 +
 +    if(!stream->playing)
 +        params->result = S_FALSE;
 +    else{
-+        if (stream->system) stream->system->generation++;
++        if (stream->system) stream->system->stop_generation = ++stream->system->generation;
 +        stream->playing = FALSE;
 +        params->result = S_OK;
 +    }
 +
++    if (stream->system) generation = stream->system->stop_generation;
 +    os_unfair_lock_unlock(&stream->lock);
++    if (generation) ca_wait_stopped(stream->system, generation);
 +
 +    return STATUS_SUCCESS;
 +}
@@ -2892,7 +2827,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-system.h
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,501 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_SYSTEM_H
@@ -2911,14 +2846,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    void *av;
 +    pthread_t worker;
 +    int quit, active;
++    pthread_mutex_t ack_lock;
++    pthread_cond_t ack_cond;
++    uint64_t acknowledged, stop_generation;
 +    /* Wine publishes generation/reset under the ring lock. All other
 +     * scheduling state belongs exclusively to the producer. */
 +    uint64_t generation, reset, seen, epoch, checked;
-+    BOOL running, blocked, partial, invalid, low, adaptive, focused, observed;
++    BOOL running, blocked, partial, invalid, low, safe_focused, focused, observed;
++#ifdef MACGACHA_SURROUND_QUALIFICATION
++    BOOL adaptive;
++    uint64_t healthy, hold;
++#endif
 +    UINT32 safe, focus_ms, background_ms;
-+    uint64_t focus_at, engage, step_at, healthy, hold;
++    uint64_t focus_at, engage, step_at;
 +    AudioDeviceID device;
-+    UINT32 rate, quantum, lead, transport, submitted, first, count, route_failures;
++    UINT32 rate, quantum, lead, submitted, first, count, route_failures;
 +    int64_t next, last_time;
 +    uint64_t advanced_at, blocked_at, partial_at;
 +    struct ca_packet packets[MG_PACKETS];
@@ -2970,7 +2912,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +static UINT32 ca_target(struct ca_system *a, uint64_t now, BOOL focused)
 +{
-+    UINT32 foreground = a->focus_ms ? ca_ms(a, a->focus_ms) : min(a->safe, ca_ms(a, 150));
++    UINT32 foreground = a->focus_ms ? ca_ms(a, a->focus_ms) :
++        a->safe_focused ? a->safe : min(a->safe, ca_ms(a, 150));
 +    UINT32 background = a->background_ms ? ca_ms(a, a->background_ms) : a->safe;
 +    if (a->focused != focused)
 +    {
@@ -2985,6 +2928,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return foreground;
 +}
 +
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +static UINT32 ca_adapt(struct ca_system *a, int feedback, uint64_t now)
 +{
 +    UINT32 step = ca_ms(a, 10), floor_frames = min(a->safe, ca_ms(a, 60));
@@ -3002,6 +2946,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return a->lead > floor_frames + step ? a->lead - step : floor_frames;
 +}
 +
++#endif
++
 +static BOOL ca_system_route(struct coreaudio_stream *s, AudioDeviceID device)
 +{
 +    struct ca_system *a = s->system;
@@ -3018,9 +2964,10 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return TRUE;
 +}
 +
-+/* Only the synchronizer retires PCM. Excess lead is a bounded downstream
-+ * device queue. Credit that portion to the writer without advancing the
-+ * audio clock. Never revoke a credit on Stop, flush or route changes. */
++/* The client feeds a virtual device at now + lead. Credit only actual
++ * scheduled PCM before that boundary, never gaps or unsent frames.
++ * The synchronizer alone retires frames at now. Capacity is not a
++ * prediction of how much padding a client intends to maintain. */
 +static void ca_system_account(struct coreaudio_stream *s, int64_t now, BOOL grant)
 +{
 +    struct ca_system *a = s->system;
@@ -3033,9 +2980,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        p->pts += played;
 +        p->frames -= played;
 +        retired += played;
-+        if (now + a->transport > p->pts)
-+            downstream += min(now + a->transport - p->pts, p->frames);
-+        if (p->pts >= now + a->transport) break;
++        if (now + a->lead > p->pts)
++            downstream += min(now + a->lead - p->pts, p->frames);
++        if (p->pts >= now + a->lead) break;
 +    }
 +    while (a->count && !a->packets[a->first].frames)
 +    {
@@ -3073,8 +3020,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +static void ca_select_lead(struct coreaudio_stream *s, uint64_t now, BOOL reanchor)
 +{
 +    struct ca_system *a = s->system;
-+    UINT32 target = a->safe, room;
-+    uint64_t refill = 2ULL * s->period_frames + 2 * a->quantum;
++    UINT32 target = a->safe;
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +    if (a->adaptive)
 +    {
 +        int feedback = mg_av_feedback(a->av);
@@ -3082,7 +3029,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        if (reanchor) a->healthy = 0;
 +        else target = ca_adapt(a, feedback, now);
 +    }
-+    else if (a->low)
++    else
++#endif
++    if (a->low)
 +    {
 +        if (now >= a->focus_at)
 +        {
@@ -3100,11 +3049,11 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    target = min(target, s->bufsize_frames - s->client_bufsize_frames);
 +    if (a->lead == target && !reanchor) return;
 +    if (a->running && (reanchor || target > a->lead)) ca_system_flush(s);
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +    if (a->adaptive && target != a->lead)
 +        fprintf(stderr, "macgacha-surround: adaptive lead-ms=%u\n", (unsigned)(1000 * target / a->rate));
++#endif
 +    a->lead = target;
-+    room = refill < s->client_bufsize_frames ? s->client_bufsize_frames - refill : 0;
-+    a->transport = a->lead > room ? a->lead - room : 0;
 +    os_unfair_lock_lock(&s->lock);
 +    s->system_latency = a->lead;
 +    os_unfair_lock_unlock(&s->lock);
@@ -3138,6 +3087,24 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return frames;
 +}
 +
++/* Neither side holds this mutex during HAL, AVFoundation or ring work.
++ * The generation predicate covers early wakeups and concurrent restart. */
++static void ca_acknowledge(struct ca_system *a, uint64_t generation)
++{
++    pthread_mutex_lock(&a->ack_lock);
++    a->acknowledged = generation;
++    pthread_cond_broadcast(&a->ack_cond);
++    pthread_mutex_unlock(&a->ack_lock);
++}
++
++static void ca_wait_stopped(struct ca_system *a, uint64_t generation)
++{
++    pthread_mutex_lock(&a->ack_lock);
++    while (a->acknowledged < generation)
++        pthread_cond_wait(&a->ack_cond, &a->ack_lock);
++    pthread_mutex_unlock(&a->ack_lock);
++}
++
 +static BOOL ca_system_tick(struct coreaudio_stream *s)
 +{
 +    struct ca_system *a = s->system;
@@ -3162,6 +3129,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        a->blocked = a->partial = FALSE;
 +        a->focused = a->observed = FALSE;
 +        a->focus_at = 0;
++        ca_acknowledge(a, generation);
 +        a->seen = generation;
 +        a->epoch = reset;
 +        a->device = kAudioObjectUnknown;
@@ -3275,7 +3243,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    os_unfair_lock_unlock(&s->lock);
 +    fprintf(stderr, "macgacha-surround: system renderer failed, rev2 output start=%d\n", (int)status);
 +    __atomic_store_n(&a->active, 0, __ATOMIC_RELEASE);
-+    /* A diagnostic log read can finish slowly. Let rev2 drain first. */
++    ca_acknowledge(a, UINT64_MAX);
 +    if (a->av) mg_av_destroy(a->av);
 +    a->av = NULL;
 +    return FALSE;
@@ -3309,12 +3277,23 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +    struct ca_system *a = calloc(1, sizeof(*a));
 +    if (!a) return FALSE;
++    if (pthread_mutex_init(&a->ack_lock, NULL)) { free(a); return FALSE; }
++    if (pthread_cond_init(&a->ack_cond, NULL))
++    {
++        pthread_mutex_destroy(&a->ack_lock);
++        free(a);
++        return FALSE;
++    }
 +    s->system = a;
 +    /* Only reached for an eligible exact system-mode stream. */
++    a->low = ca_exact_one(getenv("MACGACHA_SURROUND_LOW_LATENCY"));
++#ifdef MACGACHA_SURROUND_QUALIFICATION
 +    a->adaptive = ca_exact_one(getenv("MACGACHA_SURROUND_ADAPTIVE"));
-+    a->low = !a->adaptive && ca_exact_one(getenv("MACGACHA_SURROUND_LOW_LATENCY"));
++    if (a->adaptive) a->low = FALSE;
++#endif
 +    if (a->low)
 +    {
++        a->safe_focused = ca_exact_one(getenv("MACGACHA_SURROUND_SAFE_FOCUSED"));
 +        a->focus_ms = ca_decimal_ms(getenv("MACGACHA_SURROUND_LEAD_FOCUSED_MS"), 500);
 +        a->background_ms = ca_decimal_ms(getenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"), 1000);
 +    }
@@ -3327,6 +3306,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    if (!pthread_create(&a->worker, NULL, ca_system_worker, s))
 +#endif
 +        return TRUE;
++    pthread_cond_destroy(&a->ack_cond);
++    pthread_mutex_destroy(&a->ack_lock);
 +    free(a);
 +    s->system = NULL;
 +    s->system_latency = 0;
@@ -3342,6 +3323,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#else
 +    if (s->system->av) mg_av_destroy(s->system->av);
 +#endif
++    pthread_cond_destroy(&s->system->ack_cond);
++    pthread_mutex_destroy(&s->system->ack_lock);
 +    free(s->system);
 +    s->system = NULL;
 +}

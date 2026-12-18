@@ -50,8 +50,9 @@ def frozen_wine_files():
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit('usage: check-surround-audio-1122-rev3.py OUTPUT | --check-inputs')
+    qualification = len(sys.argv) == 3 and sys.argv[2] == '--qualification'
+    if len(sys.argv) != 2 and not qualification:
+        raise SystemExit('usage: check-surround-audio-1122-rev3.py OUTPUT [--qualification] | --check-inputs')
     wine_files = frozen_wine_files()
     if hashlib.sha256(BUILD_WINE.read_bytes()).hexdigest() != BUILD_WINE_SHA256:
         raise ValueError('Frozen build-wine.py checksum mismatch')
@@ -67,7 +68,7 @@ def main():
     for symbol in ('___wine_unix_call_funcs', '___wine_unix_call_wow64_funcs'):
         assert re.search(r'\b' + symbol + r'$', symbols, re.M), symbol
     dependencies = run('/usr/bin/otool', '-L', str(module)).splitlines()[1:]
-    for framework in ('AVFoundation', 'CoreMedia', 'AppKit', 'OSLog'):
+    for framework in ('AVFoundation', 'CoreMedia', 'AppKit'):
         assert any(f'/{framework}.framework/' in line for line in dependencies), framework
     for line in dependencies:
         library = line.strip().split(' (')[0]
@@ -77,8 +78,20 @@ def main():
     imported = re.findall(r'external _(\w+) \(from @rpath/ntdll.so\)', undefined)
     assert sorted(imported) == sorted(NTDLL_SYMBOLS), imported
     data = module.read_bytes()
+    markers = (b'OSLog', b'MACGACHA_SURROUND_ADAPTIVE', b'subaq_enqueueAQBufferIntoAudioQueue',
+               b'Resyncing AQ timeline', b'mg_av_feedback', b'mg_av_read_logs')
+    if qualification:
+        assert any('/OSLog.framework/' in line for line in dependencies)
+        assert all(marker in data for marker in markers[:3])
+        assert not list(root.glob('*.zip'))
+        print('PASS: qualification-only feedback module')
+        return
+    assert not any('/OSLog.framework/' in line for line in dependencies)
+    assert not any(marker in data for marker in markers), 'diagnostics in release module'
     with zipfile.ZipFile(root / 'surround-audio-wine-11.22-3.zip') as archive:
         assert archive.read('x86_64-unix/winecoreaudio.so') == data
+        assert not any(name.endswith('qualification-reader.h') for name in archive.namelist())
+        assert not any(b'OSLogStore' in archive.read(name) for name in archive.namelist() if name.endswith('.patch'))
         assert not any(p.endswith(('.dll', '.exe')) for p in archive.namelist())
         sources = wine_files + [BUILD_WINE, *(FROZEN_INPUTS / name for name in
             ('NOTICE.md', 'PATCHSUMS', 'winecoreaudio-surround.patch', 'test-follow.c'))]
