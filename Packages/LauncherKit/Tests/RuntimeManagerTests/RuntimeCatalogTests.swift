@@ -52,6 +52,34 @@ import TestSupport
         await #expect(throws: LauncherError.self) { try await strict.snapshot() }
     }
 
+    @Test func signedSurroundRevision3RequiresDigestForUnmarkedReceipts() async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let published = try CatalogFixture.makeComponent(kind: .surroundAudio, version: "wine-11.22-3")
+        let next = try RuntimeManifest(components: baseline.components + [published], bundles: baseline.bundles)
+        let bindings = RuntimeCatalog.bundled(next)
+        let catalog = RuntimeCatalog(revision: 1, manifest: next, bundleBindings: bindings.bundleBindings,
+            helperBindings: bindings.helperBindings, recommendedBundles: bindings.recommendedBundles,
+            recommendedHelpers: bindings.recommendedHelpers)
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: baseline, signatureVerifier: verifier)
+        let body = try JSONEncoder().encode(catalog)
+        let accepted = try await service.accept(metadata: body, signature: key.signature(for: body))
+        let manifest = accepted.catalog.manifest
+        let released = try #require(manifest.component(id: published.id))
+        #expect(!released.isLocalDraft)
+        let old = try bundleComponent(published, bytes: Data("early draft".utf8))
+        for digest in [nil, old.sha256, published.sha256] {
+            let receipt = try InstalledComponent(kind: .surroundAudio, version: published.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            let matches = digest == published.sha256
+            #expect(released.matchesInstallation(receipt) == matches)
+            #expect(manifest.installedComponentIDs(in: [receipt]).contains(published.id) == matches)
+        }
+    }
+
     @Test func installedDraftRequiresMatchingBytesAfterSignedPublication() async throws {
         let fixture = try BundleFixture()
         _ = try await fixture.manager.install(fixture.bundle)

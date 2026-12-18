@@ -114,8 +114,12 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
     }
 
     public func matchesInstallation(_ receipt: InstalledComponent) -> Bool {
-        receipt.kind == kind && receipt.version == version.rawValue &&
-            (!(isLocalDraft || receipt.isLocalDraft) || (sha256 != nil && receipt.archiveDigest == sha256))
+        guard receipt.kind == kind, receipt.version == version.rawValue else { return false }
+        // Early Surround revision 3 drafts were installed without a receipt marker.
+        guard isLocalDraft || receipt.isLocalDraft || id.rawValue == SurroundAudio.wine1122Revision3ComponentID else {
+            return true
+        }
+        return sha256 != nil && receipt.archiveDigest == sha256
     }
 
     public init(id: SafeIdentifier, kind: ComponentKind, version: SafeIdentifier, sourceMode: SourceMode,
