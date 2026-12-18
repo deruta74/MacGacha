@@ -166,6 +166,11 @@ public enum LaunchResolver {
         if surroundActive {
             let system = settings.surroundSystemSpatial && supportsSystemSpatial && runtimeBundleID == SurroundAudio.wine1122BundleID
             environment["MACGACHA_SURROUND"] = system ? "system" : "1"
+            if system && settings.surroundLowLatency {
+                environment["MACGACHA_SURROUND_LOW_LATENCY"] = "1"
+                environment["MACGACHA_SURROUND_LEAD_FOCUSED_MS"] = settings.surroundFocusedLeadMs.map(String.init)
+                environment["MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"] = settings.surroundUnfocusedLeadMs.map(String.init)
+            }
         }
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"

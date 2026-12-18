@@ -77,6 +77,20 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public var display: DisplayChoice?
     public var surroundSound: Bool
     public var surroundSystemSpatial: Bool
+    public var surroundLowLatency: Bool
+    public static let surroundFocusedLeadRange = 60...500
+    public static let surroundUnfocusedLeadRange = 60...1000
+    public var surroundFocusedLeadMs: Int? {
+        didSet { surroundFocusedLeadMs = Self.bound(surroundFocusedLeadMs, to: Self.surroundFocusedLeadRange) }
+    }
+    public var surroundUnfocusedLeadMs: Int? {
+        didSet { surroundUnfocusedLeadMs = Self.bound(surroundUnfocusedLeadMs, to: Self.surroundUnfocusedLeadRange) }
+    }
+
+    private static func bound(_ ms: Int?, to range: ClosedRange<Int>) -> Int? {
+        ms.map { min(range.upperBound, max(range.lowerBound, $0)) }
+    }
+
     public var metalHUD: Bool
     public var metalHUDContents: MetalHUDContents
     public var metalHUDElements: [MetalHUDElement]
@@ -86,13 +100,17 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public var unlockTarget: Int
 
     public init(backend: RuntimeBackend, retina: Bool, frameLimit: Int?, directX12: Bool, compatibilityPatches: Bool, display: DisplayChoice? = nil,
-        unlockFPS: Bool = false, unlockTarget: Int = 120, surroundSound: Bool = false, surroundSystemSpatial: Bool = false, metalHUD: Bool = false,
+        unlockFPS: Bool = false, unlockTarget: Int = 120, surroundSound: Bool = false, surroundSystemSpatial: Bool = false,
+        surroundLowLatency: Bool = false, surroundFocusedLeadMs: Int? = nil, surroundUnfocusedLeadMs: Int? = nil, metalHUD: Bool = false,
         metalHUDContents: MetalHUDContents = .standard, metalHUDElements: [MetalHUDElement] = [.fps, .frameinterval, .gputime],
         metalHUDPosition: MetalHUDPosition = .topRight, metalHUDSize: MetalHUDSize = .standard) {
         self.backend = backend; self.retina = retina; self.frameLimit = frameLimit
         self.directX12 = directX12; self.compatibilityPatches = compatibilityPatches; self.display = display
         self.unlockFPS = unlockFPS; self.unlockTarget = unlockTarget; self.surroundSound = surroundSound
         self.surroundSystemSpatial = surroundSystemSpatial
+        self.surroundLowLatency = surroundLowLatency
+        self.surroundFocusedLeadMs = Self.bound(surroundFocusedLeadMs, to: Self.surroundFocusedLeadRange)
+        self.surroundUnfocusedLeadMs = Self.bound(surroundUnfocusedLeadMs, to: Self.surroundUnfocusedLeadRange)
         self.metalHUD = metalHUD
         self.metalHUDContents = metalHUDContents; self.metalHUDElements = metalHUDElements
         self.metalHUDPosition = metalHUDPosition; self.metalHUDSize = metalHUDSize
@@ -103,7 +121,8 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
             directX12: GameDefinition.find(game)?.family == .zzz, compatibilityPatches: true)
     }
 
-    private enum CodingKeys: CodingKey { case accountProfile, backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, surroundSystemSpatial, metalHUD,
+    private enum CodingKeys: CodingKey { case accountProfile, backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, surroundSystemSpatial,
+        surroundLowLatency, surroundFocusedLeadMs, surroundUnfocusedLeadMs, metalHUD,
         metalHUDContents, metalHUDElements, metalHUDPosition, metalHUDSize }
     // The store supplies the game so absent fields get that game's defaults.
     // A standalone decoder uses the shared defaults (60 FPS, DirectX 12 off).
@@ -118,6 +137,9 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         compatibilityPatches = try c.decodeIfPresent(Bool.self, forKey: .compatibilityPatches) ?? defaults.compatibilityPatches
         display = try c.decodeIfPresent(DisplayChoice.self, forKey: .display)
         surroundSound = try c.decodeIfPresent(Bool.self, forKey: .surroundSound) ?? false
+        surroundLowLatency = try c.decodeIfPresent(Bool.self, forKey: .surroundLowLatency) ?? false
+        surroundFocusedLeadMs = Self.bound(try c.decodeIfPresent(Int.self, forKey: .surroundFocusedLeadMs), to: Self.surroundFocusedLeadRange)
+        surroundUnfocusedLeadMs = Self.bound(try c.decodeIfPresent(Int.self, forKey: .surroundUnfocusedLeadMs), to: Self.surroundUnfocusedLeadRange)
         surroundSystemSpatial = try c.decodeIfPresent(Bool.self, forKey: .surroundSystemSpatial) ?? false
         if c.contains(.accountProfile) {
             // Reserve zero for malformed selections so they cannot silently launch slot one.
@@ -147,6 +169,9 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         try c.encode(directX12, forKey: .directX12); try c.encode(compatibilityPatches, forKey: .compatibilityPatches)
         try c.encodeIfPresent(display, forKey: .display)
         try c.encode(surroundSound, forKey: .surroundSound)
+        try c.encode(surroundLowLatency, forKey: .surroundLowLatency)
+        try c.encode(surroundFocusedLeadMs, forKey: .surroundFocusedLeadMs)
+        try c.encode(surroundUnfocusedLeadMs, forKey: .surroundUnfocusedLeadMs)
         try c.encode(surroundSystemSpatial, forKey: .surroundSystemSpatial)
         try c.encode(profileSlot, forKey: .accountProfile)
         try c.encode(metalHUD, forKey: .metalHUD)

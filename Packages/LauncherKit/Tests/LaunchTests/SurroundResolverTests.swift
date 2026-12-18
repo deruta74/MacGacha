@@ -42,17 +42,29 @@ import RuntimeManager
         settings.compatibilityPatches = false
         settings.surroundSound = audio
         settings.surroundSystemSpatial = system
-        for capable in [false, true] {
-            for overlay in [false, true] {
-                let helper = GameModeRuntime(game: game, root: root, wineBinary: root.appendingPathComponent("wine"),
-                    wineserver: root.appendingPathComponent("wineserver"), gameModeEnabled: false,
-                    surroundModule: overlay ? SurroundAudio.modulePath.resolved(against: root) : nil)
-                let result = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: root, prefix: root,
-                    wineBinary: root.appendingPathComponent("wine"), proxyPort: 1, componentRoots: [.surroundAudio: root],
-                    baseEnvironment: ["MACGACHA_SURROUND": "system"], runtimeBundleID: SurroundAudio.wine1122BundleID,
-                    gameModeRuntime: helper, gameModeEnabled: false, supportsSystemSpatial: capable, operatingSystemVersion: macOS26)
-                let expected = audio && overlay ? (system && capable ? "system" : "1") : nil
-                #expect(result.environment["MACGACHA_SURROUND"] == expected)
+        for mode in 0...2 {
+            settings.surroundLowLatency = mode != 0
+            settings.surroundFocusedLeadMs = mode == 1 ? nil : 140
+            settings.surroundUnfocusedLeadMs = mode == 1 ? nil : 240
+            for capable in [false, true] {
+                for overlay in [false, true] {
+                    let helper = GameModeRuntime(game: game, root: root, wineBinary: root.appendingPathComponent("wine"),
+                        wineserver: root.appendingPathComponent("wineserver"), gameModeEnabled: false,
+                        surroundModule: overlay ? SurroundAudio.modulePath.resolved(against: root) : nil)
+                    let result = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: root, prefix: root,
+                        wineBinary: root.appendingPathComponent("wine"), proxyPort: 1, componentRoots: [.surroundAudio: root],
+                        baseEnvironment: ["MACGACHA_SURROUND": "system", "MACGACHA_SURROUND_ADAPTIVE": "1",
+                            "MACGACHA_SURROUND_LOW_LATENCY": "1", "MACGACHA_SURROUND_LEAD_FOCUSED_MS": "90",
+                            "MACGACHA_SURROUND_LEAD_UNFOCUSED_MS": "300"], runtimeBundleID: SurroundAudio.wine1122BundleID,
+                        gameModeRuntime: helper, gameModeEnabled: false, supportsSystemSpatial: capable, operatingSystemVersion: macOS26)
+                    let expected = audio && overlay ? (system && capable ? "system" : "1") : nil
+                    #expect(result.environment["MACGACHA_SURROUND"] == expected)
+                    let low = expected == "system" && mode != 0
+                    #expect(result.environment["MACGACHA_SURROUND_LOW_LATENCY"] == (low ? "1" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_LEAD_FOCUSED_MS"] == (low && mode == 2 ? "140" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"] == (low && mode == 2 ? "240" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_ADAPTIVE"] == nil)
+                }
             }
         }
     }
