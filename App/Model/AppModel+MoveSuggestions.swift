@@ -18,6 +18,14 @@ struct GameMoveSuggestion: Equatable, Identifiable, Sendable {
     var id: MoveSuggestionKey { key }
 }
 
+/// A move that finished, for the view to confirm once. A same-volume move is a
+/// single rename, so without it nothing on screen would show that it happened.
+struct GameMoveCompletion: Equatable, Identifiable {
+    let id = UUID()
+    let gameID: String
+    let folder: URL
+}
+
 enum MoveSuggestionResult: Equatable {
     case started, busy, playing, destinationExists, unavailable, stale
 }
