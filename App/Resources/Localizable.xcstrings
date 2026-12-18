@@ -1,6 +1,587 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Automatic: the headphones' own delay plus 50 ms" : {
+      "comment" : "Subtitle of the background audio delay switch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch: Verzögerung der Kopfhörer plus 50 ms"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automático: el retardo de los auriculares más 50 ms"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatique : délai propre au casque plus 50 ms"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatis: jeda headphone ditambah 50 ms"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動：ヘッドフォン自体の遅延＋50ミリ秒"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동: 헤드폰 자체 지연 시간 + 50ms"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automático: o atraso dos fones mais 50 ms"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически: задержка самих наушников плюс 50 мс"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัตโนมัติ: ความหน่วงของหูฟังบวก 50 มิลลิวินาที"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматично: затримка самих навушників плюс 50 мс"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động: độ trễ của tai nghe cộng 50 ms"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动：耳机自身延迟加 50 毫秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動：耳機本身延遲加 50 毫秒"
+          }
+        }
+      }
+    },
+    "In the background" : {
+      "comment" : "Audio delay while another app is active",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Hintergrund"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En segundo plano"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En arrière-plan"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di latar belakang"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンド"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em segundo plano"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В фоне"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ในเบื้องหลัง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У фоні"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi chạy nền"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景執行時"
+          }
+        }
+      }
+    },
+    "Lower latency (beta)" : {
+      "comment" : "Game settings switch for the macOS Spatial Audio path",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geringere Latenz (Beta)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menor latencia (beta)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latence réduite (bêta)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latensi lebih rendah (beta)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低遅延（ベータ）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지연 시간 줄이기(베타)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menor latência (beta)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пониженная задержка (бета)"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลดความหน่วง (เบต้า)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знижена затримка (бета)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giảm độ trễ (beta)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "降低延迟（测试版）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "降低延遲（測試版）"
+          }
+        }
+      }
+    },
+    "Use macOS Spatial Audio" : {
+      "comment" : "Game settings switch under Surround sound",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D-Audio von macOS verwenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el audio espacial de macOS"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser l’audio spatial de macOS"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan Audio Spasial macOS"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOSの空間オーディオを使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 공간 음향 사용"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o Áudio Espacial do macOS"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пространственное аудио macOS"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้เสียงรอบทิศทางของ macOS"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Просторове аудіо macOS"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng Âm thanh Không gian của macOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 macOS 空间音频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 macOS 空間音訊"
+          }
+        }
+      }
+    },
+    "Values differ between headphones. Tell us what works for yours" : {
+      "comment" : "Link to the GitHub latency report form",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Werte unterscheiden sich je nach Kopfhörer. Sag uns, was bei deinen funktioniert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los valores varían según los auriculares. Cuéntanos qué funciona con los tuyos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les valeurs varient selon le casque. Dites-nous ce qui fonctionne avec le vôtre"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nilai berbeda di setiap headphone. Beri tahu kami yang cocok untuk milik Anda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "値はヘッドフォンによって異なります。お使いのヘッドフォンで合う値を教えてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "값은 헤드폰마다 다릅니다. 사용 중인 헤드폰에 맞는 값을 알려 주십시오"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os valores variam conforme os fones. Conte para nós o que funciona com os seus"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значения зависят от наушников. Расскажите, что подошло вашим"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ค่าที่เหมาะสมแตกต่างกันในหูฟังแต่ละรุ่น บอกเราว่าค่าใดใช้ได้กับหูฟังของคุณ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Значення залежать від навушників. Розкажіть, що підійшло вашим"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giá trị khác nhau tùy tai nghe. Hãy cho chúng tôi biết giá trị phù hợp với tai nghe của bạn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不同耳机的数值各不相同。告诉我们哪个数值适合你的耳机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不同耳機的數值各不相同。告訴我們哪個數值適合你的耳機"
+          }
+        }
+      }
+    },
+    "While playing" : {
+      "comment" : "Audio delay while the game is the active app",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Spielen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mientras juegas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pendant le jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saat bermain"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレイ中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플레이 중"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enquanto joga"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Во время игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขณะเล่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під час гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi đang chơi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲時"
+          }
+        }
+      }
+    },
+    "While the game is in front, MacGacha keeps less sound queued. In full screen macOS turns on Game Mode, which shortens the AirPods delay. If the sound crackles or stops, raise the value." : {
+      "comment" : "Game settings footer for Lower latency (beta)",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solange das Spiel im Vordergrund ist, hält MacGacha weniger Ton in der Warteschlange. Im Vollbild aktiviert macOS den Spielmodus, der die Verzögerung der AirPods verkürzt. Wenn der Ton knackt oder aussetzt, erhöhe den Wert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mientras el juego está en primer plano, MacGacha mantiene menos sonido en cola. En pantalla completa, macOS activa el modo Juego, que acorta el retardo de los AirPods. Si el sonido chisporrotea o se corta, sube el valor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tant que le jeu est au premier plan, MacGacha garde moins de son en file d’attente. En plein écran, macOS active le mode Jeu, qui réduit le délai des AirPods. Si le son grésille ou s’arrête, augmentez la valeur."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selama game berada di depan, MacGacha menyimpan lebih sedikit suara dalam antrean. Dalam layar penuh, macOS mengaktifkan Mode Game yang memperpendek jeda AirPods. Jika suara berderak atau berhenti, naikkan nilainya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームが前面にある間、MacGachaはキューに入れるサウンドを減らします。フルスクリーンではmacOSがゲームモードをオンにし、AirPodsの遅延が短くなります。音割れや途切れがある場合は値を大きくしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임이 앞에 있는 동안 MacGacha는 대기열에 두는 소리를 줄입니다. 전체 화면에서는 macOS가 게임 모드를 켜서 AirPods 지연 시간이 짧아집니다. 소리가 지직거리거나 끊기면 값을 높이십시오."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enquanto o jogo está em primeiro plano, o MacGacha mantém menos som na fila. Em tela cheia, o macOS ativa o Modo de Jogo, que encurta o atraso dos AirPods. Se o som chiar ou parar, aumente o valor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока игра на переднем плане, MacGacha держит в очереди меньше звука. В полноэкранном режиме macOS включает игровой режим, и задержка AirPods становится меньше. Если звук хрипит или пропадает, увеличьте значение."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขณะที่เกมอยู่ด้านหน้า MacGacha จะเก็บเสียงในคิวน้อยลง ในโหมดเต็มหน้าจอ macOS จะเปิดโหมดเกมซึ่งช่วยลดความหน่วงของ AirPods หากเสียงแตกหรือขาดหาย ให้เพิ่มค่า"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поки гра на передньому плані, MacGacha тримає в черзі менше звуку. У повноекранному режимі macOS вмикає ігровий режим, і затримка AirPods стає меншою. Якщо звук хрипить або зникає, збільште значення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi trò chơi ở phía trước, MacGacha giữ ít âm thanh trong hàng đợi hơn. Ở chế độ toàn màn hình, macOS bật Chế độ trò chơi, giúp giảm độ trễ của AirPods. Nếu âm thanh bị rè hoặc mất, hãy tăng giá trị."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏位于前台时，MacGacha 会减少排队的声音。全屏时 macOS 会开启游戏模式，缩短 AirPods 的延迟。如果声音出现杂音或中断，请调高数值。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲位於前景時，MacGacha 會減少排隊的聲音。全螢幕時 macOS 會開啟遊戲模式，縮短 AirPods 的延遲。如果聲音出現雜音或中斷，請調高數值。"
+          }
+        }
+      }
+    },
     "%@ was moved" : {
       "comment" : "Alert title after a move finished; the argument is the game's name",
       "localizations" : {
@@ -48760,6 +49341,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "祈願紀錄匯出"
+          }
+        }
+      }
+    },
+    "With macOS Spatial Audio, macOS renders the sound and tracks your head, and Control Center shows its usual Spatial Audio choices for the game. On AirPods the sound arrives a little later." : {
+      "comment" : "Game settings footer for the macOS Spatial Audio switch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit 3D-Audio von macOS berechnet macOS den Klang und folgt deinen Kopfbewegungen, und das Kontrollzentrum zeigt für das Spiel die gewohnten 3D-Audio-Optionen. Auf AirPods kommt der Ton etwas später an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con el audio espacial de macOS, macOS procesa el sonido y sigue el movimiento de tu cabeza, y el centro de control muestra para el juego las opciones habituales de audio espacial. En los AirPods el sonido llega un poco más tarde."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avec l’audio spatial de macOS, macOS calcule le son et suit les mouvements de votre tête, et le centre de contrôle affiche pour le jeu les options habituelles d’audio spatial. Sur les AirPods, le son arrive un peu plus tard."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dengan Audio Spasial macOS, macOS mengolah suara dan mengikuti gerakan kepala Anda, dan Pusat Kontrol menampilkan pilihan Audio Spasial yang biasa untuk game ini. Di AirPods, suara tiba sedikit lebih lambat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOSの空間オーディオでは、macOSがサウンドを処理して頭の動きに追従し、コントロールセンターにこのゲーム用の通常の空間オーディオの選択肢が表示されます。AirPodsでは音が少し遅れて届きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 공간 음향을 사용하면 macOS가 소리를 처리하고 머리 움직임을 추적하며, 제어 센터에 이 게임의 일반적인 공간 음향 옵션이 표시됩니다. AirPods에서는 소리가 조금 늦게 들립니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Com o Áudio Espacial do macOS, o macOS processa o som e acompanha os movimentos da sua cabeça, e a Central de Controle mostra as opções habituais de Áudio Espacial para o jogo. Nos AirPods, o som chega um pouco mais tarde."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "С пространственным аудио macOS звук обрабатывает сама macOS и отслеживает положение головы, а в Пункте управления для игры появляются обычные варианты пространственного аудио. На AirPods звук приходит чуть позже."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อใช้เสียงรอบทิศทางของ macOS ระบบ macOS จะประมวลผลเสียงและติดตามการเคลื่อนไหวของศีรษะ และศูนย์ควบคุมจะแสดงตัวเลือกเสียงรอบทิศทางตามปกติสำหรับเกม บน AirPods เสียงจะมาถึงช้ากว่าเล็กน้อย"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "З просторовим аудіо macOS звук обробляє сама macOS і відстежує положення голови, а в Центрі керування для гри з’являються звичайні варіанти просторового аудіо. На AirPods звук надходить трохи пізніше."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Với Âm thanh Không gian của macOS, macOS xử lý âm thanh và theo dõi chuyển động đầu, và Trung tâm điều khiển hiện các lựa chọn Âm thanh Không gian quen thuộc cho trò chơi. Trên AirPods, âm thanh đến chậm hơn một chút."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 macOS 空间音频时，由 macOS 处理声音并跟踪头部动作，控制中心会为游戏显示常规的空间音频选项。在 AirPods 上声音会稍晚一些。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 macOS 空間音訊時，由 macOS 處理聲音並追蹤頭部動作，控制中心會為遊戲顯示一般的空間音訊選項。在 AirPods 上聲音會稍晚一些。"
           }
         }
       }
