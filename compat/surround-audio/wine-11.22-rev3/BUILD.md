@@ -51,11 +51,11 @@ unplayed frames, in bytes for the shared clock. Padding includes unsent
 and scheduled PCM. To allow continuous refill on long-latency outputs,
 reserve two periods and two packets of client room. Lead beyond the
 remaining capacity belongs to a separate downstream queue in the ring's
-65,536-frame reserve. Submitted frames within that excess interval are
+65,536-frame reserve (extended to one second above 65,536 Hz for the beta). Submitted frames within that excess interval are
 credited back to the writer. Clients smaller than two packets also use
 this reserve to accumulate partial writes without starving the producer. Thus written minus played equals client
 padding plus downstream frames during playback. Credited frames remain
-available for replay after a flush. Lead above one second or 65,536 frames
+available for replay after a flush. A HAL lead above one second or 65,536 frames
 selects rev2. Fallback issues no further credit. Each rev2 pull retires existing
 credits first, so pending writes remain valid and padding cannot jump up.
 
@@ -70,6 +70,50 @@ blocking pending PCM for over 500 ms returns the unplayed ring to rev2.
 A failed standby start reports device invalidation. Changing Control Center modes can cause an
 OS-level audio gap. Test Genshin with AirPods and speakers for sync, route
 handoff and Control Center Off, Fixed and Head Tracked options.
+
+## Optional latency controls
+
+Only shared virtual 7.1 with exact `MACGACHA_SURROUND=system` reads these
+controls. The per-game beta sets `MACGACHA_SURROUND_LOW_LATENCY=1`.
+The background default is the safe HAL lead above. The foreground default
+is the smaller of 150 ms and that lead. Explicit
+`MACGACHA_SURROUND_LEAD_FOCUSED_MS` (60–500) and
+`MACGACHA_SURROUND_LEAD_UNFOCUSED_MS` (60–1000) replace their respective
+defaults. Only canonical decimal integers are accepted. A short lead can
+produce silent or crackling playback with no error from CoreMedia.
+
+The producer reads the thread-safe active property of
+`NSRunningApplication.currentApplication` every 10 ms. Wine's macOS driver
+pumps AppKit events in the game process, so its main run loop updates that
+property. No dispatch to the main queue or work in a render callback is
+required. A process that never becomes active keeps its background lead.
+Focus changes are logged once per transition. On activation allow two
+seconds for Game Mode, then reduce the scheduling window by at most one
+client period every 50 ms. Enqueue waits for the excess to play out.
+No PCM is skipped. A higher background target takes effect on detection
+by pausing, accounting and rescheduling retained PCM with a gap.
+
+### Diagnostic feedback
+
+Only an explicit `MACGACHA_SURROUND_ADAPTIVE=1` starts diagnostics.
+It supersedes the fixed beta and starts at safe lead. The launcher never
+forwards inherited diagnostic flags. A utility thread reuses a process-only
+OSLogStore, advancing its date position and filtering com.apple.coremedia.
+It waits 750 ms between reads, backing off to two seconds on stable or
+absent feedback. Only the worst queue state crosses to the producer.
+No messages are copied to the game log. Three seconds at or above 50 ms
+permits a 10 ms decrease down to 60 ms. Below 30 ms, a discard, resync
+or absent feedback restores safe lead and holds for ten seconds.
+
+A failed enumeration, a poll over one second or more than 250 ms of
+reader CPU in a measurement window disables feedback for the stream.
+The reader logs thread CPU normalized per minute at shutdown due to cost
+or every minute. On macOS 27 under Rosetta, 31 empty CoreMedia queries
+using one store took 1.177–1.334 s each (median 1.209 s) and 22.2 ms of
+process CPU per minute over 61.67 s. This excludes logging daemon CPU.
+The bridge disabled feedback on its first poll on this host. Use the
+fake harness for deterministic policy tests. Verify audio, focus changes,
+Game Mode engagement and route transitions separately on hardware.
 
 ## Reproduction and checks
 
@@ -94,10 +138,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 296,395 | `45b1ba1d0f355fcf9fa6bddf58fbce8dc35dad11ae4cec68dab3340f4c673dd8` |
-| `x86_64-unix/winecoreaudio.so` | 128,896 | `c0005fff70263db163a714065bb66e54cd5f7b4623157553a46f2558ace1c39d` |
+| `surround-audio-wine-11.22-3.zip` | 302,919 | `575d1f7cdf7e9e4fbad5ab585f8769a4e7ed23b0f8f1d4398d85924f710ebbe0` |
+| `x86_64-unix/winecoreaudio.so` | 133,632 | `783e7c951585752cb1c534370c7a6ac8f432c61afbb78b05a61d05c67dbafe96` |
 
-The ZIP expands to 1,124,126 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,142,905 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived

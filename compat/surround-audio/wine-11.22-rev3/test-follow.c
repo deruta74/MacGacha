@@ -447,6 +447,10 @@ static OSStatus fake_start(AudioUnit unit) { return fail_standby ? kAudioUnitErr
 #define AudioOutputUnitStart fake_start
 #define MACGACHA_FAKE_AV
 
+#include "macgacha-av.h"
+static int focused, focus_reads;
+static int mg_av_focused(void) { focus_reads++; return focused; }
+static int mg_av_feedback(void *av) { assert(0); return MG_NONE; }
 #include "macgacha-system.h"
 
 
@@ -1213,6 +1217,49 @@ static void small_client(void)
     blocked = fail_standby = fake_system = FALSE;
 }
 
+static void latency_policy(void)
+{
+    struct ca_system a = {.rate = 48000, .safe = 10560, .lead = 10560};
+    const char *bad[] = {"", "0", "01", "1 ", "true", " 1", "+1"};
+    const char *bad_ms[] = {"", "-1", "059", "060", " 60", "60 ", "60ms", "60.0", "+60", "59", "501", "4294967356"};
+    for (unsigned i = 0; i < sizeof(bad_ms)/sizeof(*bad_ms); i++)
+        assert(!ca_decimal_ms(bad_ms[i], 500));
+    assert(!ca_decimal_ms(NULL, 1000) && !ca_decimal_ms("1001", 1000));
+    assert(ca_decimal_ms("60", 500) == 60 && ca_decimal_ms("500", 500) == 500);
+    assert(ca_decimal_ms("1000", 1000) == 1000);
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++) assert(!ca_exact_one(bad[i]));
+    assert(!ca_exact_one(NULL) && ca_exact_one("1"));
+    assert(mg_classify("subaq_enqueueAQBufferIntoAudioQueue ... total: 0.050") == MG_HIGH);
+    assert(mg_classify("subaq_enqueueAQBufferIntoAudioQueue total: 0.030") == MG_STEADY);
+    assert(mg_classify("subaq_enqueueAQBufferIntoAudioQueue total: 0.029") == MG_LOW);
+    assert(mg_classify("sbufIsOld: 1 ... WILL discard") == MG_LOW);
+    assert(mg_classify("Resyncing AQ timeline") == MG_LOW);
+    assert(mg_classify("total: 0.9") == MG_NONE);
+    assert(mg_classify("subaq_enqueueAQBufferIntoAudioQueue total: <private>") == MG_NONE);
+    assert(ca_adapt(&a, MG_HIGH, 1) == a.safe);
+    assert(ca_adapt(&a, MG_HIGH, 3000000000ULL) == a.safe);
+    a.lead = ca_adapt(&a, MG_HIGH, 3000000001ULL);
+    assert(a.lead == 10080);
+    assert(ca_adapt(&a, MG_STEADY, 6000000001ULL) == a.lead);
+    a.lead = ca_adapt(&a, MG_LOW, 7000000000ULL);
+    assert(a.lead == a.safe);
+    assert(ca_adapt(&a, MG_HIGH, 16999999999ULL) == a.safe);
+    assert(ca_adapt(&a, MG_HIGH, 17000000000ULL) == a.safe);
+    assert(ca_adapt(&a, MG_HIGH, 20000000000ULL) == 10080);
+    a.low = TRUE;
+    a.focus_ms = 125;
+    a.background_ms = 240;
+    assert(ca_target(&a, 0, FALSE) == 11520);
+    assert(ca_target(&a, 1, TRUE) == 11520);
+    assert(ca_target(&a, 2000000001ULL, TRUE) == 6000);
+    a.safe = 3000;
+    assert(ca_target(&a, 3000000000ULL, TRUE) == 6000);
+    a.focus_ms = 0;
+    a.background_ms = 0;
+    assert(ca_target(&a, 3000000000ULL, TRUE) == 3000);
+    assert(ca_target(&a, 3000000001ULL, FALSE) == 3000);
+}
+
 static void system_playback(BOOL stalled)
 {
     WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
@@ -1237,7 +1284,10 @@ static void system_playback(BOOL stalled)
     current_device = 1;
     fake_system = TRUE;
     macgacha_surround_mix_format(&fmt, 2);
-    queries = creates = 0;
+    queries = creates = focus_reads = 0;
+    setenv("MACGACHA_SURROUND_LOW_LATENCY", stalled ? "01" : "1", 1);
+    setenv("MACGACHA_SURROUND_LEAD_FOCUSED_MS", "1 ", 1);
+    setenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS", "+60", 1);
     assert(unix_create_stream(&init) == STATUS_SUCCESS && init.result == S_OK);
     struct coreaudio_stream *s = handle_get_stream(handle);
     assert(!queries && !creates && !s->unit);
@@ -1291,6 +1341,34 @@ static void system_playback(BOOL stalled)
         if (padding < 4800) unix_queue_pcm(s, 4800 - padding);
         assert(ca_played(s) + s->held_frames == s->written_frames);
     }
+    if (!stalled)
+    {
+        UINT32 safe = s->system->lead;
+        focused = 1;
+        fake_now += 50000000;
+        assert(ca_system_tick(s) && s->system->lead == safe);
+        for (int i = 1; i <= 60; i++)
+        {
+            UINT32 prior = s->system->lead;
+            uint64_t position = ca_played(s);
+            fake_now += 50000000;
+            fake_time += 240;
+            assert(ca_system_tick(s));
+            assert(ca_played(s) >= position && ca_played(s) <= position + 240);
+            assert(s->system->lead <= prior && prior - s->system->lead <= s->period_frames);
+            if (i < 40) assert(s->system->lead == safe);
+            unsigned padding = unix_client_padding(s);
+            if (padding < 4800) unix_queue_pcm(s, 4800 - padding);
+        }
+        assert(s->system->lead == 7200);
+        uint64_t position = ca_played(s);
+        unsigned padding = unix_client_padding(s);
+        focused = 0;
+        fake_now += 50000000;
+        assert(ca_system_tick(s) && s->system->lead == safe && last_pts == fake_time + safe);
+        assert(ca_played(s) == position && unix_client_padding(s) == padding);
+    }
+    else assert(!focus_reads);
     assert(!fake_muted && ca_played(s) > 30000 && s->held_frames > 4800);
     assert(s->held_frames == 4800 + s->downstream && s->downstream <= s->system->transport);
     current_device = 1;
@@ -1349,6 +1427,8 @@ static void system_playback(BOOL stalled)
 
 int main(void)
 {
+    unsetenv("MACGACHA_SURROUND_ADAPTIVE");
+    unsetenv("MACGACHA_SURROUND_LOW_LATENCY");
     padding_before_start_and_drain();
     plain_follow();
     ordinary_capacity_and_large_handoff();
@@ -1361,6 +1441,7 @@ int main(void)
     mixer_render_lease();
     unix_volume_is_stream_only();
     small_client();
+    latency_policy();
     system_playback(FALSE);
     system_playback(TRUE);
     REFERENCE_TIME latency;

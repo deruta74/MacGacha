@@ -67,7 +67,7 @@ def main():
     for symbol in ('___wine_unix_call_funcs', '___wine_unix_call_wow64_funcs'):
         assert re.search(r'\b' + symbol + r'$', symbols, re.M), symbol
     dependencies = run('/usr/bin/otool', '-L', str(module)).splitlines()[1:]
-    for framework in ('AVFoundation', 'CoreMedia'):
+    for framework in ('AVFoundation', 'CoreMedia', 'AppKit', 'OSLog'):
         assert any(f'/{framework}.framework/' in line for line in dependencies), framework
     for line in dependencies:
         library = line.strip().split(' (')[0]
