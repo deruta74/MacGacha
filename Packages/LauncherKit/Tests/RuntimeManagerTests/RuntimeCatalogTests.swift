@@ -10,7 +10,48 @@ import LauncherCore
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
-    @Test func onlyLocalDraftsRequireTheCurrentArchiveForSelectionAndLaunch() async throws {
+    @Test func installedDraftRequiresMatchingBytesAfterSignedPublication() async throws {
+        let fixture = try BundleFixture()
+        _ = try await fixture.manager.install(fixture.bundle)
+        let initial = try CatalogFixture.makeComponent(kind: .jadeite, version: "initial")
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "next")
+        let baseline = try RuntimeManifest(components: fixture.manifest.components + [initial], bundles: [fixture.bundle])
+        let next = try RuntimeManifest(components: fixture.manifest.components + [published], bundles: [fixture.bundle])
+        let bindings = RuntimeCatalog.bundled(next)
+        let catalog = RuntimeCatalog(revision: 1, manifest: next, bundleBindings: bindings.bundleBindings,
+            helperBindings: bindings.helperBindings, recommendedBundles: bindings.recommendedBundles,
+            recommendedHelpers: bindings.recommendedHelpers)
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: baseline, signatureVerifier: verifier)
+        let body = try JSONEncoder().encode(catalog)
+        let accepted = try await service.accept(metadata: body, signature: key.signature(for: body))
+        let released = try #require(accepted.recommendedHelper(for: .jadeite))
+        #expect(!released.isLocalDraft && released.id == published.id)
+        let fs = try ContainedFileSystem(root: fixture.store.paths.runtimes)
+        let path = try SafeRelativePath("jadeite/next")
+        try fs.createDirectory(at: path)
+        let outdated = try bundleComponent(published, bytes: Data("old draft".utf8)).asLocalDraft()
+        let current = published.asLocalDraft()
+        for draft in [outdated, current] {
+            try RuntimePublication.prepare(draft, fs: fs, incoming: path)
+            let receipt = try #require(fixture.store.installed().first { $0.kind == .jadeite })
+            let matches = draft.sha256 == released.sha256
+            #expect(receipt.isLocalDraft && receipt.archiveDigest == draft.sha256)
+            #expect(current.matchesInstallation(receipt) == matches)
+            #expect(released.matchesInstallation(receipt) == matches)
+            let ids = accepted.catalog.manifest.installedComponentIDs(in: [receipt])
+            if matches {
+                _ = try await service.selectHelper(id: released.id, pinned: true, installedComponentIDs: ids)
+            } else {
+                await #expect(throws: LauncherError.self) {
+                    try await service.selectHelper(id: released.id, pinned: true, installedComponentIDs: ids)
+                }
+            }
+        }
+    }
+
+    @Test func legacyReceiptsKeepPublishedIdentityAndDraftDigestChecks() async throws {
         let fixture = try BundleFixture()
         _ = try await fixture.manager.install(fixture.bundle)
         let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "test")
@@ -33,7 +74,7 @@ import TestSupport
                 installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
             try JSONEncoder().encode(receipt).write(to: directory.appendingPathComponent(".macgacha-component.json"))
             let matches = digest == draft.sha256
-            #expect(published.matchesInstallation(receipt))
+            #expect(!receipt.isLocalDraft && published.matchesInstallation(receipt))
             #expect(restored.manifest.installedComponentIDs(in: [receipt]).contains(draft.id) == matches)
             var settings = LaunchSettings.defaults(for: "genshin")
             settings.backend = .dxmt

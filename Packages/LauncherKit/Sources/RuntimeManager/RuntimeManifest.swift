@@ -115,7 +115,7 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
 
     public func matchesInstallation(_ receipt: InstalledComponent) -> Bool {
         receipt.kind == kind && receipt.version == version.rawValue &&
-            (!isLocalDraft || (sha256 != nil && receipt.archiveDigest == sha256))
+            (!(isLocalDraft || receipt.isLocalDraft) || (sha256 != nil && receipt.archiveDigest == sha256))
     }
 
     public init(id: SafeIdentifier, kind: ComponentKind, version: SafeIdentifier, sourceMode: SourceMode,
