@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Verify the frozen Wine 11.22 version 1.3 inputs
         run: python3 -I scripts/check-surround-audio-1122-rev3.py --check-inputs
+      - name: Compare the original opt-in against revision 2
+        run: python3 -I scripts/test-surround-audio-parity.py
       - name: Install the locked toolchain, including Bison
         run: |
           set -euo pipefail

@@ -77,6 +77,7 @@ cmp "$work/out-a"/x86_64-unix/winecoreaudio.so "$work/out-b"/x86_64-unix/winecor
 cmp "$work/out-a"/surround-audio-wine-11.22-3.zip "$work/out-b"/surround-audio-wine-11.22-3.zip
 python3 -I scripts/test-surround-audio.py --wine-1122-rev3
 python3 -I scripts/test-surround-audio.py --wine-1122-rev3 --sanitize
+python3 -I scripts/test-surround-audio-parity.py
 MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path Packages/LauncherKit --scratch-path /tmp/s3-swift --filter SurroundAudioIntegrationTests
 ```
 
@@ -100,6 +101,10 @@ The app's local manifest loader appends the pinned descriptor from
 The package probe uses the bundled descriptor, installs in a temporary
 root, checks and loads the resulting module bytes, then removes the
 component. Real hardware and games are not exercised by these checks.
+
+The checkout-only parity test compiles a single impulse sequence against
+each revision's exact headers and fake HAL. It compares stereo float bytes
+across route changes, mute, gain and a partial mixer failure.
 
 The manual-only `surround-audio-1122-rev3.yml` rebuilds and attaches the ZIP,
 the external `SHA256SUMS` pin and both exact source archives to a draft. It refuses published releases.
