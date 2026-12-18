@@ -36,8 +36,8 @@ import DownloadEngine
                 var attempted = self.dependencyAutoUpdateSuppressed
                 while !Task.isCancelled, self.autoUpdateDependencies, let current = self.runtimeCatalog {
                     // An installed surround module cannot participate in an upgrade on this OS.
-                    let installedIDs = Set(self.installed.filter { $0.kind != .surroundAudio || self.supportsSurroundAudio }
-                        .compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
+                    let installedIDs = current.catalog.manifest.installedComponentIDs(in:
+                        self.installed.filter { $0.kind != .surroundAudio || self.supportsSurroundAudio })
                     let candidates = RuntimeAutomaticUpdate.candidates(in: current,
                         installedBundleIDs: Set(self.installedBundles.keys.compactMap { try? SafeIdentifier($0) }),
                         installedComponentIDs: installedIDs)
@@ -115,7 +115,7 @@ import DownloadEngine
             do {
                 try await scanAndApply()
                 let previousInstalled = update.backend != nil ? installedBundles[update.previousID.rawValue] != nil
-                    : installed.contains { "\($0.kind.idPrefix)-\($0.version)" == update.previousID.rawValue }
+                    : current.catalog.manifest.installedComponentIDs(in: installed).contains(update.previousID)
                 guard previousInstalled else { throw LauncherError.busy("Automatic source is no longer installed") }
                 _ = try automaticRuntimeSelections(for: update, in: current)
                 try await staged.publish()
@@ -174,7 +174,7 @@ import DownloadEngine
     func dependencyUpdateIsInstalled(_ update: RuntimeAutomaticUpdate) -> Bool {
         guard update.helperUpdates.allSatisfy({ dependencyUpdateIsInstalled($0) }) else { return false }
         if update.backend != nil { return installedBundles[update.targetID.rawValue] != nil }
-        return installed.contains { "\($0.kind.idPrefix)-\($0.version)" == update.targetID.rawValue }
+        return manifest?.installedComponentIDs(in: installed).contains(update.targetID) == true
     }
 
     func waitForDependencyActivation() async throws {

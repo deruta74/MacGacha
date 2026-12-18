@@ -96,7 +96,7 @@ enum RuntimeSetupItemState {
                     && (kind != .surroundAudio || runtimeCatalog != nil || $0.id.rawValue == SurroundAudio.recommendedComponentID(for: profile))
                     && (kind != .genshinFps || runtimeCatalog != nil || $0.id.rawValue == GenshinFps.componentID)
             }) else { return nil }
-            if !installed.contains(where: { $0.kind == kind && $0.version == component.version.rawValue }) {
+            if !installed.contains(where: component.matchesInstallation) {
                 result.append(RuntimeSetupRequirement(item: .init(id: component.id.rawValue, name: Self.kindName(kind),
                     size: component.size), components: [component]))
             }

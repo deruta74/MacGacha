@@ -106,7 +106,15 @@ struct RuntimeCatalogContract: Sendable {
     /// remain separate and are consulted by snapshot compatibility lookups.
     func restoring(_ state: RuntimeCatalogStoredState) throws -> RuntimeCatalogSnapshot {
         try validate(state.catalog)
-        let components = try merge(state.catalog.manifest.components, baseline.manifest.components, id: { $0.id })
+        // Unsigned local history may contain a previous qualification build.
+        // Restore draft provenance and current bytes from the app alone.
+        let history = state.catalog.manifest.components.map { component in
+            if state.signedMetadata == nil, let local = baseline.manifest.component(id: component.id), local.isLocalDraft {
+                return local
+            }
+            return component
+        }
+        let components = try merge(history, baseline.manifest.components, id: { $0.id })
         let bundles = try merge(state.catalog.manifest.bundles, baseline.manifest.bundles, id: { $0.id })
         // A later app can bundle an already-known remote release. bundled()
         // generates a self-profile for it, but the persisted release retains

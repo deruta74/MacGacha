@@ -104,6 +104,20 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
     public let wineBinary: SafeRelativePath?
     public let overlay: [RuntimeOverlay]
 
+    // Provenance comes only from the local manifest, never from catalog JSON.
+    private(set) var isLocalDraft = false
+
+    func asLocalDraft() -> Self {
+        var descriptor = self
+        descriptor.isLocalDraft = true
+        return descriptor
+    }
+
+    public func matchesInstallation(_ receipt: InstalledComponent) -> Bool {
+        receipt.kind == kind && receipt.version == version.rawValue &&
+            (!isLocalDraft || (sha256 != nil && receipt.archiveDigest == sha256))
+    }
+
     public init(id: SafeIdentifier, kind: ComponentKind, version: SafeIdentifier, sourceMode: SourceMode,
         url: URL? = nil, size: Int64? = nil, installedSize: Int64? = nil, sha256: Digest? = nil,
         archive: ArchiveFormat? = nil, patch: RuntimePatchArchive? = nil, license: ComponentLicense, consent: ConsentKind? = nil,
@@ -223,7 +237,7 @@ public struct RuntimeManifest: Codable, Sendable {
                 var drafts = try local.nestedUnkeyedContainer(forKey: .draftComponents)
                 while !drafts.isAtEnd {
                     guard components.count < 256 else { throw LauncherError.io("Too many runtime components") }
-                    components.append(try drafts.decode(RuntimeComponent.self))
+                    components.append(try drafts.decode(RuntimeComponent.self).asLocalDraft())
                 }
             }
         }
@@ -239,6 +253,10 @@ public struct RuntimeManifest: Codable, Sendable {
         decoder.userInfo[Self.localInputs] = includeDraftComponents
         #endif
         return try decoder.decode(RuntimeManifest.self, from: data)
+    }
+
+    public func installedComponentIDs(in receipts: [InstalledComponent]) -> Set<SafeIdentifier> {
+        Set(components.filter { component in receipts.contains(where: component.matchesInstallation) }.map(\.id))
     }
 
     public func component(id: SafeIdentifier) -> RuntimeComponent? { components.first { $0.id == id } }

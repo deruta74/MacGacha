@@ -29,6 +29,39 @@ import RuntimeManager
         #expect(snapshot.selections.helpers[.surroundAudio]?.pinned == false)
     }
 
+    @Test func staleDraftRequiresReinstallationBeforeActivation() async throws {
+        let f = try await MatchedSurroundFixture.make()
+        try f.publishBundle(f.new)
+        let access = try #require(f.model.catalogAccess)
+        let current = try await access.snapshot()
+        let newer = try current.selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        let draft = try #require(newer.catalog.manifest.component(id: id))
+        var selections = newer.selections
+        selections.helpers[.surroundAudio] = .init(id: id, pinned: true)
+        f.model.applyRuntimeCatalog(try newer.replacingSelections(selections))
+        let stale = try Digest(algorithm: .sha256, hex: String(repeating: "0", count: 64))
+        for digest in [stale, draft.sha256] {
+            let receipt = try InstalledComponent(kind: .surroundAudio, version: draft.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            f.services.state.withLock { $0.components = [receipt] }
+            try await f.model.scanAndApply()
+            let missing = try #require(f.model.runtimeSetupRequirements(for: "genshin"))
+            let row = try #require(f.model.rows.first { $0.id == id.rawValue })
+            if digest == stale {
+                #expect(missing.contains { $0.item.id == id.rawValue })
+                #expect(row.state == .notInstalled)
+                guard case .idle = f.model.runtimeSetupItemState(id.rawValue) else { Issue.record("Stale draft marked ready"); return }
+                await #expect(throws: LauncherError.self) { try await access.activate(selections) }
+            } else {
+                #expect(!missing.contains { $0.item.id == id.rawValue })
+                #expect(row.state == .installed(source: .download))
+                let activated = try await access.activate(selections)
+                #expect(activated.selectedHelper(for: .surroundAudio)?.id == id)
+            }
+        }
+    }
+
     @Test(arguments: [15, 26])
     func systemSpatialOfferTracksSelectedHelperAndProfile(major: Int) async throws {
         let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))

@@ -4,11 +4,45 @@ import Foundation
 import CryptoKit
 import Synchronization
 import Testing
+import Launch
 import LauncherCore
 @testable import RuntimeManager
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test func onlyLocalDraftsRequireTheCurrentArchiveForSelectionAndLaunch() async throws {
+        let fixture = try BundleFixture()
+        _ = try await fixture.manager.install(fixture.bundle)
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "test")
+        let draft = published.asLocalDraft()
+        let old = try bundleComponent(published, bytes: Data("old draft".utf8)).asLocalDraft()
+        let store = RuntimeCatalogStore(root: fixture.temp.url)
+        let first = try RuntimeManifest(components: fixture.manifest.components + [old], bundles: [fixture.bundle])
+        _ = try await RuntimeCatalogService(baseline: first, store: store).persistSelection()
+        let updated = try RuntimeManifest(components: fixture.manifest.components + [draft], bundles: [fixture.bundle])
+        let service = RuntimeCatalogService(baseline: updated, store: store)
+        let restored = try await service.snapshot()
+        let selected = try #require(restored.selectedHelper(for: .jadeite))
+        #expect(selected.isLocalDraft && selected.sha256 == draft.sha256)
+        let launch = LiveLaunchRuntimes(paths: fixture.store.paths, manager: fixture.manager,
+            store: fixture.store, snapshot: { try await service.snapshot() })
+        let directory = fixture.store.installURL(for: draft)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for digest in [nil, old.sha256, draft.sha256] {
+            let receipt = try InstalledComponent(kind: .jadeite, version: draft.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            try JSONEncoder().encode(receipt).write(to: directory.appendingPathComponent(".macgacha-component.json"))
+            let matches = digest == draft.sha256
+            #expect(published.matchesInstallation(receipt))
+            #expect(restored.manifest.installedComponentIDs(in: [receipt]).contains(draft.id) == matches)
+            var settings = LaunchSettings.defaults(for: "genshin")
+            settings.backend = .dxmt
+            let selection = try await launch.selection(for: settings)
+            #expect((selection.componentRoots[.jadeite] != nil) == matches)
+            #expect((selection.compatibilityComponentIDs[.jadeite] == draft.id.rawValue) == matches)
+        }
+    }
+
     @Test(arguments: [0, 1, 2])
     func ordinaryStartupReplacesOnlyTheUnpublishedSurroundPin(proof: Int) async throws {
         var root = URL(fileURLWithPath: #filePath)

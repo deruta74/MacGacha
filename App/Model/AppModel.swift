@@ -1123,7 +1123,7 @@ final class AppModel {
         }
         for component in manifest?.components ?? [] where !covered.contains(component.id) {
             let id = component.id.rawValue
-            let existing = installed.first { $0.kind == component.kind && $0.version == component.version.rawValue }
+            let existing = installed.first(where: component.matchesInstallation)
             result.append(RuntimeRow(id: id, kindName: Self.kindName(component.kind), version: component.version.rawValue,
                 licenseName: component.license.name,
                 state: working[id] ?? dependencyWorking[id] ?? errors[id].map { .failed(message: $0) } ?? existing.map { .installed(source: $0.source) } ?? .notInstalled,
@@ -1171,7 +1171,7 @@ final class AppModel {
         if working[id] != nil { return .blocked }
         if let error = errors[id] { return .failed(error) }
         if bundle(id) != nil { return installedBundles[id] == nil ? .idle : .installed }
-        if let component = requestedComponent(id), installed.contains(where: { $0.kind == component.kind && $0.version == component.version.rawValue }) { return .installed }
+        if let component = requestedComponent(id), installed.contains(where: component.matchesInstallation) { return .installed }
         return .idle
     }
 
