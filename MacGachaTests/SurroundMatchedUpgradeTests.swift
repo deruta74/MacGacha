@@ -8,6 +8,12 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test func ordinaryDependenciesExcludeUnpublishedSurround() async throws {
+        let manifest = try await BundledRuntimeManifest.load()
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        #expect(manifest.component(id: id) == nil)
+    }
+
     @Test(arguments: [15, 26])
     func systemSpatialOfferTracksSelectedHelperAndProfile(major: Int) async throws {
         let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))
@@ -266,7 +272,7 @@ import RuntimeManager
 
     static func make(game: String = "genshin",
         operatingSystemVersion: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) async throws -> Self {
-        let baseline = try await BundledRuntimeManifest.load()
+        let baseline = try await BundledRuntimeManifest.load(includeDraftComponents: true)
         let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("surround-matched-\(UUID().uuidString)"))
         let services = FakeRuntimeServices()
         services.state.withLock { $0.accepted = true }

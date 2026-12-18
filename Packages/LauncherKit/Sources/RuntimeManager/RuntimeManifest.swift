@@ -230,12 +230,14 @@ public struct RuntimeManifest: Codable, Sendable {
         try self.init(schemaVersion: schema, components: components, bundles: c.decodeIfPresent([RuntimeBundle].self, forKey: .bundles) ?? [])
     }
 
-    public static func load(from url: URL) throws -> RuntimeManifest {
+    public static func load(from url: URL, includeDraftComponents: Bool = false) throws -> RuntimeManifest {
         guard let data = try RuntimeJSONFile.read(url, limit: 1 << 20) else {
             throw LauncherError.io("Runtime manifest is missing")
         }
         let decoder = JSONDecoder()
-        decoder.userInfo[Self.localInputs] = true
+        #if DEBUG
+        decoder.userInfo[Self.localInputs] = includeDraftComponents
+        #endif
         return try decoder.decode(RuntimeManifest.self, from: data)
     }
 

@@ -22,13 +22,14 @@ struct SurroundAudioIntegrationTests {
 
     @Test func revision3IsPinnedLocallyWithoutChangingPublishedDefaults() throws {
         let url = Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json")
-        let local = try RuntimeManifest.load(from: url)
+        let local = try RuntimeManifest.load(from: url, includeDraftComponents: true)
         let fs = try ContainedFileSystem(root: Self.repository)
         let published = try JSONDecoder().decode(RuntimeManifest.self,
             from: fs.readFile(at: SafeRelativePath("App/Resources/runtime-manifest.json"), maxBytes: 1 << 20))
         let descriptor = try JSONDecoder().decode(RuntimeComponent.self,
             from: fs.readFile(at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096))
         #expect(descriptor.id.rawValue == SurroundAudio.wine1122Revision3ComponentID)
+        #expect(try RuntimeManifest.load(from: url).component(id: descriptor.id) == nil)
         #expect(published.component(id: descriptor.id) == nil)
         let bundled = try #require(local.component(id: descriptor.id))
         let encoder = JSONEncoder()
@@ -47,7 +48,7 @@ struct SurroundAudioIntegrationTests {
         let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 3, "components": [item], "draftComponents": [item]])
         let file = temp.url.appendingPathComponent("manifest.json")
         try data.write(to: file)
-        #expect(throws: LauncherError.io("Duplicate runtime component ID")) { try RuntimeManifest.load(from: file) }
+        #expect(throws: LauncherError.io("Duplicate runtime component ID")) { try RuntimeManifest.load(from: file, includeDraftComponents: true) }
     }
 
     @Test func revision2UsesTheWine1122ProfileWithoutChangingTheBaseline() {
@@ -78,7 +79,7 @@ struct SurroundAudioIntegrationTests {
     }
 
     private func verify(variable: String, id: String, archive: String, checker: String) async throws {
-        let manifest = try RuntimeManifest.load(from: Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let manifest = try RuntimeManifest.load(from: Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json"), includeDraftComponents: true)
         let component = try #require(manifest.components.first { $0.id.rawValue == id })
         try await verify(variable: variable, archive: archive, checker: checker, component: component)
     }

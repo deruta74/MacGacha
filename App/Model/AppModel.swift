@@ -1228,11 +1228,11 @@ extension AppModel {
 #endif
 
 struct BundledRuntimeManifest {
-    @concurrent static func load() async throws -> RuntimeManifest {
+    @concurrent static func load(includeDraftComponents: Bool = false) async throws -> RuntimeManifest {
         guard let url = Bundle.main.url(forResource: "runtime-manifest", withExtension: "json") else {
             throw LauncherError.io("Bundled runtime manifest is missing")
         }
-        return try await BlockingIO.run { try RuntimeManifest.load(from: url) }
+        return try await BlockingIO.run { try RuntimeManifest.load(from: url, includeDraftComponents: includeDraftComponents) }
     }
 }
 
