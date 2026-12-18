@@ -28,10 +28,11 @@ packets share a ledger entry. The renderer accepts multichannel spatialization a
 default device. Master mute acts only on the renderer, including queued
 packets. PCM retains the last nonzero master and current channel gains.
 The producer creates the rev2 DefaultOutput unit and mixer only on fallback.
-Shared GetMixFormat snapshots virtual endpoint timing before Wine takes
-its session lock. Only the Wine 11.22 Initialize sequence through
-`main_loop_start` can consume that snapshot for one period lookup and
-one create attempt. Standalone period reads query the device. The system
+GetMixFormat records endpoint eligibility only. Wine 11.22 calls
+`main_loop_start` in both modes and passes no share mode to GetDevicePeriod.
+That call therefore uses Wine's fresh HAL period lookup, including during
+Initialize under the mmdevapi session lock. Only a matching shared render
+create can reuse those bounds. No renderer work runs there. The system
 path converts hardware bounds to the client rate, rounding the minimum
 up and maximum down (up for a fixed fractional period).
 Start, Stop and Reset publish generations under the ring
@@ -46,6 +47,9 @@ output-stream latency and buffer frame size at the device nominal rate.
 It rounds up to client frames and adds 50 ms regardless of Game Mode.
 The producer rechecks these properties every 250 ms even on the same
 device, re-anchors on lead changes and reads the clock after HAL queries.
+An empty or changing stream list or a failed stream-latency read invalidates
+the whole measurement. The producer pauses, retries and falls back after
+250 consecutive failures. Rev 2 still tolerates individual read failures.
 GetStreamLatency reports the target lead during system playback and one
 period before the first route measurement or after fallback. CoreMedia may silently discard late buffers even when
 the renderer reports success. No local counter proves audibility.
@@ -56,14 +60,16 @@ accounts for gaps and partial packets. Position is written minus all
 unplayed frames, in bytes for the shared clock. Padding includes unsent
 and scheduled PCM outside the device queue. The virtual device accepts
 the portion of each scheduled PCM interval before now plus the current
-lead. Only that portion earns downstream credit. Silence and timestamp
+lead. That portion earns downstream credit. Silence and timestamp
 gaps earn none. Advertised capacity does not predict the client's refill
 target. The fake client maintains 20 ms of padding in a 100 ms buffer
 with a 220 ms lead. Separate 512-frame refill cases check contiguous
 timestamps and played frames at 48 and 44.1 kHz.
 The ring reserves 65,536 downstream frames (one second above 65,536 Hz
-for the beta). Clients smaller than two packets also use
-this reserve to accumulate partial writes without starving the producer. Thus written minus played equals client
+for the beta). While coalescing a short tail, credit extends through
+that tail within the reserve, excluding concurrent writes. The scheduling
+gate limits the submitted lookahead to one quantum before staging. A
+128-frame padding target in a 4,800-frame buffer exercises this case. Thus written minus played equals client
 padding plus downstream frames during playback. Credited frames remain
 available for replay after a flush. A HAL lead above one second or 65,536 frames
 selects rev2. Fallback issues no further credit. Each rev2 pull retires existing
@@ -79,7 +85,7 @@ the stopped ring and clock. Route changes, automatic flushes and output
 configuration notifications retire elapsed PCM once and schedule remaining
 PCM from the new playhead plus recomputed lead. A renderer failure, a stalled clock with scheduled audio or backpressure
 blocking pending PCM for over 500 ms returns the unplayed ring to rev2.
-A failed standby start reports device invalidation. Changing Control Center modes can cause an
+A failed standby start invalidates padding, buffer and audio clock requests. Changing Control Center modes can cause an
 OS-level audio gap. Test Genshin with AirPods and speakers for sync, route
 handoff and Control Center Off, Fixed and Head Tracked options.
 
@@ -109,8 +115,11 @@ required. A process that never becomes active keeps its background lead.
 Only focused automatic streams with a safe lead above 150 ms request
 geometry. A process-wide utility queue task scans at most once per
 500 ms. Producers use the atomic result without waiting for Quartz.
-Positive results expire one second after the scan began. An on-screen layer-zero window owned by this PID must contain
-the bounds of an active display. Both use global Quartz coordinates.
+Positive results expire one second after the scan began. An on-screen
+window owned by this PID must contain the bounds of an active display.
+Accept layer zero and the borderless levels in Wine 11.22
+`dlls/winemac.drv/cocoa_window.m` (status or shielding plus one,
+plus another one for floating windows). Both use global Quartz coordinates.
 The probe reads no titles or pixels and requests no Screen Recording
 permission. Missing metadata and errors count as windowed. Display
 coverage is a proxy for Game Mode eligibility. Actual engagement remains
@@ -126,8 +135,8 @@ by pausing, accounting and rescheduling retained PCM with a gap.
 
 A standalone x86_64 test app on macOS 27 confirmed Rosetta translation
 and denied Screen Recording preflight before and after the test. The
-bridge detected a windowed → display-covering → windowed transition
-and returned true on all 100 background-thread checks during coverage.
+bridge accepted display-covering windows at all five levels and rejected
+inset windows at each level. A status-level control failed both checks.
 Test actual Wine windows, AirPods synchronization and Game Mode separately.
 
 ### Diagnostic feedback
@@ -183,10 +192,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 306,172 | `70ce0373ddaf479a4a9d47ca63f29db1b54447e377ddd0895b660aea13302c15` |
-| `x86_64-unix/winecoreaudio.so` | 135,040 | `32d7790a259496a58603354e5d8d8d01083e0d0fd384f18b2377b5678b393add` |
+| `surround-audio-wine-11.22-3.zip` | 307,310 | `c50458011616ebb3ed0893f731417606aa103543fc23dbf8020d48a464130fd3` |
+| `x86_64-unix/winecoreaudio.so` | 135,008 | `0b1722c84150c6cf7dc98b3ebb601c6e9c0b9deea92291bed1b8b524a230e206` |
 
-The ZIP expands to 1,158,306 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,165,039 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived

@@ -135,7 +135,7 @@ static uint64_t fake_now;
 static BOOL fake_system;
 static UInt32 speaker_latency = 108;
 static int64_t fake_time, hal_delay, first_flushed = INT64_MAX;
-static int queries, creates;
+static int queries, creates, fail_latency;
 #define clock_gettime_nsec_np(id) fake_now
 static unsigned topology_queries[4], live_units, tracking_enables, fake_mixer_renders;
 static int fail_mixer, fail_current_property, fail_rate, fail_after_first_pull;
@@ -185,6 +185,7 @@ static OSStatus fake_property(AudioObjectID id, const AudioObjectPropertyAddress
     if (a->mSelector == kAudioStreamPropertyLatency)
     {
         assert(a->mScope == kAudioObjectPropertyScopeGlobal && (id == 21 || id == 22));
+        if (fail_latency && id == 22) return kAudioHardwareBadDeviceError;
         *(UInt32 *)data = id == 21 ? 42 : 96;
         return noErr;
     }
@@ -481,6 +482,11 @@ static void ca_wrap_buffer(BYTE *dst, UINT32 offset, UINT32 capacity, BYTE *src,
     memcpy(dst + offset, src, first);
     memcpy(dst, src + first, bytes - first);
 }
+struct get_position_params { uintptr_t stream; BOOL device; HRESULT result; uint64_t *pos, *qpctime; };
+typedef struct { int64_t QuadPart; } LARGE_INTEGER;
+#define NtQueryPerformanceCounter(stamp, ignored) ((stamp)->QuadPart = fake_now)
+#define FIXME(...) ((void)0)
+#define E_NOTIMPL (-10)
 #include "macgacha-buffer.h"
 
 static void create_ring(struct coreaudio_stream *stream)
@@ -593,36 +599,59 @@ static OSStatus unexpected_capture(void *user, AudioUnitRenderActionFlags *flags
 #define AudioConverterGetProperty(c,p,s,d) ((void)(s), (void)(d), kAudioUnitErr_InvalidProperty)
 
 #define AudioUnitRemovePropertyListenerWithUserData(u,p,f,c) ((void)0)
+struct get_device_period_params {
+    const char *device;
+    EDataFlow flow;
+    HRESULT result;
+    REFERENCE_TIME *def_period, *min_period;
+};
+static HRESULT get_device_sample_rate(AudioDeviceID device, EDataFlow flow, unsigned *rate)
+{
+    if (!device || device != current_device) return E_FAIL;
+    *rate = devices[device - 1].rate;
+    return S_OK;
+}
+static HRESULT get_device_period_frame_size(AudioDeviceID device, EDataFlow flow, unsigned *frames)
+{
+    *frames = devices[device - 1].frames;
+    return S_OK;
+}
 #include "macgacha-stream.h"
 
 static void negotiation_timing(void)
 {
-    char endpoint[] = "speaker";
+    char endpoint[] = "headphones";
     UINT32 frames = 512, estimate;
     WAVEFORMATEX invalid = {.wFormatTag = WAVE_FORMAT_EXTENSIBLE, .nChannels = 2};
-    struct create_stream_params init = {.device = "speaker", .fmt = &invalid};
+    struct create_stream_params init = {.device = "headphones", .fmt = &invalid,
+        .share = AUDCLNT_SHAREMODE_EXCLUSIVE, .flow = eRender};
+    REFERENCE_TIME def, minimum;
+    struct get_device_period_params query = {"headphones", eRender, E_FAIL, &def, &minimum};
 
+    current_device = saved_headphones = 1;
     ca_mix_candidate(endpoint);
-    assert(!ca_take_period(eRender, endpoint)); /* standalone */
+    assert(!unix_get_device_period(&query) && query.result == S_OK && ca_negotiation.stage == CA_EMPTY);
     ca_mix_candidate(endpoint);
     ca_begin_initialize(NULL);
     endpoint[0] = 'x';
-    assert(!ca_take_period(eRender, endpoint)); /* reused address */
-    ca_mix_candidate("speaker");
-    ca_begin_initialize(NULL);
-    ca_negotiation.result = E_FAIL;
-    assert(ca_take_period(eRender, "speaker") && ca_negotiation.stage == CA_EMPTY);
-    assert(!ca_take_period(eRender, "speaker"));
-    ca_mix_candidate("speaker");
+    query.device = endpoint;
+    assert(!unix_get_device_period(&query) && FAILED(query.result) && ca_negotiation.stage == CA_EMPTY);
+    query.device = "headphones";
+    ca_mix_candidate(query.device);
     ca_begin_initialize(NULL);
     ca_cancel_initialize(NULL);
-    assert(!ca_take_period(eRender, "speaker"));
-    ca_mix_candidate("speaker");
+    assert(!unix_get_device_period(&query) && ca_negotiation.stage == CA_EMPTY);
+
+    /* Standalone mix followed by exclusive Initialize after a period change. */
+    ca_mix_candidate(query.device);
     ca_begin_initialize(NULL);
-    ca_negotiation.result = S_OK;
-    assert(ca_take_period(eRender, "speaker"));
+    ca_negotiation.period = 128;
+    devices[0].frames = 960;
+    assert(!unix_get_device_period(&query) && query.result == S_OK && def == 200000);
+    assert(ca_negotiation.stage == CA_CREATE && ca_negotiation.period == 960);
     assert(!unix_create_stream(&init) && FAILED(init.result) && ca_negotiation.stage == CA_EMPTY);
-    assert(!ca_take_period(eRender, "speaker"));
+    devices[0].frames = 128;
+    saved_headphones = 0;
 
     ca_negotiation.rate = 96000;
     ca_negotiation.period = ca_negotiation.minimum = 1024;
@@ -1283,7 +1312,13 @@ static void partial_client(unsigned rate, unsigned refill)
     {
         fake_time = tick * rate / 1000;
         fake_now += 1000000;
-        if (fake_time >= next_write)
+        if (refill == 128)
+        {
+            unsigned padding = unix_client_padding(s);
+            assert(padding <= 128);
+            if (padding < 128) unix_queue_pcm(s, 128 - padding);
+        }
+        else if (fake_time >= next_write)
         {
             unsigned padding = unix_client_padding(s);
             if (refill == 512) unix_queue_pcm(s, refill);
@@ -1295,11 +1330,12 @@ static void partial_client(unsigned rate, unsigned refill)
             next_write += refill;
         }
         assert(ca_system_tick(s) && s->system->lead == rate * 22 / 100);
-        assert(ca_played(s) == (uint64_t)max(0, fake_time - first_pts));
-        assert((uint64_t)(packet_end - first_pts) == ca_played(s) + s->system->submitted);
+        if (pushes) assert(ca_played(s) == (uint64_t)max(0, fake_time - first_pts));
+        if (pushes) assert((uint64_t)(packet_end - first_pts) == ca_played(s) + s->system->submitted);
         assert(s->written_frames == ca_played(s) + s->downstream + unix_client_padding(s));
     }
     if (refill == 512) assert(short_packets);
+    if (refill == 128) assert(pushes > 300 && first_pts == 10560 + 48);
     check_packets = 0;
     stop_and_check(s, 0, ca_played(s));
     ca_system_close(s);
@@ -1334,6 +1370,14 @@ static void small_client(void)
     assert(ca_system_tick(s) && !pushes && !unix_client_padding(s));
     unix_queue_pcm(s, 128);
     assert(ca_system_tick(s) && pushes == 1 && s->system->submitted == 240);
+    UINT32 safe = s->system->safe, latency;
+    fail_latency = TRUE;
+    fake_now += 250000000;
+    assert(ca_system_tick(s) && s->system->route_failures == 1 && s->system->safe == safe);
+    assert(!s->system->running && safe > 0);
+    assert(ca_get_max_stream_latency(1, kAudioDevicePropertyScopeOutput, &latency) == S_OK && latency == 42);
+    fail_latency = FALSE;
+    assert(ca_system_tick(s) && !s->system->route_failures && s->system->safe == safe);
     stop_and_check(s, 0, ca_played(s));
     assert(!unix_reset(&reset) && reset.result == S_OK);
     assert(!unix_start(&start) && start.result == S_OK);
@@ -1345,6 +1389,10 @@ static void small_client(void)
     UINT32 padding;
     struct get_current_padding_params get = {(uintptr_t)s, &padding, E_FAIL};
     assert(!unix_get_current_padding(&get) && get.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    uint64_t position = UINT64_MAX;
+    struct get_position_params clock = {(uintptr_t)s, FALSE, S_OK, &position, NULL};
+    assert(!unix_get_position(&clock) && clock.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    assert(position == UINT64_MAX);
     ca_system_close(s);
     fake_dispose(s->unit);
     macgacha_spatial_dispose(s);
@@ -1620,10 +1668,14 @@ int main(void)
     retry_budget_resets_on_device_change();
     mixer_render_lease();
     unix_volume_is_stream_only();
+    assert(mg_game_layer(0, 25, 1000) && mg_game_layer(26, 25, 1000) && mg_game_layer(1001, 25, 1000));
+    assert(mg_game_layer(27, 25, 1000) && mg_game_layer(1002, 25, 1000));
+    assert(!mg_game_layer(25, 25, 1000) && !mg_game_layer(1000, 25, 1000));
     negotiation_timing();
     partial_client(48000, 480);
     partial_client(48000, 512);
     partial_client(44100, 512);
+    partial_client(48000, 128);
     small_client();
     latency_policy();
     focus_overrides();
