@@ -42,27 +42,33 @@ import RuntimeManager
         settings.compatibilityPatches = false
         settings.surroundSound = audio
         settings.surroundSystemSpatial = system
-        for mode in 0...2 {
-            settings.surroundLowLatency = mode != 0
-            settings.surroundFocusedLeadMs = mode == 1 ? nil : 140
-            settings.surroundUnfocusedLeadMs = mode == 1 ? nil : 240
+        let cases: [(Bool, Bool, Int?, Int?, Bool)] = [
+            // Game Mode, beta, focused override, background override, enable focus handling
+            (true, false, 140, 240, false), (true, true, nil, nil, true), (false, true, nil, nil, false),
+            (false, true, 140, 240, true), (false, true, nil, 240, true), (false, true, 140, nil, true)
+        ]
+        for (gameMode, beta, focused, background, enabled) in cases {
+            settings.surroundLowLatency = beta
+            settings.surroundFocusedLeadMs = focused
+            settings.surroundUnfocusedLeadMs = background
             for capable in [false, true] {
                 for overlay in [false, true] {
                     let helper = GameModeRuntime(game: game, root: root, wineBinary: root.appendingPathComponent("wine"),
-                        wineserver: root.appendingPathComponent("wineserver"), gameModeEnabled: false,
+                        wineserver: root.appendingPathComponent("wineserver"), gameModeEnabled: gameMode,
                         surroundModule: overlay ? SurroundAudio.modulePath.resolved(against: root) : nil)
                     let result = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: root, prefix: root,
                         wineBinary: root.appendingPathComponent("wine"), proxyPort: 1, componentRoots: [.surroundAudio: root],
                         baseEnvironment: ["MACGACHA_SURROUND": "system", "MACGACHA_SURROUND_ADAPTIVE": "1",
                             "MACGACHA_SURROUND_LOW_LATENCY": "1", "MACGACHA_SURROUND_LEAD_FOCUSED_MS": "90",
                             "MACGACHA_SURROUND_LEAD_UNFOCUSED_MS": "300"], runtimeBundleID: SurroundAudio.wine1122BundleID,
-                        gameModeRuntime: helper, gameModeEnabled: false, supportsSystemSpatial: capable, operatingSystemVersion: macOS26)
+                        gameModeRuntime: helper, gameModeEnabled: gameMode, supportsSystemSpatial: capable, operatingSystemVersion: macOS26)
                     let expected = audio && overlay ? (system && capable ? "system" : "1") : nil
                     #expect(result.environment["MACGACHA_SURROUND"] == expected)
-                    let low = expected == "system" && mode != 0
+                    let low = expected == "system" && enabled
                     #expect(result.environment["MACGACHA_SURROUND_LOW_LATENCY"] == (low ? "1" : nil))
-                    #expect(result.environment["MACGACHA_SURROUND_LEAD_FOCUSED_MS"] == (low && mode == 2 ? "140" : nil))
-                    #expect(result.environment["MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"] == (low && mode == 2 ? "240" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_LEAD_FOCUSED_MS"] == (low && focused != nil ? "140" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"] == (low && background != nil ? "240" : nil))
+                    #expect(result.environment["MACGACHA_SURROUND_SAFE_FOCUSED"] == (low && !gameMode && focused == nil ? "1" : nil))
                     #expect(result.environment["MACGACHA_SURROUND_ADAPTIVE"] == nil)
                 }
             }

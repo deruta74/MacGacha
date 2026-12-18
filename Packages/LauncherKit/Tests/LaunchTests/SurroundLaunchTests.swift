@@ -69,9 +69,17 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let manifest = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"), includeDraftComponents: true)
+        let manifest = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let id = system ? SurroundAudio.wine1122Revision3ComponentID : SurroundAudio.componentID
-        let descriptor = try #require(manifest.component(id: SafeIdentifier(id)))
+        let descriptor: RuntimeComponent
+        if system {
+            let bytes = try ContainedFileSystem(root: root).readFile(
+                at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096)
+            descriptor = try JSONDecoder().decode(RuntimeComponent.self, from: bytes)
+            #expect(descriptor.id.rawValue == id)
+        } else {
+            descriptor = try #require(manifest.component(id: SafeIdentifier(id)))
+        }
         let bundle = InstalledRuntimeBundle(id: try SafeIdentifier(system ? SurroundAudio.wine1122BundleID : SurroundAudio.bundleID), root: f.bundle.root,
             wineBinary: f.bundle.wineBinary, digest: f.bundle.digest, source: .download)
         let component = f.paths.runtimes.appendingPathComponent("surroundAudio").appendingPathComponent(descriptor.version.rawValue)

@@ -31,12 +31,16 @@ struct SurroundAudioIntegrationTests {
         #expect(descriptor.id.rawValue == SurroundAudio.wine1122Revision3ComponentID)
         #expect(try RuntimeManifest.load(from: url).component(id: descriptor.id) == nil)
         #expect(published.component(id: descriptor.id) == nil)
+        #if DEBUG
         let bundled = try #require(local.component(id: descriptor.id))
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         #expect(try encoder.encode(bundled) == encoder.encode(descriptor))
-        #expect(bundled.supportsSystemSpatial)
-        #expect(SurroundAudio.profiles(for: bundled.id.rawValue) == [SurroundAudio.wine1122BundleID])
+        #else
+        #expect(local.component(id: descriptor.id) == nil)
+        #endif
+        #expect(descriptor.supportsSystemSpatial)
+        #expect(SurroundAudio.profiles(for: descriptor.id.rawValue) == [SurroundAudio.wine1122BundleID])
         #expect(RuntimeCatalog.bundled(local).recommendedHelpers == RuntimeCatalog.bundled(published).recommendedHelpers)
     }
 
@@ -48,7 +52,11 @@ struct SurroundAudioIntegrationTests {
         let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 3, "components": [item], "draftComponents": [item]])
         let file = temp.url.appendingPathComponent("manifest.json")
         try data.write(to: file)
+        #if DEBUG
         #expect(throws: LauncherError.io("Duplicate runtime component ID")) { try RuntimeManifest.load(from: file, includeDraftComponents: true) }
+        #else
+        #expect(try RuntimeManifest.load(from: file, includeDraftComponents: true).components.count == 1)
+        #endif
     }
 
     @Test func revision2UsesTheWine1122ProfileWithoutChangingTheBaseline() {
@@ -68,8 +76,12 @@ struct SurroundAudioIntegrationTests {
 
     @Test(.timeLimit(.minutes(3)), .enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD"] != nil))
     func verifiesInstallsAndLoads1122Revision3ModuleWithoutWine() async throws {
-        try await verify(variable: "MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD", id: SurroundAudio.wine1122Revision3ComponentID,
-            archive: "surround-audio-wine-11.22-3.zip", checker: "check-surround-audio-1122-rev3.py")
+        let bytes = try ContainedFileSystem(root: Self.repository).readFile(
+            at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096)
+        let component = try JSONDecoder().decode(RuntimeComponent.self, from: bytes)
+        #expect(component.id.rawValue == SurroundAudio.wine1122Revision3ComponentID)
+        try await verify(variable: "MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD",
+            archive: "surround-audio-wine-11.22-3.zip", checker: "check-surround-audio-1122-rev3.py", component: component)
     }
 
     private static var repository: URL {
@@ -79,7 +91,7 @@ struct SurroundAudioIntegrationTests {
     }
 
     private func verify(variable: String, id: String, archive: String, checker: String) async throws {
-        let manifest = try RuntimeManifest.load(from: Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json"), includeDraftComponents: true)
+        let manifest = try RuntimeManifest.load(from: Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json"))
         let component = try #require(manifest.components.first { $0.id.rawValue == id })
         try await verify(variable: variable, archive: archive, checker: checker, component: component)
     }

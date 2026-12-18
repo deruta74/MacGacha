@@ -166,7 +166,12 @@ public enum LaunchResolver {
         if surroundActive {
             let system = settings.surroundSystemSpatial && supportsSystemSpatial && runtimeBundleID == SurroundAudio.wine1122BundleID
             environment["MACGACHA_SURROUND"] = system ? "system" : "1"
-            if system && settings.surroundLowLatency {
+            let automaticReduction = gameModeEnabled
+            let overrides = settings.surroundFocusedLeadMs != nil || settings.surroundUnfocusedLeadMs != nil
+            if system && settings.surroundLowLatency && (automaticReduction || overrides) {
+                if !automaticReduction && settings.surroundFocusedLeadMs == nil {
+                    environment["MACGACHA_SURROUND_SAFE_FOCUSED"] = "1"
+                }
                 environment["MACGACHA_SURROUND_LOW_LATENCY"] = "1"
                 environment["MACGACHA_SURROUND_LEAD_FOCUSED_MS"] = settings.surroundFocusedLeadMs.map(String.init)
                 environment["MACGACHA_SURROUND_LEAD_UNFOCUSED_MS"] = settings.surroundUnfocusedLeadMs.map(String.init)
