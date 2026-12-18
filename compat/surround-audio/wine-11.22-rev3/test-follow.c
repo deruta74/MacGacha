@@ -417,9 +417,10 @@ static OSStatus fake_listen(AudioUnit unit, AudioUnitPropertyID property,
 #include "macgacha-spatial.h"
 static int blocked, fail_standby;
 static int fake_changed, fake_muted, fake_failed, pushes, flushes;
-static int64_t first_pts, last_pts;
+static int64_t first_pts, last_pts, packet_end;
+static int check_packets, short_packets;
 static float first_frame[8];
-static void *mg_av_create(unsigned rate) { creates++; assert(rate == 48000); return &fake_time; }
+static void *mg_av_create(unsigned rate) { creates++; assert(rate == 48000 || rate == 44100); return &fake_time; }
 static void mg_av_destroy(void *handle) { assert(handle == &fake_time); }
 static int64_t mg_av_boundary(void *handle, int64_t now)
 {
@@ -439,7 +440,13 @@ static int mg_av_poll(void *handle, int mute, int64_t *time, int *changed)
 }
 static int mg_av_push(void *handle, const float *pcm, unsigned frames, int64_t pts)
 {
-    assert(frames >= 240 && frames <= 480 && pts >= fake_time);
+    assert(frames && frames <= 240 && pts >= fake_time);
+    if (check_packets)
+    {
+        if (pushes) assert(pts == packet_end);
+        packet_end = pts + frames;
+        if (frames < 221) short_packets++;
+    }
     last_pts = pts;
     if (!pushes++) { first_pts = pts; memcpy(first_frame, pcm, sizeof(first_frame)); }
     return 1;
@@ -587,6 +594,48 @@ static OSStatus unexpected_capture(void *user, AudioUnitRenderActionFlags *flags
 
 #define AudioUnitRemovePropertyListenerWithUserData(u,p,f,c) ((void)0)
 #include "macgacha-stream.h"
+
+static void negotiation_timing(void)
+{
+    char endpoint[] = "speaker";
+    UINT32 frames = 512, estimate;
+    WAVEFORMATEX invalid = {.wFormatTag = WAVE_FORMAT_EXTENSIBLE, .nChannels = 2};
+    struct create_stream_params init = {.device = "speaker", .fmt = &invalid};
+
+    ca_mix_candidate(endpoint);
+    assert(!ca_take_period(eRender, endpoint)); /* standalone */
+    ca_mix_candidate(endpoint);
+    ca_begin_initialize(NULL);
+    endpoint[0] = 'x';
+    assert(!ca_take_period(eRender, endpoint)); /* reused address */
+    ca_mix_candidate("speaker");
+    ca_begin_initialize(NULL);
+    ca_negotiation.result = E_FAIL;
+    assert(ca_take_period(eRender, "speaker") && ca_negotiation.stage == CA_EMPTY);
+    assert(!ca_take_period(eRender, "speaker"));
+    ca_mix_candidate("speaker");
+    ca_begin_initialize(NULL);
+    ca_cancel_initialize(NULL);
+    assert(!ca_take_period(eRender, "speaker"));
+    ca_mix_candidate("speaker");
+    ca_begin_initialize(NULL);
+    ca_negotiation.result = S_OK;
+    assert(ca_take_period(eRender, "speaker"));
+    assert(!unix_create_stream(&init) && FAILED(init.result) && ca_negotiation.stage == CA_EMPTY);
+    assert(!ca_take_period(eRender, "speaker"));
+
+    ca_negotiation.rate = 96000;
+    ca_negotiation.period = ca_negotiation.minimum = 1024;
+    ca_negotiation.maximum = 2048;
+    assert(ca_client_period(48000, &frames, &estimate) && frames == 512 && estimate == 512);
+    frames = 2000;
+    assert(ca_client_period(44100, &frames, &estimate) && frames == 940 && estimate == 471);
+    frames = 1;
+    assert(ca_client_period(44100, &frames, &estimate) && frames == 471);
+    ca_negotiation.rate = 48000;
+    assert(ca_client_period(96000, &frames, &estimate) && frames == 2048);
+    puts("PASS: one-shot initialization timing and client-rate period bounds");
+}
 
 static void removed_virtual_endpoint(void)
 {
@@ -1208,9 +1257,9 @@ static void stop_and_check(struct coreaudio_stream *s, int64_t advance, uint64_t
     assert(ca_system_tick(s) && ca_played(s) == position);
 }
 
-static void partial_client(void)
+static void partial_client(unsigned rate, unsigned refill)
 {
-    WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
+    WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = rate};
     unsigned channels = 0;
     stream_handle handle = 0;
     struct create_stream_params init = {.device = MACGACHA_SURROUND_ENDPOINT "headphones",
@@ -1220,28 +1269,38 @@ static void partial_client(void)
     current_device = 1;
     speaker_latency = 10560 - 2400 - 32 - 128 - 96;
     fake_system = TRUE;
-    fake_time = pushes = 0;
+    fake_time = pushes = short_packets = 0;
+    check_packets = 1;
     macgacha_surround_mix_format(&fmt, 2);
     assert(!unix_create_stream(&init) && init.result == S_OK);
     struct coreaudio_stream *s = handle_get_stream(handle);
     struct start_params start = {(uintptr_t)s, E_FAIL};
-    assert(unix_client_size(s) == 4800 && s->period_frames == 480);
+    assert(unix_client_size(s) == rate / 10 && s->period_frames == rate / 100);
     assert(!unix_start(&start) && start.result == S_OK);
-    for (unsigned ms = 0; ms <= 2000; ms++)
+    /* A refill every 512 frames need not align with a producer tick. */
+    unsigned next_write = 0;
+    for (unsigned tick = 0; tick <= 2000; tick++)
     {
-        fake_time = ms * 48;
+        fake_time = tick * rate / 1000;
         fake_now += 1000000;
-        if (!(ms % 10))
+        if (fake_time >= next_write)
         {
             unsigned padding = unix_client_padding(s);
-            assert(padding <= 960);
-            if (padding < 960) unix_queue_pcm(s, 960 - padding);
+            if (refill == 512) unix_queue_pcm(s, refill);
+            else
+            {
+                assert(padding <= 960);
+                if (padding < 960) unix_queue_pcm(s, 960 - padding);
+            }
+            next_write += refill;
         }
-        assert(ca_system_tick(s) && s->system->lead == 10560 && s->system->quantum == 240);
-        assert(last_pts == 10560 + (pushes - 1) * 240);
-        assert(ca_played(s) == (ms > 220 ? (ms - 220) * 48 : 0));
+        assert(ca_system_tick(s) && s->system->lead == rate * 22 / 100);
+        assert(ca_played(s) == (uint64_t)max(0, fake_time - first_pts));
+        assert((uint64_t)(packet_end - first_pts) == ca_played(s) + s->system->submitted);
         assert(s->written_frames == ca_played(s) + s->downstream + unix_client_padding(s));
     }
+    if (refill == 512) assert(short_packets);
+    check_packets = 0;
     stop_and_check(s, 0, ca_played(s));
     ca_system_close(s);
     release_ring(s);
@@ -1249,7 +1308,7 @@ static void partial_client(void)
     free(s);
     speaker_latency = 108;
     fake_system = FALSE;
-    puts("PASS: continuous two-period refill at 220 ms lead and synchronous Stop");
+    printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
 }
 
 static void small_client(void)
@@ -1365,6 +1424,10 @@ static void focus_overrides(void)
     a.focus_ms = 125;
     for (unsigned i = 0; i < 10; i++) ca_select_lead(&s, 3100000000ULL + i * 50000000, FALSE);
     assert(!window_reads && a.lead == 6000);
+    a.focus_ms = a.safe_focused = 0;
+    a.safe = 7200;
+    ca_select_lead(&s, 4000000000ULL, TRUE);
+    assert(!window_reads && a.lead == a.safe);
     focused = 0;
     puts("PASS: Game Mode off and explicit windowed lead skip the full-screen probe");
 }
@@ -1557,7 +1620,10 @@ int main(void)
     retry_budget_resets_on_device_change();
     mixer_render_lease();
     unix_volume_is_stream_only();
-    partial_client();
+    negotiation_timing();
+    partial_client(48000, 480);
+    partial_client(48000, 512);
+    partial_client(44100, 512);
     small_client();
     latency_policy();
     focus_overrides();

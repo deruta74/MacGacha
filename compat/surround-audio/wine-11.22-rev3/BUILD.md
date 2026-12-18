@@ -20,15 +20,21 @@ native discrete handling. Other values keep the stock Wine 1.3 behavior.
 
 Each system stream owns one AVSampleBufferAudioRenderer and one
 AVSampleBufferRenderSynchronizer. A dedicated pthread copies interleaved
-float32 from the original ring in 5 ms packets at the negotiated rate,
+float32 from the original ring in packets of up to 5 ms at the negotiated rate,
 applies stream gains and maps Windows 0x63f to MPEG 7.1 C with
-`0,1,2,3,6,7,4,5`. Short writes coalesce for up to 5 ms before a tail is padded with silence. Only PCM advances
-position. The renderer accepts multichannel spatialization and follows the
+`0,1,2,3,6,7,4,5`. Short writes coalesce for up to 5 ms. The sample
+count, next timestamp and ledger all use the actual tail length. Adjacent
+packets share a ledger entry. The renderer accepts multichannel spatialization and follows the
 default device. Master mute acts only on the renderer, including queued
 packets. PCM retains the last nonzero master and current channel gains.
 The producer creates the rev2 DefaultOutput unit and mixer only on fallback.
 Shared GetMixFormat snapshots virtual endpoint timing before Wine takes
-its session lock. Start, Stop and Reset publish generations under the ring
+its session lock. Only the Wine 11.22 Initialize sequence through
+`main_loop_start` can consume that snapshot for one period lookup and
+one create attempt. Standalone period reads query the device. The system
+path converts hardware bounds to the client rate, rounding the minimum
+up and maximum down (up for a fixed fractional period).
+Start, Stop and Reset publish generations under the ring
 lock. The producer owns renderer setup, enqueue, pause, flush and teardown.
 A separate Reset generation prevents old packets from retiring new PCM.
 No CoreAudio render callback enters the bridge.
@@ -53,7 +59,8 @@ the portion of each scheduled PCM interval before now plus the current
 lead. Only that portion earns downstream credit. Silence and timestamp
 gaps earn none. Advertised capacity does not predict the client's refill
 target. The fake client maintains 20 ms of padding in a 100 ms buffer
-with a 220 ms lead and checks uninterrupted 5 ms packet timestamps.
+with a 220 ms lead. Separate 512-frame refill cases check contiguous
+timestamps and played frames at 48 and 44.1 kHz.
 The ring reserves 65,536 downstream frames (one second above 65,536 Hz
 for the beta). Clients smaller than two packets also use
 this reserve to accumulate partial writes without starving the producer. Thus written minus played equals client
@@ -99,9 +106,10 @@ The producer reads the thread-safe active property of
 pumps AppKit events in the game process, so its main run loop updates that
 property. No dispatch to the main queue or work in a render callback is
 required. A process that never becomes active keeps its background lead.
-For automatic reduction, the same producer tick checks Quartz window
-metadata only while focused. The result is cached until the next focus
-check. An on-screen layer-zero window owned by this PID must contain
+Only focused automatic streams with a safe lead above 150 ms request
+geometry. A process-wide utility queue task scans at most once per
+500 ms. Producers use the atomic result without waiting for Quartz.
+Positive results expire one second after the scan began. An on-screen layer-zero window owned by this PID must contain
 the bounds of an active display. Both use global Quartz coordinates.
 The probe reads no titles or pixels and requests no Screen Recording
 permission. Missing metadata and errors count as windowed. Display
@@ -109,7 +117,7 @@ coverage is a proxy for Game Mode eligibility. Actual engagement remains
 under macOS control.
 
 Allow two continuous seconds focused in full screen before reducing
-automatic lead. Leaving full screen restores safe lead on the next check
+automatic lead. Leaving full screen restores safe lead on the next cache update
 and resets the delay. Manual foreground values retain the focus delay
 and skip the window probe. The producer logs each transition once and
 reduces the scheduling window by at most one client period every 50 ms. Enqueue waits for the excess to play out.
@@ -175,10 +183,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 303,872 | `97d711167b98f960fabbc00d9436babb35f722b04f06559d0488b6dd5b33c0da` |
-| `x86_64-unix/winecoreaudio.so` | 134,480 | `fcc1b1c33044510e62385f17ca7d2588c2b2081fe9cc02a9b0bab82d2f8b0ba3` |
+| `surround-audio-wine-11.22-3.zip` | 306,172 | `70ce0373ddaf479a4a9d47ca63f29db1b54447e377ddd0895b660aea13302c15` |
+| `x86_64-unix/winecoreaudio.so` | 135,040 | `32d7790a259496a58603354e5d8d8d01083e0d0fd384f18b2377b5678b393add` |
 
-The ZIP expands to 1,150,948 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,158,306 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
