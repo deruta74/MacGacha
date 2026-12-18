@@ -2,16 +2,336 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Audio delay in the background" : {
-      "comment" : "Launch Details row comparing the audio delay while another app is active, in milliseconds or Automatic."
+      "comment" : "Launch Details row comparing the audio delay while another app is active, in milliseconds or Automatic.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audioverzögerung im Hintergrund"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retardo de audio en segundo plano"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Délai audio en arrière-plan"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeda audio di latar belakang"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドでのオーディオ遅延"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 오디오 지연 시간"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atraso de áudio em segundo plano"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задержка звука в фоне"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ความหน่วงของเสียงในพื้นหลัง"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Затримка звуку у фоні"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Độ trễ âm thanh khi chạy nền"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台时的音频延迟"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景時的音訊延遲"
+          }
+        }
+      }
     },
     "Audio delay while playing" : {
-      "comment" : "Launch Details row comparing the audio delay while the game is active, in milliseconds or Automatic."
+      "comment" : "Launch Details row comparing the audio delay while the game is active, in milliseconds or Automatic.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audioverzögerung beim Spielen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retardo de audio al jugar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Délai audio en jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeda audio saat bermain"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレイ中のオーディオ遅延"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플레이 중 오디오 지연 시간"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atraso de áudio ao jogar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Задержка звука во время игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ความหน่วงของเสียงขณะเล่น"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Затримка звуку під час гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Độ trễ âm thanh khi chơi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏时的音频延迟"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲時的音訊延遲"
+          }
+        }
+      }
     },
     "Lower audio latency (beta)" : {
-      "comment" : "Launch Details row comparing whether the lower latency option for spatial audio is enabled."
+      "comment" : "Launch Details row comparing whether the lower latency option for spatial audio is enabled.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geringere Audiolatenz (Beta)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menor latencia de audio (beta)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latence audio réduite (bêta)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latensi audio lebih rendah (beta)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オーディオ低遅延（ベータ）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오 지연 시간 줄이기(베타)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menor latência de áudio (beta)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пониженная задержка звука (бета)"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลดความหน่วงของเสียง (เบต้า)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знижена затримка звуку (бета)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giảm độ trễ âm thanh (beta)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "降低音频延迟（测试版）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "降低音訊延遲（測試版）"
+          }
+        }
+      }
     },
     "macOS Spatial Audio" : {
-      "comment" : "Launch Details row comparing whether macOS renders spatial audio for the game."
+      "comment" : "Launch Details row comparing whether macOS renders spatial audio for the game.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D-Audio von macOS"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio espacial de macOS"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio spatial de macOS"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio Spasial macOS"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOSの空間オーディオ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 공간 음향"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Áudio Espacial do macOS"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пространственное аудио macOS"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เสียงรอบทิศทางของ macOS"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Просторове аудіо macOS"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Âm thanh Không gian của macOS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 空间音频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 空間音訊"
+          }
+        }
+      }
     },
     "Automatic: %@ in full screen with Game Mode on" : {
       "comment" : "Subtitle of the playing audio delay switch; the argument is a duration such as 150 ms",
@@ -25,7 +345,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automático: %@ en pantalla completa con el modo Juego"
+            "value" : "Automático: %@ en pantalla completa con el Modo de juego"
           }
         },
         "fr" : {
@@ -55,7 +375,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automático: %@ em tela cheia com o Modo de Jogo"
+            "value" : "Automático: %@ em tela cheia com o Modo Jogo"
           }
         },
         "ru" : {
@@ -606,7 +926,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En pantalla completa con el modo Juego activado, MacGacha mantiene menos sonido en cola, porque el modo Juego acorta el retardo de los AirPods. Un valor que ajustes tú también se aplica en una ventana. Si el sonido chisporrotea o se corta, súbelo."
+            "value" : "En pantalla completa con el Modo de juego activado, MacGacha mantiene menos sonido en cola, porque el Modo de juego acorta el retardo de los AirPods. Un valor que ajustes tú también se aplica en una ventana. Si el sonido chisporrotea o se corta, súbelo."
           }
         },
         "fr" : {
@@ -636,7 +956,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Em tela cheia com o Modo de Jogo ativado, o MacGacha mantém menos som na fila, porque o Modo de Jogo encurta o atraso dos AirPods. Um valor que você definir também vale em uma janela. Se o som chiar ou parar, aumente-o."
+            "value" : "Em tela cheia com o Modo Jogo ativado, o MacGacha mantém menos som na fila, porque o Modo Jogo encurta o atraso dos AirPods. Um valor que você definir também vale em uma janela. Se o som chiar ou parar, aumente-o."
           }
         },
         "ru" : {
