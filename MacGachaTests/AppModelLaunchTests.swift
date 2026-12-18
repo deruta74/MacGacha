@@ -107,6 +107,27 @@ struct AppModelLaunchTests {
         #expect(!model.hasLaunchDetails("hi3"))
     }
 
+    @Test func diagnosticAudioRowsShowBothOverridesAndAutomatic() throws {
+        let digest = try Digest(algorithm: .sha256, hex: String(repeating: "1", count: 64))
+        func configuration(_ settings: LaunchSettings) -> LaunchConfiguration {
+            LaunchConfiguration(gameBuild: "1", bundleID: "wine", runtimeProfileID: "profile", runtimeDigest: digest,
+                componentIDs: [], compatibilityComponentIDs: [:], recipeVersion: 1, settings: settings)
+        }
+        var settings = LaunchSettings.defaults(for: "genshin")
+        settings.surroundUnfocusedLeadMs = 210
+        let previous = configuration(settings)
+        settings.surroundSystemSpatial = true
+        settings.surroundLowLatency = true
+        settings.surroundFocusedLeadMs = 150
+        settings.surroundUnfocusedLeadMs = nil
+        let rows = LaunchDiagnosticText.changedValues(previous: previous, attempted: configuration(settings))
+        #expect(rows.map(\.field) == ["surroundSystemSpatial", "surroundLowLatency", "surroundFocusedLeadMs", "surroundUnfocusedLeadMs"])
+        #expect(rows.map(\.previous) == [String(localized: "Off"), String(localized: "Off"), String(localized: "Automatic"),
+            Measurement(value: 210, unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated))])
+        #expect(rows.map(\.attempted) == [String(localized: "On"), String(localized: "On"),
+            Measurement(value: 150, unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated)), String(localized: "Automatic")])
+    }
+
     @Test func diagnosticDiffShowsEveryChangedValueIncludingIndividualSettings() throws {
         let digest = try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64))
         var settings = LaunchSettings.defaults(for: "genshin")

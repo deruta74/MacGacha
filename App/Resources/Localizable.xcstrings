@@ -1,6 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Audio delay in the background" : {
+      "comment" : "Launch Details row comparing the audio delay while another app is active, in milliseconds or Automatic."
+    },
+    "Audio delay while playing" : {
+      "comment" : "Launch Details row comparing the audio delay while the game is active, in milliseconds or Automatic."
+    },
+    "Lower audio latency (beta)" : {
+      "comment" : "Launch Details row comparing whether the lower latency option for spatial audio is enabled."
+    },
+    "macOS Spatial Audio" : {
+      "comment" : "Launch Details row comparing whether macOS renders spatial audio for the game."
+    },
     "Automatic: %@ in full screen with Game Mode on" : {
       "comment" : "Subtitle of the playing audio delay switch; the argument is a duration such as 150 ms",
       "localizations" : {
