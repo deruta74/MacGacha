@@ -450,7 +450,8 @@ static OSStatus fake_start(AudioUnit unit) { return fail_standby ? kAudioUnitErr
 #define MACGACHA_SURROUND_QUALIFICATION
 
 #include "macgacha-av.h"
-static int focused, focus_reads;
+static int focused, focus_reads, fullscreen, window_reads;
+static int mg_av_fullscreen(void) { assert(focused); window_reads++; return fullscreen; }
 static int mg_av_focused(void) { focus_reads++; return focused; }
 static int mg_av_feedback(void *av) { assert(0); return MG_NONE; }
 #include "macgacha-system.h"
@@ -1327,21 +1328,45 @@ static void latency_policy(void)
     a.low = TRUE;
     a.focus_ms = 125;
     a.background_ms = 240;
-    assert(ca_target(&a, 0, FALSE) == 11520);
-    assert(ca_target(&a, 1, TRUE) == 11520);
-    assert(ca_target(&a, 2000000001ULL, TRUE) == 6000);
+    assert(ca_target(&a, 0, FALSE, FALSE) == 11520);
+    assert(ca_target(&a, 1, TRUE, FALSE) == 11520);
+    assert(ca_target(&a, 2000000001ULL, TRUE, FALSE) == 6000);
     a.safe_focused = TRUE;
-    assert(ca_target(&a, 3000000000ULL, TRUE) == 6000);
+    assert(ca_target(&a, 3000000000ULL, TRUE, FALSE) == 6000);
     a.focus_ms = 0;
-    assert(ca_target(&a, 3000000000ULL, TRUE) == a.safe);
+    assert(ca_target(&a, 3000000000ULL, TRUE, FALSE) == a.safe);
+    assert(ca_target(&a, 4000000000ULL, TRUE, TRUE) == a.safe);
+    assert(ca_target(&a, 7000000000ULL, TRUE, TRUE) == a.safe);
     a.safe_focused = FALSE;
     a.focus_ms = 125;
+    assert(ca_target(&a, 8000000000ULL, TRUE, FALSE) == 11520);
     a.safe = 3000;
-    assert(ca_target(&a, 3000000000ULL, TRUE) == 6000);
+    assert(ca_target(&a, 11000000000ULL, TRUE, FALSE) == 6000);
     a.focus_ms = 0;
     a.background_ms = 0;
-    assert(ca_target(&a, 3000000000ULL, TRUE) == 3000);
-    assert(ca_target(&a, 3000000001ULL, FALSE) == 3000);
+    assert(ca_target(&a, 11000000000ULL, TRUE, FALSE) == 3000);
+    assert(ca_target(&a, 12000000000ULL, TRUE, TRUE) == 3000);
+    assert(ca_target(&a, 14000000000ULL, TRUE, TRUE) == 3000);
+    assert(ca_target(&a, 14000000001ULL, FALSE, FALSE) == 3000);
+}
+
+static void focus_overrides(void)
+{
+    struct ca_system a = {.rate = 48000, .safe = 10560, .lead = 10560, .safe_focused = TRUE,
+                          .low = TRUE, .background_ms = 100};
+    struct coreaudio_stream s = {.system = &a, .period_frames = 480, .bufsize_frames = 65536};
+    focused = fullscreen = 1;
+    window_reads = 0;
+    ca_select_lead(&s, 0, FALSE);
+    ca_select_lead(&s, 3000000000ULL, FALSE);
+    assert(!window_reads && a.lead == a.safe);
+    /* A manual focused lead still applies in a window with Game Mode off. */
+    fullscreen = 0;
+    a.focus_ms = 125;
+    for (unsigned i = 0; i < 10; i++) ca_select_lead(&s, 3100000000ULL + i * 50000000, FALSE);
+    assert(!window_reads && a.lead == 6000);
+    focused = 0;
+    puts("PASS: Game Mode off and explicit windowed lead skip the full-screen probe");
 }
 
 static void system_playback(BOOL stalled)
@@ -1368,7 +1393,7 @@ static void system_playback(BOOL stalled)
     current_device = 1;
     fake_system = TRUE;
     macgacha_surround_mix_format(&fmt, 2);
-    queries = creates = focus_reads = 0;
+    queries = creates = focus_reads = window_reads = 0;
     setenv("MACGACHA_SURROUND_LOW_LATENCY", stalled ? "01" : "1", 1);
     setenv("MACGACHA_SURROUND_LEAD_FOCUSED_MS", "1 ", 1);
     setenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS", "+60", 1);
@@ -1428,7 +1453,16 @@ static void system_playback(BOOL stalled)
     if (!stalled)
     {
         UINT32 safe = s->system->lead;
+        assert(!window_reads);
         focused = 1;
+        fake_now += 50000000;
+        assert(ca_system_tick(s) && s->system->lead == safe && window_reads == 1);
+        assert(ca_system_tick(s) && window_reads == 1);
+        fake_now += 3000000000ULL;
+        fake_time += 240;
+        assert(ca_system_tick(s) && s->system->lead == safe && window_reads == 2);
+        unix_queue_pcm(s, 4800 - unix_client_padding(s));
+        fullscreen = 1;
         fake_now += 50000000;
         assert(ca_system_tick(s) && s->system->lead == safe);
         for (int i = 1; i <= 60; i++)
@@ -1447,12 +1481,16 @@ static void system_playback(BOOL stalled)
         assert(s->system->lead == 7200);
         uint64_t position = ca_played(s);
         unsigned padding = unix_client_padding(s);
-        focused = 0;
-        fake_now += 50000000;
+        fullscreen = 0;
+        fake_now += 10000000;
         assert(ca_system_tick(s) && s->system->lead == safe && last_pts == fake_time + safe);
         assert(ca_played(s) == position && unix_client_padding(s) == padding);
+        int reads = window_reads;
+        focused = 0;
+        fake_now += 10000000;
+        assert(ca_system_tick(s) && window_reads == reads);
     }
-    else assert(!focus_reads);
+    else assert(!focus_reads && !window_reads);
     assert(!fake_muted && ca_played(s) > 30000 && s->held_frames > 4800);
     assert(s->held_frames == 4800 + s->downstream && s->downstream <= s->system->lead);
     current_device = 1;
@@ -1522,6 +1560,7 @@ int main(void)
     partial_client();
     small_client();
     latency_policy();
+    focus_overrides();
     system_playback(FALSE);
     system_playback(TRUE);
     REFERENCE_TIME latency;

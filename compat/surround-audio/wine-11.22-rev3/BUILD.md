@@ -81,14 +81,17 @@ handoff and Control Center Off, Fixed and Head Tracked options.
 Only shared virtual 7.1 with exact `MACGACHA_SURROUND=system` reads these
 controls. The per-game beta sets `MACGACHA_SURROUND_LOW_LATENCY=1`.
 The background default is the safe HAL lead above. The foreground default
-is the smaller of 150 ms and that lead when Game Mode is enabled.
+is the smaller of 150 ms and that lead only when Game Mode is enabled
+in MacGacha and the focused game covers a full display. Otherwise the
+automatic foreground lead stays at the safe value.
 With Game Mode off the resolver leaves the beta inactive unless a manual
 override exists. A background-only override sets
 `MACGACHA_SURROUND_SAFE_FOCUSED=1` to keep the foreground automatic
-lead safe. There is no full-screen check. Explicit
+lead safe. Explicit
 `MACGACHA_SURROUND_LEAD_FOCUSED_MS` (60–500) and
 `MACGACHA_SURROUND_LEAD_UNFOCUSED_MS` (60–1000) replace their respective
-defaults. Only canonical decimal integers are accepted. A short lead can
+defaults. A manual foreground value applies while focused even in a
+window or with Game Mode off. Only canonical decimal integers are accepted. A short lead can
 produce silent or crackling playback with no error from CoreMedia.
 
 The producer reads the thread-safe active property of
@@ -96,11 +99,28 @@ The producer reads the thread-safe active property of
 pumps AppKit events in the game process, so its main run loop updates that
 property. No dispatch to the main queue or work in a render callback is
 required. A process that never becomes active keeps its background lead.
-Focus changes are logged once per transition. On activation allow two
-seconds for Game Mode, then reduce the scheduling window by at most one
-client period every 50 ms. Enqueue waits for the excess to play out.
+For automatic reduction, the same producer tick checks Quartz window
+metadata only while focused. The result is cached until the next focus
+check. An on-screen layer-zero window owned by this PID must contain
+the bounds of an active display. Both use global Quartz coordinates.
+The probe reads no titles or pixels and requests no Screen Recording
+permission. Missing metadata and errors count as windowed. Display
+coverage is a proxy for Game Mode eligibility. Actual engagement remains
+under macOS control.
+
+Allow two continuous seconds focused in full screen before reducing
+automatic lead. Leaving full screen restores safe lead on the next check
+and resets the delay. Manual foreground values retain the focus delay
+and skip the window probe. The producer logs each transition once and
+reduces the scheduling window by at most one client period every 50 ms. Enqueue waits for the excess to play out.
 No PCM is skipped. A higher background target takes effect on detection
 by pausing, accounting and rescheduling retained PCM with a gap.
+
+A standalone x86_64 test app on macOS 27 confirmed Rosetta translation
+and denied Screen Recording preflight before and after the test. The
+bridge detected a windowed → display-covering → windowed transition
+and returned true on all 100 background-thread checks during coverage.
+Test actual Wine windows, AirPods synchronization and Game Mode separately.
 
 ### Diagnostic feedback
 
@@ -155,10 +175,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 301,964 | `ce4b531c691bb27a9f76678d807ad6edda93007a668787ba7922531296f98fe0` |
-| `x86_64-unix/winecoreaudio.so` | 133,536 | `116220e07fed992ba67e79123e046cae538d62c75c4509647d5f21f9428cda07` |
+| `surround-audio-wine-11.22-3.zip` | 303,872 | `97d711167b98f960fabbc00d9436babb35f722b04f06559d0488b6dd5b33c0da` |
+| `x86_64-unix/winecoreaudio.so` | 134,480 | `fcc1b1c33044510e62385f17ca7d2588c2b2081fe9cc02a9b0bab82d2f8b0ba3` |
 
-The ZIP expands to 1,145,798 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,150,948 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived

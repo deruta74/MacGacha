@@ -6,7 +6,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 @@ -1,6 +1,7 @@
  UNIXLIB   = winecoreaudio.so
 -UNIX_LIBS = $(COREAUDIO_LIBS)
-+UNIX_LIBS = $(COREAUDIO_LIBS) -framework AVFoundation -framework CoreMedia -framework Foundation -framework AppKit
++UNIX_LIBS = $(COREAUDIO_LIBS) -framework AVFoundation -framework CoreMedia -framework Foundation -framework AppKit -framework CoreGraphics
  
  SOURCES = \
  	coreaudio.c \
@@ -974,7 +974,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          hr = AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_AV_H
@@ -1006,6 +1006,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +#ifndef MACGACHA_FAKE_AV
 +int mg_av_focused(void);
++int mg_av_fullscreen(void);
 +#ifdef MACGACHA_SURROUND_QUALIFICATION
 +int mg_av_feedback(void *handle);
 +#endif
@@ -1021,7 +1022,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.m
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,221 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#if 0
@@ -1031,6 +1032,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#import <AVFoundation/AVFoundation.h>
 +#import <CoreMedia/CoreMedia.h>
 +#import <AppKit/NSRunningApplication.h>
++#import <CoreGraphics/CoreGraphics.h>
++#include <unistd.h>
 +#import "macgacha-av.h"
 +
 +/* Wine's Objective-C sources use manual reference counting. The notification
@@ -1058,6 +1061,46 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct mg_reader *reader;
 +#endif
 +};
++
++/* Producer only. Quartz reports window and display bounds in the same
++ * global coordinate space, including negative origins on other displays.
++ * Inspect only geometry, PID and layer. Never capture pixels or titles. */
++int mg_av_fullscreen(void)
++{
++    CGDirectDisplayID displays[32];
++    uint32_t count = 0, i;
++    CFIndex n;
++    int pid = getpid(), covers = 0;
++    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
++                                                   kCGWindowListExcludeDesktopElements, kCGNullWindowID);
++    if (!windows) return 0;
++    for (n = 0; n < CFArrayGetCount(windows) && !covers; ++n)
++    {
++        CFDictionaryRef info = CFArrayGetValueAtIndex(windows, n);
++        CFNumberRef owner = CFDictionaryGetValue(info, kCGWindowOwnerPID);
++        CFNumberRef layer;
++        CFDictionaryRef bounds;
++        CGRect rect;
++        int value;
++        if (!owner || !CFNumberGetValue(owner, kCFNumberIntType, &value) || value != pid) continue;
++        layer = CFDictionaryGetValue(info, kCGWindowLayer);
++        if (!layer || !CFNumberGetValue(layer, kCFNumberIntType, &value) || value) continue;
++        bounds = CFDictionaryGetValue(info, kCGWindowBounds);
++        if (!bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &rect) || CGRectIsEmpty(rect)) continue;
++        if (!count && CGGetActiveDisplayList(32, displays, &count) != kCGErrorSuccess) break;
++        for (i = 0; i < count; i++)
++        {
++            CGRect screen = CGDisplayBounds(displays[i]);
++            if (!CGRectIsEmpty(screen) && CGRectContainsRect(rect, screen))
++            {
++                covers = 1;
++                break;
++            }
++        }
++    }
++    CFRelease(windows);
++    return covers;
++}
 +
 +int mg_av_focused(void)
 +{
@@ -2827,7 +2870,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-system.h
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,505 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_SYSTEM_H
@@ -2852,7 +2895,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    /* Wine publishes generation/reset under the ring lock. All other
 +     * scheduling state belongs exclusively to the producer. */
 +    uint64_t generation, reset, seen, epoch, checked;
-+    BOOL running, blocked, partial, invalid, low, safe_focused, focused, observed;
++    BOOL running, blocked, partial, invalid, low, safe_focused, focused, fullscreen;
 +#ifdef MACGACHA_SURROUND_QUALIFICATION
 +    BOOL adaptive;
 +    uint64_t healthy, hold;
@@ -2910,21 +2953,23 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return (a->rate * ms + 999) / 1000;
 +}
 +
-+static UINT32 ca_target(struct ca_system *a, uint64_t now, BOOL focused)
++static UINT32 ca_target(struct ca_system *a, uint64_t now, BOOL focused, BOOL fullscreen)
 +{
 +    UINT32 foreground = a->focus_ms ? ca_ms(a, a->focus_ms) :
-+        a->safe_focused ? a->safe : min(a->safe, ca_ms(a, 150));
++        (a->safe_focused || !fullscreen) ? a->safe : min(a->safe, ca_ms(a, 150));
 +    UINT32 background = a->background_ms ? ca_ms(a, a->background_ms) : a->safe;
-+    if (a->focused != focused)
++    if (a->focused != focused || a->fullscreen != fullscreen)
 +    {
 +        a->focused = focused;
++        a->fullscreen = fullscreen;
 +        a->engage = now + 2000000000ULL;
 +        a->step_at = 0;
-+        fprintf(stderr, "macgacha-surround: focus=%d background-ms=%u focused-ms=%u\n",
-+            (int)focused, (unsigned)(1000 * background / a->rate),
++        fprintf(stderr, "macgacha-surround: focus=%d fullscreen=%d background-ms=%u focused-ms=%u\n",
++            (int)focused, (int)fullscreen, (unsigned)(1000 * background / a->rate),
 +            (unsigned)(1000 * foreground / a->rate));
 +    }
-+    if (!focused || now < a->engage) return background;
++    if (!focused) return background;
++    if (now < a->engage) return a->focus_ms ? background : a->safe;
 +    return foreground;
 +}
 +
@@ -3033,12 +3078,14 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 +    if (a->low)
 +    {
++        BOOL focused = a->focused, fullscreen = a->fullscreen;
 +        if (now >= a->focus_at)
 +        {
 +            a->focus_at = now + 10000000;
-+            a->observed = mg_av_focused();
++            focused = mg_av_focused();
++            fullscreen = focused && !a->focus_ms && !a->safe_focused && mg_av_fullscreen();
 +        }
-+        target = ca_target(a, now, a->observed);
++        target = ca_target(a, now, focused, fullscreen);
 +        if (!reanchor && target < a->lead)
 +        {
 +            if (now < a->step_at) return;
@@ -3127,7 +3174,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    {
 +        if (a->running) ca_system_flush(s);
 +        a->blocked = a->partial = FALSE;
-+        a->focused = a->observed = FALSE;
++        a->focused = a->fullscreen = FALSE;
 +        a->focus_at = 0;
 +        ca_acknowledge(a, generation);
 +        a->seen = generation;
