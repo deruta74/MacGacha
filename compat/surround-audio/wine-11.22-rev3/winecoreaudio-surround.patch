@@ -44,7 +44,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  #if !defined(MAC_OS_VERSION_12_0) || MAC_OS_X_VERSION_MAX_ALLOWED < MAC_OS_VERSION_12_0
  #define kAudioObjectPropertyElementMain kAudioObjectPropertyElementMaster
-@@ -81,10 +88,25 @@
+@@ -81,10 +88,26 @@
      os_unfair_lock lock;
      AudioComponentInstance unit;
      AudioComponentInstance mixer_unit;
@@ -65,13 +65,14 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    os_unfair_lock route_lock;
 +    struct ca_system *system;
 +    UINT32 downstream, system_latency;
++    float system_master;
 +    AudioDeviceID notified_device, oversized_device;
 +    UINT32 oversized_pull;
 +    BOOL reported_oversized_pull, listening_for_device;
  
      EDataFlow flow;
      DWORD flags;
-@@ -95,7 +117,7 @@
+@@ -95,7 +118,7 @@
      BOOL playing, please_quit;
      REFERENCE_TIME period;
      UINT32 period_frames;
@@ -80,7 +81,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      UINT32 lcl_offs_frames, held_frames, wri_offs_frames, tmp_buffer_frames;
      UINT32 cap_bufsize_frames, cap_offs_frames, cap_held_frames;
      UINT64 written_frames;
-@@ -296,10 +318,18 @@
+@@ -296,10 +319,18 @@
      for(i = 0; i < params->num; i++){
          const SIZE_T name_len = CFStringGetLength(info[i].name) + 1;
          CFIndex device_len;
@@ -100,7 +101,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
          needed += name_len * sizeof(WCHAR) + ((device_len + 1) & ~1);
  
-@@ -311,8 +341,11 @@
+@@ -311,8 +342,11 @@
              offset += name_len * sizeof(WCHAR);
  
              endpoint->device = offset;
@@ -114,7 +115,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
              ((char *)params->endpoints)[offset + device_len - 1] = '\0';
              offset += (device_len + 1) & ~1;
  
-@@ -357,7 +390,9 @@
+@@ -357,7 +391,9 @@
  static void silence_buffer(struct coreaudio_stream *stream, BYTE *buffer, UINT32 frames)
  {
      WAVEFORMATEXTENSIBLE *fmtex = (WAVEFORMATEXTENSIBLE*)stream->fmt;
@@ -125,7 +126,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          (stream->fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
           IsEqualGUID(&fmtex->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM))) &&
         stream->fmt->wBitsPerSample == 8)
-@@ -437,51 +472,7 @@
+@@ -437,51 +473,7 @@
      }
  }
  
@@ -178,7 +179,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static void ca_wrap_buffer(BYTE *dst, UINT32 dst_offs, UINT32 dst_bytes,
                             BYTE *src, UINT32 src_bytes)
-@@ -563,36 +554,6 @@
+@@ -563,36 +555,6 @@
  
      os_unfair_lock_unlock(&stream->lock);
      return noErr;
@@ -215,7 +216,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  }
  
  static AudioComponentInstance get_audiounit(EDataFlow dataflow, AudioDeviceID adevid,
-@@ -718,6 +679,7 @@
+@@ -718,6 +680,7 @@
          .mSelector = kAudioHardwarePropertyTranslateUIDToDevice,
      };
  
@@ -223,7 +224,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      uid = CFStringCreateWithCStringNoCopy(NULL, device, kCFStringEncodingUTF8, kCFAllocatorNull);
  
      size = sizeof(id);
-@@ -732,22 +694,6 @@
+@@ -732,22 +695,6 @@
          WARN("Failed to get device ID for UID %s\n", device);
  
      return id;
@@ -246,7 +247,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  }
  
  static UINT ca_channel_layout_to_channel_mask(const AudioChannelLayout *layout)
-@@ -1298,181 +1244,23 @@
+@@ -1298,181 +1245,23 @@
      return S_OK;
  }
  
@@ -434,7 +435,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +    AudioDeviceID device;
 +
-+    if (ca_system_active(stream) || (!stream->follows_default_output && !stream->spatial_buffer)) return;
++    if (stream->system || (!stream->follows_default_output && !stream->spatial_buffer)) return;
 +    os_unfair_lock_lock(&stream->route_lock);
 +    device = stream->follows_default_output ? ca_follow_render_route(stream) : stream->dev_id;
 +    macgacha_spatial_refresh(stream, device);
@@ -445,7 +446,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static NTSTATUS unix_release_stream( void *args )
  {
-@@ -1486,11 +1274,16 @@
+@@ -1486,11 +1275,16 @@
          NtClose(stream->timer_thread);
      }
  
@@ -462,7 +463,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(stream->mixer_unit) AudioComponentInstanceDispose(stream->mixer_unit);
      if(stream->converter) AudioConverterDispose(stream->converter);
      free(stream->resamp_buffer);
-@@ -1506,6 +1299,7 @@
+@@ -1506,6 +1300,7 @@
          NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer,
                              &size, MEM_RELEASE);
      }
@@ -470,7 +471,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      free(stream->fmt);
      free(stream);
      params->result = S_OK;
-@@ -1537,34 +1331,13 @@
+@@ -1517,6 +1312,7 @@
+     struct get_mix_format_params *params = args;
+     const AudioDeviceID dev_id = dev_id_from_device(params->device);
+ 
++    ca_negotiation.endpoint = NULL;
+     params->fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+ 
+     if(FAILED(params->result = get_device_channel_mask(dev_id, params->flow,
+@@ -1537,34 +1333,27 @@
  
      params->fmt->Samples.wValidBitsPerSample = params->fmt->Format.wBitsPerSample;
      params->fmt->Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
@@ -478,7 +487,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    {
 +        UInt32 channels;
 +        if (!macgacha_surround_device_channels(dev_id, &channels))
++        {
 +            macgacha_surround_mix_format(params->fmt, channels);
++            if (macgacha_system_requested(params->flow, AUDCLNT_SHAREMODE_SHARED, TRUE) &&
++                (macgacha_surround_device(params->device) != params->device ||
++                 (macgacha_surround_spatial_candidate(1, channels, 8) && dev_id == get_default_output())))
++            {
++                ca_negotiation.endpoint = params->device;
++                ca_negotiation.device = dev_id;
++                ca_negotiation.rate = params->fmt->Format.nSamplesPerSec;
++                ca_negotiation.result = get_device_period_frame_size(dev_id, params->flow, &ca_negotiation.period);
++                if (!FAILED(ca_negotiation.result))
++                    ca_negotiation.result = get_device_period_frame_range(dev_id, params->flow,
++                        &ca_negotiation.minimum, &ca_negotiation.maximum);
++            }
++        }
 +    }
      params->result = S_OK;
 -    return STATUS_SUCCESS;
@@ -511,7 +534,24 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      return STATUS_SUCCESS;
  }
  
-@@ -1679,6 +1452,7 @@
+@@ -1574,6 +1363,16 @@
+     unsigned int n_samples_per_sec;
+     AudioDeviceID dev_id;
+ 
++    if (params->flow == eRender && ca_negotiation.endpoint == params->device)
++    {
++        params->result = ca_negotiation.result;
++        if (FAILED(params->result)) return STATUS_SUCCESS;
++        if (params->def_period)
++            *params->def_period = muldiv(ca_negotiation.period, 10000000, ca_negotiation.rate);
++        if (params->min_period)
++            *params->min_period = muldiv(ca_negotiation.minimum, 10000000, ca_negotiation.rate);
++        return STATUS_SUCCESS;
++    }
+     dev_id = dev_id_from_device(params->device);
+     if (FAILED(params->result = get_device_sample_rate(dev_id, params->flow, &n_samples_per_sec)))
+         return STATUS_SUCCESS;
+@@ -1679,6 +1478,7 @@
              break;
          }
  
@@ -519,7 +559,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          ca_wrap_buffer(stream->local_buffer,
                         stream->wri_offs_frames * stream->fmt->nBlockAlign,
                         stream->bufsize_frames * stream->fmt->nBlockAlign,
-@@ -1695,124 +1469,56 @@
+@@ -1695,124 +1495,57 @@
      }
  }
  
@@ -592,12 +632,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  {
      struct get_latency_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
-+    AudioDeviceID device = get_stream_device(stream);
++    AudioDeviceID device;
      UInt32 latency, stream_latency, size;
      AudioObjectPropertyAddress addr;
      OSStatus sc;
  
      os_unfair_lock_lock(&stream->lock);
+-
 +    latency = stream->system_latency;
 +    os_unfair_lock_unlock(&stream->lock);
 +    if (latency)
@@ -606,7 +647,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        params->result = S_OK;
 +        return STATUS_SUCCESS;
 +    }
- 
++
++    device = get_stream_device(stream);
      addr.mScope = get_scope(stream->flow);
      addr.mSelector = kAudioDevicePropertyLatency;
      addr.mElement = 0;
@@ -671,7 +713,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      params->result = S_OK;
      return STATUS_SUCCESS;
  }
-@@ -1843,177 +1549,7 @@
+@@ -1843,177 +1576,7 @@
      }
  }
  
@@ -850,7 +892,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static NTSTATUS unix_get_capture_buffer(void *args)
  {
-@@ -2133,7 +1669,7 @@
+@@ -2133,7 +1696,7 @@
  
      os_unfair_lock_lock(&stream->lock);
  
@@ -859,7 +901,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
      if(stream->share == AUDCLNT_SHAREMODE_SHARED)
          *params->pos *= stream->fmt->nBlockAlign;
-@@ -2219,6 +1755,20 @@
+@@ -2219,6 +1782,20 @@
      struct get_prop_value_params *params = args;
      const PROPERTYKEY *prop = params->prop;
  
@@ -880,13 +922,10 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(IsEqualPropertyKey(*prop, DEVPKEY_Device_InstanceId)){
          DWORD vid = 0, pid = 0;
  
-@@ -2246,40 +1796,6 @@
-     }
+@@ -2249,40 +1826,6 @@
+     return STATUS_SUCCESS;
+ }
  
-     params->result = E_NOTIMPL;
--    return STATUS_SUCCESS;
--}
--
 -static NTSTATUS unix_set_volumes(void *args)
 -{
 -    struct set_volumes_params *params = args;
@@ -918,9 +957,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -        }
 -    }
 -
-     return STATUS_SUCCESS;
- }
+-    return STATUS_SUCCESS;
+-}
+-
+ static NTSTATUS unix_set_event_handle(void *args)
+ {
+     struct set_event_handle_params *params = args;
+@@ -2290,7 +1833,7 @@
+     HRESULT hr = S_OK;
  
+     os_unfair_lock_lock(&stream->lock);
+-    if(!stream->unit)
++    if(!stream->system && !stream->unit)
+         hr = AUDCLNT_E_DEVICE_INVALIDATED;
+     else if(!(stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK))
+         hr = AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.h
 @@ -0,0 +1,14 @@
@@ -932,7 +983,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +void *mg_av_create(unsigned rate);
 +void mg_av_destroy(void *handle);
-+void mg_av_pause(void *handle);
++int64_t mg_av_pause(void *handle);
 +void mg_av_start(void *handle);
 +/* Negative on failure, zero for backpressure. Clock units are client frames. */
 +int mg_av_poll(void *handle, int mute, int64_t *time, int *changed);
@@ -940,7 +991,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-av.m
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,157 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#if 0
@@ -958,6 +1009,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +{
 +@public
 +    int changed;
++    int64_t first_flushed;
 +}
 +@end
 +@implementation MacGachaWine1122RouteSignal
@@ -973,13 +1025,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    int rate;
 +};
 +
-+void mg_av_pause(void *handle)
++int64_t mg_av_pause(void *handle)
 +{
 +    struct mg_av *av = handle;
 +    @autoreleasepool
 +    {
++        CMTime time;
++        int64_t now, limit;
 +        av->sync.rate = 0;
++        time = [av->sync currentTime];
++        now = CMTIME_IS_NUMERIC(time) ?
++            CMTimeConvertScale(time, av->rate, kCMTimeRoundingMethod_RoundTowardZero).value : 0;
 +        [av->renderer flush];
++        if (!av->signal) return 0;
++        limit = __atomic_exchange_n(&av->signal->first_flushed, INT64_MAX, __ATOMIC_ACQ_REL);
++        return now < limit ? now : limit;
 +    }
 +}
 +
@@ -1022,6 +1082,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +            mg_av_destroy(av);
 +            return NULL;
 +        }
++        signal->first_flushed = INT64_MAX;
 +        av->renderer.allowedAudioSpatializationFormats = AVAudioSpatializationFormatMultichannel;
 +        av->sync.delaysRateChangeUntilHasSufficientMediaData = NO;
 +        [av->sync addRenderer:av->renderer];
@@ -1029,7 +1090,17 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        for (unsigned i = 0; i < 2; i++)
 +            av->observers[i] = [[NSNotificationCenter defaultCenter] addObserverForName:names[i]
 +                object:av->renderer queue:nil usingBlock:^(__unused NSNotification *note) {
-+                    __atomic_store_n(&signal->changed, 1, __ATOMIC_RELEASE);
++                    if (i) __atomic_store_n(&signal->changed, 1, __ATOMIC_RELEASE);
++                    else
++                    {
++                        NSValue *value = note.userInfo[AVSampleBufferAudioRendererFlushTimeKey];
++                        CMTime time = value ? value.CMTimeValue : kCMTimeInvalid;
++                        int64_t limit = CMTIME_IS_NUMERIC(time) ?
++                            CMTimeConvertScale(time, rate, kCMTimeRoundingMethod_RoundTowardZero).value : 0;
++                        /* Preserve the earliest boundary until the producer explicitly
++                         * flushes, serialized with enqueue on that same thread. */
++                        __atomic_fetch_min(&signal->first_flushed, limit, __ATOMIC_RELEASE);
++                    }
 +                }];
 +    }
 +    return av;
@@ -1050,7 +1121,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        if (!CMTIME_IS_NUMERIC(now) || av->renderer.status == AVQueuedSampleBufferRenderingStatusFailed)
 +            return -1;
 +        *time = CMTimeConvertScale(now, av->rate, kCMTimeRoundingMethod_RoundTowardZero).value;
-+        *changed = __atomic_exchange_n(&av->signal->changed, 0, __ATOMIC_ACQ_REL);
++        *changed = __atomic_exchange_n(&av->signal->changed, 0, __ATOMIC_ACQ_REL) ||
++            __atomic_load_n(&av->signal->first_flushed, __ATOMIC_ACQUIRE) != INT64_MAX;
 +        if (av->renderer.muted != !!mute) av->renderer.muted = !!mute;
 +        return av->renderer.readyForMoreMediaData;
 +    }
@@ -1079,7 +1151,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +}
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-buffer.h
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,224 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_BUFFER_H
@@ -1101,9 +1173,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +static UINT32 get_current_padding_nolock(struct coreaudio_stream *stream)
 +{
 +    if(stream->flow == eCapture) capture_resample(stream);
-+    /* A failed renderer may leave more than one client buffer to
-+     * drain through rev2. Never advertise free space during that drain. */
-+    if (stream->system) return min(stream->held_frames - stream->downstream, stream->client_bufsize_frames);
++    /* Keep issued credits until presentation, including during fallback. */
++    if (stream->system) return stream->held_frames - stream->downstream;
 +    return stream->held_frames;
 +}
 +
@@ -1131,7 +1202,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 +    static const WCHAR name[] = {'a','u','d','i','o','_','c','l','i','e','n','t','_','t','i','m','e','r',0};
 +
-+    if (stream->system) os_unfair_lock_lock(&stream->route_lock);
 +    os_unfair_lock_lock(&stream->lock);
 +
 +    if (stream->system && stream->system->invalid)
@@ -1141,12 +1211,12 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    else if(stream->playing)
 +        params->result = AUDCLNT_E_NOT_STOPPED;
 +    else{
++        if (stream->system) stream->system->generation++;
 +        stream->playing = TRUE;
 +        params->result = S_OK;
 +    }
 +
 +    os_unfair_lock_unlock(&stream->lock);
-+    if (stream->system) os_unfair_lock_unlock(&stream->route_lock);
 +    if(params->result == S_OK && (stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && !stream->timer_thread)
 +        create_unix_thread(&stream->timer_thread, name, unix_timer_loop, stream);
 +
@@ -1158,19 +1228,17 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct stop_params *params = args;
 +    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 +
-+    if (stream->system) os_unfair_lock_lock(&stream->route_lock);
 +    os_unfair_lock_lock(&stream->lock);
 +
 +    if(!stream->playing)
 +        params->result = S_FALSE;
 +    else{
++        if (stream->system) stream->system->generation++;
 +        stream->playing = FALSE;
 +        params->result = S_OK;
 +    }
 +
 +    os_unfair_lock_unlock(&stream->lock);
-+    if (params->result == S_OK && ca_system_active(stream)) ca_system_flush(stream->system);
-+    if (stream->system) os_unfair_lock_unlock(&stream->route_lock);
 +
 +    return STATUS_SUCCESS;
 +}
@@ -1180,7 +1248,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct reset_params *params = args;
 +    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 +
-+    if (stream->system) os_unfair_lock_lock(&stream->route_lock);
 +    os_unfair_lock_lock(&stream->lock);
 +
 +    if(stream->playing)
@@ -1192,6 +1259,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +            stream->written_frames = 0;
 +        else
 +            stream->written_frames += stream->held_frames;
++        if (stream->system) stream->system->reset = ++stream->system->generation;
 +        stream->held_frames = stream->downstream = 0;
 +        stream->lcl_offs_frames = 0;
 +        stream->wri_offs_frames = 0;
@@ -1201,7 +1269,6 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    }
 +
 +    os_unfair_lock_unlock(&stream->lock);
-+    if (stream->system) os_unfair_lock_unlock(&stream->route_lock);
 +    return STATUS_SUCCESS;
 +}
 +
@@ -1311,7 +1378,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-follow.h
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,423 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio follow fixes — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_FOLLOW_H
@@ -1446,6 +1513,11 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    os_unfair_lock_lock(&stream->lock);
 +    master = ca_gain_level(master);
 +    stream->stream_muted = master == 0.0f;
++    if (stream->system)
++    {
++        if (master) stream->system_master = master;
++        else master = stream->system_master;
++    }
 +    stream->apply_gains = FALSE;
 +    for (i = 0; i < stream->fmt->nChannels; ++i)
 +    {
@@ -1613,10 +1685,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    os_unfair_lock_unlock(&stream->lock);
 +}
 +
-+static BOOL ca_follow_init_ring(struct coreaudio_stream *stream)
++static BOOL ca_follow_capacity(struct coreaudio_stream *stream, UINT32 estimate)
 +{
 +    UINT32 align = stream->fmt->nBlockAlign, rate = stream->fmt->nSamplesPerSec;
-+    UINT32 estimate = ca_follow_device_frames(get_stream_device(stream), rate);
 +    UINT32 capacity = stream->bufsize_frames;
 +    uint64_t common = ((uint64_t)CA_FOLLOW_DEVICE_QUANTUM * rate +
 +                       CA_FOLLOW_COMMON_DEVICE_RATE - 1) / CA_FOLLOW_COMMON_DEVICE_RATE;
@@ -1629,6 +1700,13 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    if ((uint64_t)capacity + CA_FOLLOW_MAX_FRAMES > UINT_MAX / align) return FALSE;
 +    stream->client_bufsize_frames = capacity;
 +    stream->bufsize_frames = capacity + CA_FOLLOW_MAX_FRAMES;
++    return TRUE;
++}
++
++static BOOL ca_follow_init_ring(struct coreaudio_stream *stream)
++{
++    if (!ca_follow_capacity(stream, ca_follow_device_frames(get_stream_device(stream), stream->fmt->nSamplesPerSec)))
++        return FALSE;
 +    stream->listening_for_device = !AudioUnitAddPropertyListener(stream->unit, kAudioOutputUnitProperty_CurrentDevice,
 +                                                              ca_follow_device_changed, stream);
 +    if (stream->listening_for_device)
@@ -1706,6 +1784,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        stream->lcl_offs_frames += to_copy_frames;
 +        stream->lcl_offs_frames %= stream->bufsize_frames;
 +        stream->held_frames -= to_copy_frames;
++        stream->downstream -= min(stream->downstream, to_copy_frames);
 +    }else
 +        to_copy_bytes = to_copy_frames = 0;
 +
@@ -1725,7 +1804,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-spatial.h
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,507 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha surround audio — https://github.com/deruta74/MacGacha */
 +/* Unix-only. Included after Wine's stream, format and render helpers. */
@@ -1778,6 +1857,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        {
 +            AudioUnitUninitialize(stream->spatial_mixers[i]);
 +            AudioComponentInstanceDispose(stream->spatial_mixers[i]);
++            stream->spatial_mixers[i] = NULL;
 +        }
 +    free(stream->spatial_buffer);
 +    stream->spatial_buffer = NULL;
@@ -2209,7 +2289,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    if (!(stream->unit = get_audiounit(stream->flow, stream->dev_id, stream->follows_default_output)))
 +        return kAudioUnitErr_FailedInitialization;
-+    stream->dev_desc = input; /* Wine's ring always retains the unchanged interleaved 7.1 format. */
++    if (!stream->system) stream->dev_desc = input; /* Wine's ring always retains the unchanged interleaved 7.1 format. */
 +    /* A new device/SRC can ask for more frames without recreating this graph.
 +     * Reserve bounded conversion scratch once, off the real-time thread. */
 +    stream->spatial_frames = CA_FOLLOW_MAX_FRAMES;
@@ -2234,7 +2314,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-stream.h
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,342 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_STREAM_H
@@ -2317,6 +2397,17 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return STATUS_SUCCESS;
 +}
 +
++/* Shared Initialize calls GetMixFormat on this thread before taking
++ * sessions_lock, then queries periods and creates the stream under it.
++ * Carry only that endpoint's negotiation through the locked calls. */
++static __thread struct
++{
++    const char *endpoint;
++    AudioDeviceID device;
++    unsigned int rate, period, minimum, maximum;
++    HRESULT result;
++} ca_negotiation;
++
 +static NTSTATUS unix_create_stream(void *args)
 +{
 +    struct create_stream_params *params = args;
@@ -2325,6 +2416,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    AURenderCallbackStruct input;
 +    OSStatus sc;
 +    int spatial;
++    BOOL system;
 +    SIZE_T size;
 +
 +    params->result = S_OK;
@@ -2361,6 +2453,40 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    stream->flow = params->flow;
 +    stream->flags = params->flags;
 +    stream->share = params->share;
++    system = stream->fmt->nChannels > 2 &&
++             macgacha_system_requested(stream->flow, stream->share,
++                 macgacha_surround_device(params->device) != params->device ||
++                 ca_negotiation.endpoint == params->device);
++    if (system)
++    {
++        UINT32 estimate = 0;
++        stream->follows_default_output = TRUE;
++        if (ca_negotiation.endpoint == params->device)
++        {
++            Float64 scaled;
++            stream->dev_id = ca_negotiation.device;
++            if (FAILED(params->result = ca_negotiation.result)) goto end;
++            scaled = ceil((Float64)ca_negotiation.period * stream->fmt->nSamplesPerSec / ca_negotiation.rate);
++            if (scaled <= CA_FOLLOW_MAX_FRAMES) estimate = scaled;
++            stream->period_frames = max(ca_negotiation.minimum, min(stream->period_frames, ca_negotiation.maximum));
++        }
++        ca_negotiation.endpoint = NULL;
++        spatial = macgacha_spatial_input(stream->flow, stream->share, stream->dev_id, TRUE,
++                                          stream->fmt, &stream->dev_desc);
++        if (spatial != TRUE)
++        {
++            params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
++            goto end;
++        }
++        stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
++        stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
++        if (!ca_follow_capacity(stream, estimate))
++        {
++            params->result = E_INVALIDARG;
++            goto end;
++        }
++        goto allocate_ring;
++    }
 +    stream->dev_id = stream_output_device(params->device, stream->flow, stream->share,
 +                                          stream->fmt, &stream->follows_default_output);
 +    TRACE("Creating %s stream, share mode %d, channels %u, device %u, follow default %d\n",
@@ -2429,6 +2555,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        params->result = E_INVALIDARG;
 +        goto end;
 +    }
++allocate_ring:
 +    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
 +    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
 +                               &size, MEM_COMMIT, PAGE_READWRITE)){
@@ -2487,11 +2614,10 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    /* we play audio continuously because AudioOutputUnitStart sometimes takes
 +     * a while to return */
-+    if (spatial && macgacha_system_requested(stream->flow, stream->share, stream->follows_default_output))
++    if (system)
 +    {
-+        if (ca_system_open(stream)) goto end;
-+        fprintf(stderr, "macgacha-surround: system setup failed, using rev2 output\n");
-+        macgacha_spatial_refresh(stream, get_stream_device(stream));
++        if (!ca_system_open(stream)) params->result = E_OUTOFMEMORY;
++        goto end;
 +    }
 +    sc = AudioOutputUnitStart(stream->unit);
 +    if(sc != noErr){
@@ -2633,7 +2759,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-system.h
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,341 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_SYSTEM_H
@@ -2652,6 +2778,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    void *av;
 +    pthread_t worker;
 +    int quit, active;
++    /* Wine publishes generation/reset under the ring lock. All other
++     * scheduling state belongs exclusively to the producer. */
++    uint64_t generation, reset, seen, epoch, checked;
 +    BOOL running, blocked, partial, invalid;
 +    AudioDeviceID device;
 +    UINT32 rate, quantum, lead, transport, submitted, first, count, route_failures;
@@ -2704,7 +2833,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +/* Only the synchronizer retires PCM. Excess lead is a bounded downstream
 + * device queue. Credit that portion to the writer without advancing the
 + * audio clock. Never revoke a credit on Stop, flush or route changes. */
-+static void ca_system_account(struct coreaudio_stream *s, int64_t now)
++static void ca_system_account(struct coreaudio_stream *s, int64_t now, BOOL grant)
 +{
 +    struct ca_system *a = s->system;
 +    UINT32 i, retired = 0, downstream = 0;
@@ -2727,21 +2856,27 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    }
 +    a->submitted -= retired;
 +    os_unfair_lock_lock(&s->lock);
++    if (a->epoch != a->reset)
++    {
++        os_unfair_lock_unlock(&s->lock);
++        return;
++    }
 +    s->lcl_offs_frames = (s->lcl_offs_frames + retired) % s->bufsize_frames;
 +    s->held_frames -= retired;
 +    s->downstream -= min(retired, s->downstream);
-+    if (downstream > s->downstream) s->downstream = downstream;
++    if (grant && downstream > s->downstream) s->downstream = downstream;
 +    os_unfair_lock_unlock(&s->lock);
 +}
 +
-+/* route_lock serializes producer and lifecycle. No AV call under ring lock. */
-+static void ca_system_flush(struct ca_system *a)
++static void ca_system_flush(struct coreaudio_stream *s)
 +{
-+    mg_av_pause(a->av);
++    struct ca_system *a = s->system;
++    /* Stop the timebase before sampling it. The bridge also clamps the
++     * result to the first sample lost in any concurrent automatic flush. */
++    ca_system_account(s, mg_av_pause(a->av), FALSE);
 +    a->running = a->partial = a->blocked = FALSE;
 +    a->submitted = a->first = a->count = 0;
 +    a->next = 0;
-+    a->device = kAudioObjectUnknown;
 +}
 +
 +static UINT32 ca_system_copy(struct coreaudio_stream *s)
@@ -2750,6 +2885,11 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct ca_system *a = s->system;
 +    UINT32 frames, i, j, offset;
 +    os_unfair_lock_lock(&s->lock);
++    if (a->seen != a->generation)
++    {
++        os_unfair_lock_unlock(&s->lock);
++        return 0;
++    }
 +    frames = min(a->quantum, s->held_frames - a->submitted);
 +    offset = (s->lcl_offs_frames + a->submitted) % s->bufsize_frames;
 +    for (i = 0; i < frames; ++i)
@@ -2776,32 +2916,59 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    uint64_t host;
 +    AudioDeviceID device;
 +    int64_t now, pts;
-+    UINT32 frames;
++    UINT32 frames, old_lead = a->lead;
++    uint64_t generation, reset;
 +
 +    os_unfair_lock_lock(&s->lock);
++    generation = a->generation;
++    reset = a->reset;
 +    playing = s->playing;
 +    mute = s->stream_muted;
-+    pending = s->held_frames > a->submitted;
 +    os_unfair_lock_unlock(&s->lock);
-+    if (!playing) return TRUE;
-+    ready = mg_av_poll(a->av, mute, &now, &changed);
-+    if (ready < 0) goto failed;
-+    ca_system_account(s, now);
-+    device = get_default_output();
-+    if (changed || !device || device != a->device || a->route_failures)
++    if (generation != a->seen)
 +    {
-+        if (a->running) ca_system_flush(a);
-+        /* DefaultOutput may briefly vanish between disconnect and handoff. */
++        if (a->running) ca_system_flush(s);
++        a->blocked = a->partial = FALSE;
++        a->seen = generation;
++        a->epoch = reset;
++        a->device = kAudioObjectUnknown;
++        a->route_failures = 0;
++    }
++    if (!playing) return TRUE;
++    if (!a->av && (a->rate < 8000 || a->rate > 192000 || !(a->av = mg_av_create(a->rate))))
++        goto failed;
++
++    device = get_default_output();
++    host = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    if (!device || device != a->device || a->route_failures || host - a->checked >= 250000000)
++    {
++        BOOL moved = device != a->device;
 +        if (!device || !ca_system_route(s, device))
 +        {
++            if (a->running) ca_system_flush(s);
 +            if (++a->route_failures >= 250) goto failed;
 +            return TRUE;
 +        }
++        a->checked = host;
 +        a->route_failures = 0;
++        if (a->running && (moved || old_lead != a->lead)) ca_system_flush(s);
++    }
++    /* Sample the clock after potentially slow HAL reads. Never retire
++     * against an advancing clock while a flush boundary is pending. */
++    ready = mg_av_poll(a->av, mute, &now, &changed);
++    if (ready < 0) goto failed;
++    if (changed)
++    {
++        ca_system_flush(s);
++        if (!ca_system_route(s, device)) { a->device = kAudioObjectUnknown; return TRUE; }
 +        ready = mg_av_poll(a->av, mute, &now, &changed);
 +        if (ready < 0) goto failed;
 +        if (changed) { a->device = kAudioObjectUnknown; return TRUE; }
 +    }
++    ca_system_account(s, now, TRUE);
++    os_unfair_lock_lock(&s->lock);
++    pending = a->seen == a->generation && s->held_frames > a->submitted;
++    os_unfair_lock_unlock(&s->lock);
 +    /* A mode switch can interrupt delivery. If the timebase itself
 +     * stops, never leave a full client buffer waiting indefinitely. */
 +    host = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -2822,6 +2989,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    a->blocked = FALSE;
 +    if (a->count == MG_PACKETS) goto failed;
 +    frames = ca_system_copy(s);
++    if (!frames) return TRUE;
 +    /* Coalesce small client writes for up to one packet before padding
 +     * a true tail. A sub-quantum client needs staging credit to refill.
 +     * The same bounded reserve holds both staging and device backlog. */
@@ -2834,7 +3002,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +            if (s->client_bufsize_frames < 2 * a->quantum)
 +            {
 +                os_unfair_lock_lock(&s->lock);
-+                s->downstream = min(s->held_frames, CA_FOLLOW_MAX_FRAMES);
++                if (a->seen == a->generation) s->downstream = min(s->held_frames, CA_FOLLOW_MAX_FRAMES);
 +                os_unfair_lock_unlock(&s->lock);
 +            }
 +            return TRUE;
@@ -2856,14 +3024,19 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return TRUE;
 +
 +failed:
-+    mg_av_destroy(a->av);
++    if (a->running) ca_system_flush(s);
++    if (a->av) mg_av_destroy(a->av);
 +    a->av = NULL;
++    /* Leave previously issued write credits intact. The rev2 callback
++     * consumes their frames first and never grants new credits. */
++    status = kAudioUnitErr_FailedInitialization;
++    if (macgacha_spatial_start(s) == TRUE)
++    {
++        macgacha_spatial_refresh(s, get_stream_device(s));
++        status = AudioOutputUnitStart(s->unit);
++    }
 +    os_unfair_lock_lock(&s->lock);
-+    s->system_latency = s->downstream = 0;
-+    os_unfair_lock_unlock(&s->lock);
-+    macgacha_spatial_refresh(s, get_stream_device(s));
-+    status = AudioOutputUnitStart(s->unit);
-+    os_unfair_lock_lock(&s->lock);
++    s->system_latency = s->period_frames;
 +    a->invalid = status != noErr;
 +    os_unfair_lock_unlock(&s->lock);
 +    fprintf(stderr, "macgacha-surround: system renderer failed, rev2 output start=%d\n", (int)status);
@@ -2879,12 +3052,17 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 +    while (!__atomic_load_n(&s->system->quit, __ATOMIC_ACQUIRE))
 +    {
-+        BOOL ok;
-+        os_unfair_lock_lock(&s->route_lock);
-+        ok = ca_system_tick(s);
-+        os_unfair_lock_unlock(&s->route_lock);
-+        if (!ok) break;
++        if (ca_system_active(s)) ca_system_tick(s);
++        else if (!s->system->invalid) macgacha_spatial_refresh(s, ca_follow_render_route(s));
 +        usleep(1000);
++    }
++    if (s->system->av) mg_av_destroy(s->system->av);
++    if (s->unit)
++    {
++        AudioOutputUnitStop(s->unit);
++        AudioComponentInstanceDispose(s->unit);
++        s->unit = NULL;
++        macgacha_spatial_dispose(s);
 +    }
 +    return NULL;
 +}
@@ -2898,15 +3076,12 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    a->active = 1;
 +    a->rate = s->fmt->nSamplesPerSec;
 +    a->quantum = (a->rate + 199) / 200;
-+    if (a->rate >= 8000 && a->rate <= 192000 && ca_system_route(s, get_default_output()) &&
-+        (a->av = mg_av_create(a->rate)))
-+    {
++    s->system_master = 1.f;
++    s->system_latency = s->period_frames;
 +#ifndef MACGACHA_FAKE_AV
-+        if (!pthread_create(&a->worker, NULL, ca_system_worker, s))
++    if (!pthread_create(&a->worker, NULL, ca_system_worker, s))
 +#endif
-+            return TRUE;
-+    }
-+    mg_av_destroy(a->av);
++        return TRUE;
 +    free(a);
 +    s->system = NULL;
 +    s->system_latency = 0;
@@ -2919,8 +3094,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#ifndef MACGACHA_FAKE_AV
 +    __atomic_store_n(&s->system->quit, 1, __ATOMIC_RELEASE);
 +    pthread_join(s->system->worker, NULL);
-+#endif
++#else
 +    if (s->system->av) mg_av_destroy(s->system->av);
++#endif
 +    free(s->system);
 +    s->system = NULL;
 +}

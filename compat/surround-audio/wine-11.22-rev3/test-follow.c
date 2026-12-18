@@ -49,6 +49,7 @@ struct coreaudio_stream {
     os_unfair_lock lock, route_lock;
     struct ca_system *system;
     UINT32 downstream, system_latency;
+    float system_master;
     AudioUnit unit, mixer_unit, spatial_mixer, spatial_busy_mixer, spatial_mixers[3];
     AudioDeviceID dev_id, spatial_device;
     unsigned period_frames, cap_bufsize_frames, cap_offs_frames, cap_held_frames;
@@ -131,6 +132,9 @@ static struct fake_device devices[] = {
 static AudioDeviceID current_device = 1;
 static uint64_t fake_now;
 static BOOL fake_system;
+static UInt32 speaker_latency = 108;
+static int64_t fake_time, hal_delay, first_flushed = INT64_MAX;
+static int queries, creates;
 #define clock_gettime_nsec_np(id) fake_now
 static unsigned topology_queries[4], live_units, tracking_enables, fake_mixer_renders;
 static int fail_mixer, fail_current_property, fail_rate, fail_after_first_pull;
@@ -164,6 +168,7 @@ static OSStatus fake_property(AudioObjectID id, const AudioObjectPropertyAddress
                               UInt32 qualifier_size, const void *qualifier, UInt32 *size, void *data)
 {
     const struct fake_device *d;
+    queries++;
     if (a->mSelector == kAudioHardwarePropertyDefaultOutputDevice)
     {
         *(AudioDeviceID *)data = current_device;
@@ -171,7 +176,9 @@ static OSStatus fake_property(AudioObjectID id, const AudioObjectPropertyAddress
     }
     if (fake_system && (a->mSelector == kAudioDevicePropertyLatency || a->mSelector == kAudioDevicePropertySafetyOffset) && id <= 3)
     {
-        *(UInt32 *)data = a->mSelector == kAudioDevicePropertySafetyOffset ? 32 : id == 1 ? 108 : 15360;
+        *(UInt32 *)data = a->mSelector == kAudioDevicePropertySafetyOffset ? 32 : id == 1 ? speaker_latency : 15360;
+        fake_time += hal_delay;
+        hal_delay = 0;
         return noErr;
     }
     if (a->mSelector == kAudioStreamPropertyLatency)
@@ -409,16 +416,22 @@ static OSStatus fake_listen(AudioUnit unit, AudioUnitPropertyID property,
 #include "macgacha-spatial.h"
 static int blocked, fail_standby;
 static int fake_changed, fake_muted, fake_failed, pushes, flushes;
-static int64_t fake_time, first_pts, last_pts;
+static int64_t first_pts, last_pts;
 static float first_frame[8];
-static void *mg_av_create(unsigned rate) { assert(rate == 48000); return &fake_time; }
+static void *mg_av_create(unsigned rate) { creates++; assert(rate == 48000); return &fake_time; }
 static void mg_av_destroy(void *handle) { assert(handle == &fake_time); }
-static void mg_av_pause(void *handle) { flushes++; }
+static int64_t mg_av_boundary(void *handle, int64_t now)
+{
+    int64_t end = min(now, first_flushed);
+    first_flushed = INT64_MAX;
+    return end;
+}
+static int64_t mg_av_pause(void *handle) { flushes++; return mg_av_boundary(handle, fake_time); }
 static void mg_av_start(void *handle) {}
 static int mg_av_poll(void *handle, int mute, int64_t *time, int *changed)
 {
     *time = fake_time;
-    *changed = fake_changed;
+    *changed = fake_changed || first_flushed != INT64_MAX;
     fake_changed = 0;
     fake_muted = mute;
     return fake_failed ? -1 : !blocked;
@@ -1224,8 +1237,10 @@ static void system_playback(BOOL stalled)
     current_device = 1;
     fake_system = TRUE;
     macgacha_surround_mix_format(&fmt, 2);
+    queries = creates = 0;
     assert(unix_create_stream(&init) == STATUS_SUCCESS && init.result == S_OK);
     struct coreaudio_stream *s = handle_get_stream(handle);
+    assert(!queries && !creates && !s->unit);
     assert(s->system && !s->spatial_mixer && channels == 8 && unix_client_size(s) == 4800);
     unix_queue_pcm(s, 4800);
     for (int i = 0; i < 8; ++i) ((float *)s->local_buffer)[i] = i + 1;
@@ -1233,13 +1248,23 @@ static void system_playback(BOOL stalled)
     assert(ca_system_tick(s) && !pushes && unix_client_padding(s) == 4800);
     struct start_params start = {(uintptr_t)s, E_FAIL};
     assert(!unix_start(&start) && start.result == S_OK);
-    assert(ca_system_tick(s) && pushes && !s->spatial_mixer);
+    assert(!queries && !creates);
+    assert(ca_system_tick(s) && pushes && !s->spatial_mixer && creates == 1);
     assert(first_pts == 2400 + 108 + 32 + 128 + 96);
     const float ordered[] = {.5, 1, 1.5, 2, 3.5, 4, 2.5, 3};
     assert(!memcmp(first_frame, ordered, sizeof(ordered)));
     assert(unix_client_padding(s) == 4800 && !ca_played(s));
     fake_time = first_pts + 100;
     assert(ca_system_tick(s) && ca_played(s) == 100 && unix_client_padding(s) == 4700);
+    /* Producer processes the notification 30 ms after the first lost frame. */
+    first_flushed = fake_time;
+    fake_time += 1440;
+    assert(ca_system_tick(s) && ca_played(s) == 100 && last_pts == fake_time + first_pts);
+    speaker_latency += 480;
+    fake_now += 300000000;
+    hal_delay = 500;
+    assert(ca_system_tick(s) && last_pts == fake_time + first_pts + 480);
+    speaker_latency = 108;
     fake_changed = 1;
     assert(ca_system_tick(s) && flushes && ca_played(s) == 100 && unix_client_padding(s) == 4700);
     assert(last_pts == fake_time + s->system->lead);
@@ -1254,7 +1279,8 @@ static void system_playback(BOOL stalled)
     assert(unix_client_size(s) == 4800 && s->system->transport);
     assert(last_pts == fake_time + s->system->lead);
     set_muted(s, TRUE);
-    assert(ca_system_tick(s) && fake_muted);
+    ((float *)s->local_buffer)[(s->lcl_offs_frames + s->system->submitted) * 8] = 1;
+    assert(ca_system_tick(s) && fake_muted && s->system->pcm[0] == .5f);
     set_muted(s, FALSE);
     for (unsigned i = 0; i < 180; ++i)
     {
@@ -1272,29 +1298,42 @@ static void system_playback(BOOL stalled)
     struct stop_params stop = {(uintptr_t)s, E_FAIL};
     struct reset_params reset = {(uintptr_t)s, E_FAIL};
     assert(!unix_reset(&reset) && reset.result == AUDCLNT_E_NOT_STOPPED);
-    assert(!unix_stop(&stop) && stop.result == S_OK);
-    uint64_t stopped = ca_played(s);
+    fake_time = last_pts + 120;
+    uint64_t stopped = ca_played(s) + 120;
+    int previous = flushes;
+    assert(!unix_stop(&stop) && stop.result == S_OK && flushes == previous);
+    assert(ca_system_tick(s) && ca_played(s) == stopped && flushes == previous + 1);
     fake_time += 48000;
     assert(ca_system_tick(s) && ca_played(s) == stopped);
     assert(!unix_start(&start) && start.result == S_OK && ca_system_tick(s));
     assert(ca_played(s) == stopped);
     assert(!unix_stop(&stop) && stop.result == S_OK);
     assert(!unix_reset(&reset) && reset.result == S_OK);
+    assert(ca_system_tick(s));
     assert(!ca_played(s) && !unix_client_padding(s) && !s->downstream && !s->system->submitted);
     unix_queue_pcm(s, 4800);
     assert(!unix_start(&start) && start.result == S_OK && ca_system_tick(s));
     stopped = 0;
+    if (!stalled)
+    {
+        current_device = 2;
+        for (int i = 0; i < 20; i++) { fake_time += 240; assert(ca_system_tick(s)); }
+        assert(s->downstream && !ca_played(s));
+    }
+    UINT32 credit = s->downstream, available = 4800 - unix_client_padding(s);
     if (stalled) fake_now += 500000001;
     else fake_failed = TRUE;
     assert(!ca_system_tick(s) && !ca_system_active(s) && s->spatial_mixer);
-    assert(ca_played(s) == stopped && unix_client_padding(s) == 4800);
+    assert(ca_played(s) == stopped && unix_client_padding(s) == 4800 - available);
+    if (available) unix_queue_pcm(s, available);
     assert(!ca_render_buffer_fits(s, 1));
     float left[480], right[480];
     struct { UInt32 n; AudioBuffer b[2]; } out = {2, {{1, sizeof(left), left}, {1, sizeof(right), right}}};
     AudioTimeStamp time = {0};
     AudioUnitRenderActionFlags flags = 0;
     assert(!macgacha_spatial_render(s, &flags, &time, 0, 480, (AudioBufferList *)&out));
-    assert(ca_played(s) == 480 && unix_client_padding(s) == 4320);
+    assert(ca_played(s) == 480 && unix_client_padding(s) == 4320 + min(credit, 480));
+    assert(s->downstream == credit - min(credit, 480));
     ca_system_close(s);
     fake_dispose(s->unit);
     macgacha_spatial_dispose(s);

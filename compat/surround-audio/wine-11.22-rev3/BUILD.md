@@ -24,16 +24,24 @@ float32 from the original ring in 5 ms packets at the negotiated rate,
 applies stream gains and maps Windows 0x63f to MPEG 7.1 C with
 `0,1,2,3,6,7,4,5`. Short writes coalesce for up to 5 ms before a tail is padded with silence. Only PCM advances
 position. The renderer accepts multichannel spatialization and follows the
-default device. Its mute also covers queued packets. The rev2 DefaultOutput
-unit is initialized as a standby. Its mixer is built only on fallback.
+default device. Master mute acts only on the renderer, including queued
+packets. PCM retains the last nonzero master and current channel gains.
+The producer creates the rev2 DefaultOutput unit and mixer only on fallback.
+Shared GetMixFormat snapshots virtual endpoint timing before Wine takes
+its session lock. Start, Stop and Reset publish generations under the ring
+lock. The producer owns renderer setup, enqueue, pause, flush and teardown.
+A separate Reset generation prevents old packets from retiring new PCM.
 No CoreAudio render callback enters the bridge.
 
 ## Timing and capacity
 
 The producer sums default-output device latency, safety offset, maximum
 output-stream latency and buffer frame size at the device nominal rate.
-It rounds up to client frames and adds 50 ms. GetStreamLatency reports
-this target lead. CoreMedia may silently discard late buffers even when
+It rounds up to client frames and adds 50 ms regardless of Game Mode.
+The producer rechecks these properties every 250 ms even on the same
+device, re-anchors on lead changes and reads the clock after HAL queries.
+GetStreamLatency reports the target lead during system playback and one
+period before the first route measurement or after fallback. CoreMedia may silently discard late buffers even when
 the renderer reports success. No local counter proves audibility.
 
 GetBufferSize remains the rev2 client capacity. The producer retains the
@@ -48,10 +56,13 @@ credited back to the writer. Clients smaller than two packets also use
 this reserve to accumulate partial writes without starving the producer. Thus written minus played equals client
 padding plus downstream frames during playback. Credited frames remain
 available for replay after a flush. Lead above one second or 65,536 frames
-selects rev2. On fallback, a backlog above capacity reports a full client
-buffer until the standby unit drains it.
+selects rev2. Fallback issues no further credit. Each rev2 pull retires existing
+credits first, so pending writes remain valid and padding cannot jump up.
 
-Stop pauses and flushes the renderer while retaining PCM. Reset clears
+On Stop the producer retires presentation through the paused playhead
+before clearing the ledger. An automatic flush caps retirement at the
+earliest AVSampleBufferAudioRendererFlushTimeKey, even if processing
+was delayed. A missing timestamp conservatively retains all pending PCM. Reset clears
 the stopped ring and clock. Route changes, automatic flushes and output
 configuration notifications retire elapsed PCM once and schedule remaining
 PCM from the new playhead plus recomputed lead. A renderer failure, a stalled clock with scheduled audio or backpressure
@@ -83,10 +94,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 292,641 | `10438527e8d6d3d980850b988a42e56a8a666fdc8e668181af236529cb4d8f82` |
-| `x86_64-unix/winecoreaudio.so` | 124,272 | `5a201604900204c0bf1f9e3ec876fa2d8b1b90cde1ef5d8b2142b5899074212a` |
+| `surround-audio-wine-11.22-3.zip` | 296,395 | `45b1ba1d0f355fcf9fa6bddf58fbce8dc35dad11ae4cec68dab3340f4c673dd8` |
+| `x86_64-unix/winecoreaudio.so` | 128,896 | `c0005fff70263db163a714065bb66e54cd5f7b4623157553a46f2558ace1c39d` |
 
-The ZIP expands to 1,110,306 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,124,126 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
@@ -96,8 +107,10 @@ endpoint’s original device, stopped mixer tails, the spatial pull cutoff,
 live route transitions, cached capacity, observed same-ID pulls,
 WinMM-style queue depth, Unix pre-start padding and drain, mixer
 lease/retry, stream-only gain and latency without opening devices.
-The app's local manifest loader appends the pinned descriptor from
-`draftComponents`. Move it into the released list when the catalog includes it.
+Only explicit Debug qualification with `-MacGachaDebugDraftComponents`
+(or `includeDraftComponents: true` in package tests)
+loads the pinned descriptor from `draftComponents`. Ordinary dependencies
+and Release exclude it. Move it into the released list when the catalog includes it.
 The package probe uses the bundled descriptor, installs in a temporary
 root, checks and loads the resulting module bytes, then removes the
 component. Real hardware and games are not exercised by these checks.
