@@ -143,13 +143,11 @@ struct GameSettingsSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Settings", selection: $page) {
-                    ForEach(pages, id: \.self) { page in Text(Self.title(of: page)).tag(page) }
+                MaintenanceTabs(selection: $page, items: pages) { page in
+                    Label { Text(Self.title(of: page)) } icon: { Image(systemName: Self.symbol(of: page)) }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
                 Form {
                     switch page {
                     case .graphics:
@@ -305,7 +303,8 @@ struct GameSettingsSheet: View {
                         }
                     }
                 }
-                            .formStyle(.grouped)
+                .formStyle(.grouped)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
             // A reset removes prefixes, so the check repeats when a reservation ends.
@@ -355,18 +354,26 @@ struct GameSettingsSheet: View {
                     do { try model.setGenshinFpsUnlock(true, for: game.id) } catch { model.show(error) }
                 }
             }
-            .navigationTitle(Text("\(game.name) Settings", comment: "Sheet title; the argument is the game's name"))
+            // The tabs sit at the top like Dependencies, and the art behind the sheet names the game.
+            .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-        .frame(width: 520)
-        // Fits its content up to the height the launcher window leaves it, and scrolls
-        // beyond that, so the last sections never end up below the window or the Dock.
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
+        // One size for every page, like Dependencies, so switching pages doesn't resize the
+        // sheet. It stays within the height the launcher window leaves it, and longer pages scroll.
+        .frame(width: 600, height: min(560, maxHeight))
+    }
+
+    private static func symbol(of page: Page) -> String {
+        switch page {
+        case .graphics: "cube.transparent"
+        case .display: "display"
+        case .audio: "speaker.wave.2"
+        case .advanced: "gearshape.2"
+        }
     }
 
     private static func title(of page: Page) -> String {
