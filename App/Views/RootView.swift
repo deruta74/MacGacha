@@ -436,7 +436,28 @@ struct MoveSuggestionAlerts: ViewModifier {
             } message: { failure in
                 Text(failure.message)
             }
+            .alert(completionTitle, isPresented: completionBinding, presenting: model.moveCompletion) { done in
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([done.folder])
+                    model.moveCompletion = nil
+                }
+                Button("OK", role: .cancel) { model.moveCompletion = nil }
+            } message: { done in
+                Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
+                    comment: "Alert message after a game was moved; the argument is a folder path")
+            }
             .onChange(of: next?.key, initial: true) { presentNext() }
+    }
+
+    // Waits for other alerts and sheets, so a quick move doesn't hide behind them.
+    private var completionBinding: Binding<Bool> {
+        Binding(get: { model.moveCompletion != nil && !blocked && presented == nil && failure == nil },
+            set: { if !$0 { model.moveCompletion = nil } })
+    }
+
+    private var completionTitle: Text {
+        guard let done = model.moveCompletion else { return Text(verbatim: "") }
+        return Text("\(RootView.game(done.gameID).name) was moved", comment: "Alert title after a move finished; the argument is the game's name")
     }
 
     private var next: GameMoveSuggestion? {

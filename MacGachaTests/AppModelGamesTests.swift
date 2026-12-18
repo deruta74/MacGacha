@@ -967,6 +967,24 @@ struct AppModelGamesTests {
         #expect(model.lastError == String(localized: "A drive was disconnected before the move finished cleaning up. Reconnect the drive to finish cleanup."))
         #expect(model.gameRecord("genshin")?.installPath == moved)
         #expect(model.gameLocationPauseReason(for: "genshin") == nil)
+        #expect(model.moveCompletion == nil)
+    }
+
+    @Test func completedMoveIsConfirmedOnceWithItsNewFolder() async throws {
+        let (model, fake, _) = try gameFixture()
+        fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        await model.start()
+        let folder = URL(fileURLWithPath: "/Volumes/Destination")
+        model.moveGame("genshin", to: folder)
+        let task = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator(); _ = await opened.next()
+        #expect(model.moveCompletion == nil)
+        let moved = folder.appendingPathComponent(GameDefinition.all[0].defaultInstallDirectoryName)
+        fake.setLocation(moved, for: "genshin")
+        fake.emit(.phase(.completed)); fake.finish()
+        await task.value
+        #expect(model.moveCompletion?.gameID == "genshin")
+        #expect(model.moveCompletion?.folder == moved)
     }
 
     @Test func moveUsesGameReservationAndRefusesLanguageRestart() async throws {

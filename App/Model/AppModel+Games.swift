@@ -602,6 +602,9 @@ private struct GameSnapshot: Sendable {
                 if moveStoppedByEject {
                     self.showMoveVolumeUnavailable(originalFolder: snapshot.record?.installPath == token.installPath)
                 } else if let failure { self.show(failure) }
+                else if completed, let folder = snapshot.record?.installPath {
+                    self.moveCompletion = GameMoveCompletion(gameID: id, folder: folder)
+                }
             } else {
                 if failure == .installVolumeUnavailable { self.gameLocationPauseReasons[id] = .installVolumeUnavailable }
                 if !token.isQueuedUpdate {

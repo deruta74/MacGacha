@@ -149,6 +149,7 @@ final class AppModel {
     @ObservationIgnored let updater: any AppUpdating
     var notificationAuthorization: GameNotificationAuthorization = .notDetermined
     var notificationSelection: GameNotificationSelection?
+    var moveCompletion: GameMoveCompletion?
     @ObservationIgnored let notifications: any GameNotificationCenter
     @ObservationIgnored let notificationHistory: any GameNotificationHistoryAccess
     @ObservationIgnored let notificationIsFrontmost: @MainActor () -> Bool
