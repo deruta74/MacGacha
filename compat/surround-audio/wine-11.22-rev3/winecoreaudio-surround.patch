@@ -2578,7 +2578,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-stream.h
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,505 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_STREAM_H
@@ -2707,6 +2707,18 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    const AudioDeviceID dev_id = ca_negotiation_device(params->device, params->flow);
 +
 +    ca_negotiation.stage = CA_EMPTY;
++    /* A saved virtual UID denotes the client layout. Only its rate
++     * follows the replacement device, even on a six-channel output. */
++    if (params->flow == eRender && macgacha_surround_device(params->device) != params->device)
++    {
++        params->result = get_device_sample_rate(dev_id, params->flow, &params->fmt->Format.nSamplesPerSec);
++        if (!FAILED(params->result))
++        {
++            macgacha_virtual_mix_format(params->fmt);
++            ca_mix_candidate(params->device);
++        }
++        return STATUS_SUCCESS;
++    }
 +    params->fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
 +
 +    if(FAILED(params->result = get_device_channel_mask(dev_id, params->flow,
@@ -2733,9 +2745,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        if (!macgacha_surround_device_channels(dev_id, &channels))
 +        {
 +            macgacha_surround_mix_format(params->fmt, channels);
-+            if (macgacha_surround_device(params->device) != params->device ||
-+                (macgacha_system_requested(params->flow, AUDCLNT_SHAREMODE_SHARED, TRUE) &&
-+                 macgacha_surround_spatial_candidate(1, channels, 8) && dev_id == get_default_output()))
++            if (macgacha_system_requested(params->flow, AUDCLNT_SHAREMODE_SHARED, TRUE) &&
++                macgacha_surround_spatial_candidate(1, channels, 8) && dev_id == get_default_output())
 +            {
 +                ca_mix_candidate(params->device);
 +            }
@@ -3075,7 +3086,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-surround.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,101 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha surround audio — https://github.com/deruta74/MacGacha */
 +/* Unix-only opt-in format and endpoint namespace. */
@@ -3157,9 +3168,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    return device;
 +}
 +
-+static inline void macgacha_surround_mix_format(WAVEFORMATEXTENSIBLE *fmt, unsigned int device_channels)
++static inline void macgacha_virtual_mix_format(WAVEFORMATEXTENSIBLE *fmt)
 +{
-+    if (!macgacha_surround_spatial_candidate(1, device_channels, 8)) return;
 +    /* Keep the device nominal rate; expose the Ambience Bed input layout. */
 +    fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
 +    fmt->Format.nChannels = 8;
@@ -3172,10 +3182,15 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    fmt->SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 +}
 +
++static inline void macgacha_surround_mix_format(WAVEFORMATEXTENSIBLE *fmt, unsigned int device_channels)
++{
++    if (macgacha_surround_spatial_candidate(1, device_channels, 8)) macgacha_virtual_mix_format(fmt);
++}
++
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-system.h
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,501 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_SYSTEM_H
@@ -3366,8 +3381,8 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +/* Lower by letting the existing timeline drain. Skipping enqueue for
 + * the step drops scheduling lead without dropping PCM or moving the
-+ * WASAPI clock. Raising needs a fresh anchor for already queued PCM. */
-+static void ca_select_lead(struct coreaudio_stream *s, uint64_t now, BOOL reanchor)
++ * WASAPI clock. Same-device timing changes preserve queued PCM. */
++static void ca_select_lead(struct coreaudio_stream *s, uint64_t now, BOOL reanchor, BOOL timing_changed)
 +{
 +    struct ca_system *a = s->system;
 +    UINT32 target = a->safe;
@@ -3401,7 +3416,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    }
 +    target = min(target, s->bufsize_frames - s->client_bufsize_frames);
 +    if (a->lead == target && !reanchor) return;
-+    if (a->running && (reanchor || target > a->lead)) ca_system_flush(s);
++    if (a->running && (reanchor || (!timing_changed && target > a->lead))) ca_system_flush(s);
 +#ifdef MACGACHA_SURROUND_QUALIFICATION
 +    if (a->adaptive && target != a->lead)
 +        fprintf(stderr, "macgacha-surround: adaptive lead-ms=%u\n", (unsigned)(1000 * target / a->rate));
@@ -3466,7 +3481,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    uint64_t host;
 +    AudioDeviceID device;
 +    int64_t now, pts;
-+    UINT32 frames, old_safe = a->safe;
++    UINT32 frames, deadline, old_safe = a->safe;
 +    uint64_t generation, reset;
 +
 +    os_unfair_lock_lock(&s->lock);
@@ -3504,9 +3519,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +        }
 +        a->checked = host;
 +        a->route_failures = 0;
-+        reanchor = moved || old_safe != a->safe;
++        reanchor = moved;
 +    }
-+    ca_select_lead(s, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), reanchor);
++    ca_select_lead(s, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), reanchor, old_safe != a->safe);
 +    /* Sample the clock after potentially slow HAL reads. Never retire
 +     * against an advancing clock while a flush boundary is pending. */
 +    ready = mg_av_poll(a->av, mute, &now, &changed);
@@ -3515,7 +3530,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    {
 +        ca_system_flush(s);
 +        if (!ca_system_route(s, device)) { a->device = kAudioObjectUnknown; return TRUE; }
-+        ca_select_lead(s, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), TRUE);
++        ca_select_lead(s, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), TRUE, FALSE);
 +        ready = mg_av_poll(a->av, mute, &now, &changed);
 +        if (ready < 0) goto failed;
 +        if (changed) { a->device = kAudioObjectUnknown; return TRUE; }
@@ -3544,9 +3559,11 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    a->blocked = FALSE;
 +    frames = ca_system_copy(s);
 +    if (!frames) return TRUE;
-+    /* Preserve contiguous timestamps across ordinary scheduler jitter.
-+     * A real underrun starts a new span with a fresh device lead. */
-+    pts = a->next && a->next + a->quantum >= now + a->lead ? a->next : now + a->lead;
++    /* A target above the HAL requirement has real scheduling slack.
++     * At or below it, retain the one-packet tolerance for sub-period
++     * refills. A late packet starts a new span without flushing old PCM. */
++    deadline = a->lead > a->safe ? a->safe : a->lead - min(a->lead, a->quantum);
++    pts = a->next && a->next >= now + deadline ? a->next : now + a->lead;
 +    if (a->count == MG_PACKETS && pts != a->next) goto failed;
 +    if (!mg_av_push(a->av, a->pcm, frames, pts)) goto failed;
 +    if (a->count && pts == a->next)

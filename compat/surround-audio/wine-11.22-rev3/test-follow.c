@@ -679,7 +679,7 @@ static void negotiation_timing(void)
     puts("PASS: one-shot initialization timing and client-rate period bounds");
 }
 
-static void removed_shared_initialize(const char *mode)
+static void removed_shared_initialize(const char *mode, unsigned replacement_channels)
 {
     const char *uid = MACGACHA_SURROUND_ENDPOINT "headphones";
     WAVEFORMATEXTENSIBLE fmt = {0};
@@ -695,11 +695,13 @@ static void removed_shared_initialize(const char *mode)
     saved_headphones = kAudioObjectUnknown;
     assert(!unix_get_mix_format(&mix) && FAILED(mix.result));
     assert(!unix_get_device_period(&timing) && FAILED(timing.result));
+    devices[0].channels = replacement_channels;
     mix.device = timing.device = uid;
     assert(!ca_begin_initialize(NULL)); /* exclusive skips GetMixFormat */
     assert(!unix_get_device_period(&timing) && FAILED(timing.result));
     /* Wine 11.22 mmdevapi/client.c shared Initialize call order. */
     assert(!unix_get_mix_format(&mix) && mix.result == S_OK && fmt.Format.nChannels == 8);
+    assert(fmt.dwChannelMask == 0x63f && fmt.Format.nBlockAlign == 32 && fmt.Format.nSamplesPerSec == 48000);
     assert(!ca_begin_initialize(NULL));
     assert(!unix_get_device_period(&timing) && timing.result == S_OK && period == 26666);
     init.period = max(100000, period);
@@ -708,6 +710,7 @@ static void removed_shared_initialize(const char *mode)
     struct coreaudio_stream *stream = handle_get_stream(handle);
     assert(stream->dev_id == current_device && stream->follows_default_output && channels == 8);
     assert(!!stream->system == fake_system);
+    devices[0].channels = 2;
     if (stream->system) ca_system_close(stream);
     else
     {
@@ -1426,6 +1429,60 @@ static void partial_client(unsigned rate, unsigned refill)
     else printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
 }
 
+static void timing_changes(unsigned delay_ms, unsigned extra_frame)
+{
+    WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
+    unsigned channels = 0;
+    stream_handle handle = 0;
+    struct create_stream_params init = {.device = MACGACHA_SURROUND_ENDPOINT "headphones",
+        .flow = eRender, .share = AUDCLNT_SHAREMODE_SHARED, .fmt = &fmt.Format,
+        .duration = 1000000, .period = 100000, .channel_count = &channels, .stream = &handle};
+    setenv("MACGACHA_SURROUND", "system", 1);
+    setenv("MACGACHA_SURROUND_LOW_LATENCY", "1", 1);
+    setenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS", delay_ms == 500 ? "500" : "220", 1);
+    current_device = 1;
+    speaker_latency = 205 * 48 - 2400 - 32 - 128 - 96;
+    fake_system = TRUE;
+    fake_time = pushes = flushes = 0;
+    macgacha_surround_mix_format(&fmt, 2);
+    assert(!unix_create_stream(&init) && init.result == S_OK);
+    struct coreaudio_stream *s = handle_get_stream(handle);
+    struct start_params start = {(uintptr_t)s, E_FAIL};
+    unix_queue_pcm(s, 4800);
+    assert(!unix_start(&start) && start.result == S_OK && ca_system_tick(s));
+    assert(first_pts == delay_ms * 48 && s->system->safe == 205 * 48);
+    if (delay_ms == 220)
+    {
+        /* 225 - 20 = 205 ms. One more frame misses the HAL deadline. */
+        fake_time = 960 + extra_frame;
+        fake_now += 20000000 + extra_frame * 20834;
+        assert(ca_system_tick(s) && pushes == 2);
+        assert(last_pts == (extra_frame ? fake_time + first_pts : first_pts + 240));
+    }
+    else
+    {
+        for (unsigned ms = 1; ms <= 2000; ++ms)
+        {
+            fake_now += 1000000;
+            fake_time = ms * 48;
+            if (!(ms % 250)) speaker_latency += ms % 500 ? 48 : -48;
+            assert(ca_system_tick(s) && !flushes && s->system->lead == 24000);
+            assert(ca_played(s) == (ms > 500 ? (ms - 500) * 48 : 0));
+            unsigned padding = unix_client_padding(s);
+            if (padding < 4800) unix_queue_pcm(s, 4800 - padding);
+        }
+    }
+    stop_and_check(s, 0, ca_played(s));
+    ca_system_close(s);
+    release_ring(s);
+    free(s->fmt);
+    free(s);
+    speaker_latency = 108;
+    fake_system = FALSE;
+    unsetenv("MACGACHA_SURROUND_LOW_LATENCY");
+    unsetenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS");
+}
+
 static void small_client(void)
 {
     WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = 48000};
@@ -1543,17 +1600,17 @@ static void focus_overrides(void)
     struct coreaudio_stream s = {.system = &a, .period_frames = 480, .bufsize_frames = 65536};
     focused = fullscreen = 1;
     window_reads = 0;
-    ca_select_lead(&s, 0, FALSE);
-    ca_select_lead(&s, 3000000000ULL, FALSE);
+    ca_select_lead(&s, 0, FALSE, FALSE);
+    ca_select_lead(&s, 3000000000ULL, FALSE, FALSE);
     assert(!window_reads && a.lead == a.safe);
     /* A manual focused lead still applies in a window with Game Mode off. */
     fullscreen = 0;
     a.focus_ms = 125;
-    for (unsigned i = 0; i < 10; i++) ca_select_lead(&s, 3100000000ULL + i * 50000000, FALSE);
+    for (unsigned i = 0; i < 10; i++) ca_select_lead(&s, 3100000000ULL + i * 50000000, FALSE, FALSE);
     assert(!window_reads && a.lead == 6000);
     a.focus_ms = a.safe_focused = 0;
     a.safe = 7200;
-    ca_select_lead(&s, 4000000000ULL, TRUE);
+    ca_select_lead(&s, 4000000000ULL, TRUE, FALSE);
     assert(!window_reads && a.lead == a.safe);
     focused = 0;
     puts("PASS: Game Mode off and explicit windowed lead skip the full-screen probe");
@@ -1609,13 +1666,16 @@ static void system_playback(BOOL stalled)
     first_flushed = fake_time;
     fake_time += 1440;
     assert(ca_system_tick(s) && ca_played(s) == 100 && last_pts == fake_time + first_pts);
+    int prior_flushes = flushes;
     speaker_latency += 480;
     fake_now += 300000000;
     hal_delay = 500;
     assert(ca_system_tick(s) && last_pts == fake_time + first_pts + 480);
+    assert(flushes == prior_flushes && s->system->count == 2);
     speaker_latency = 108;
     fake_changed = 1;
-    assert(ca_system_tick(s) && flushes && ca_played(s) == 100 && unix_client_padding(s) == 4560);
+    /* The first retained 240-frame packet now earned credit before the route flush. */
+    assert(ca_system_tick(s) && flushes > prior_flushes && ca_played(s) == 100 && unix_client_padding(s) == 4460);
     assert(last_pts == fake_time + s->system->lead);
     int before_disconnect = pushes;
     current_device = kAudioObjectUnknown;
@@ -1743,8 +1803,10 @@ int main(void)
     underestimated_quantum_preserves_capacity();
     pcm_and_companded_gains();
     spatial_follow();
-    removed_shared_initialize("system");
-    removed_shared_initialize("1");
+    removed_shared_initialize("system", 2);
+    removed_shared_initialize("1", 2);
+    removed_shared_initialize("system", 6);
+    removed_shared_initialize("1", 6);
     removed_virtual_endpoint();
     retry_budget_resets_on_device_change();
     mixer_render_lease();
@@ -1760,6 +1822,9 @@ int main(void)
     partial_client(48000, 128);
     partial_client(48000, 0);
     partial_client(44100, 0);
+    timing_changes(220, 0);
+    timing_changes(220, 1);
+    timing_changes(500, 0);
     small_client();
     latency_policy();
     focus_overrides();
