@@ -7,11 +7,11 @@
       "version": "wine-11.22-3",
       "sourceMode": "download",
       "url": "https://github.com/deruta74/MacGacha/releases/download/surround-audio-wine-11.22-3/surround-audio-wine-11.22-3.zip",
-      "size": 309230,
-      "installedSize": 1175051,
+      "size": 310011,
+      "installedSize": 1181008,
       "sha256": {
         "algorithm": "sha256",
-        "hex": "da7892c5d1c1c7b845b9182eae869650f8e73e62a42d3a6587418450c0278535"
+        "hex": "dbd99f47021f1857f90872366f24690a24074b09b38bc0a4fb9ee6a3d4a0e9ee"
       },
       "archive": "zip",
       "license": {

@@ -487,6 +487,14 @@ typedef struct { int64_t QuadPart; } LARGE_INTEGER;
 #define NtQueryPerformanceCounter(stamp, ignored) ((stamp)->QuadPart = fake_now)
 #define FIXME(...) ((void)0)
 #define E_NOTIMPL (-10)
+#define muldiv(a,b,c) (((uint64_t)(a) * (b)) / (c))
+static AudioObjectPropertyScope get_scope(EDataFlow flow)
+{
+    return flow == eRender ? kAudioDevicePropertyScopeOutput : kAudioDevicePropertyScopeInput;
+}
+struct get_latency_params { uintptr_t stream; HRESULT result; REFERENCE_TIME *latency; };
+struct get_frequency_params { uintptr_t stream; HRESULT result; uint64_t *freq; };
+struct is_started_params { uintptr_t stream; HRESULT result; };
 #include "macgacha-buffer.h"
 
 static void create_ring(struct coreaudio_stream *stream)
@@ -594,7 +602,6 @@ static OSStatus unexpected_capture(void *user, AudioUnitRenderActionFlags *flags
 #define ca_capture_cb unexpected_capture
 #define TRACE(...) ((void)0)
 #define max(a,b) ((a) > (b) ? (a) : (b))
-#define muldiv(a,b,c) (((uint64_t)(a) * (b)) / (c))
 #define AudioConverterDispose(c) abort()
 #define AudioConverterGetProperty(c,p,s,d) ((void)(s), (void)(d), kAudioUnitErr_InvalidProperty)
 
@@ -1344,7 +1351,7 @@ static void stop_and_check(struct coreaudio_stream *s, int64_t advance, uint64_t
     assert(ca_system_tick(s) && ca_played(s) == position);
 }
 
-static void partial_client(unsigned rate, unsigned refill)
+static void partial_client(unsigned rate, unsigned refill, int slack)
 {
     WAVEFORMATEXTENSIBLE fmt = {.Format.nSamplesPerSec = rate};
     unsigned channels = 0;
@@ -1354,7 +1361,10 @@ static void partial_client(unsigned rate, unsigned refill)
         .duration = 1000000, .period = 100000, .channel_count = &channels, .stream = &handle};
     setenv("MACGACHA_SURROUND", "system", 1);
     current_device = 1;
-    speaker_latency = 10560 - 2400 - 32 - 128 - 96;
+    /* Vary HAL latency in 48 kHz hardware frames under a fixed 220 ms override. */
+    setenv("MACGACHA_SURROUND_LOW_LATENCY", "1", 1);
+    setenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS", "220", 1);
+    speaker_latency = 10560 - slack - 2400 - 32 - 128 - 96;
     fake_system = TRUE;
     fake_time = pushes = short_packets = 0;
     check_packets = 1;
@@ -1365,10 +1375,10 @@ static void partial_client(unsigned rate, unsigned refill)
     assert(unix_client_size(s) == rate / 10 && s->period_frames == rate / 100);
     assert(!unix_start(&start) && start.result == S_OK);
     /* A refill every 512 frames need not align with a producer tick. */
-    unsigned next_write = 0, seed = rate ^ refill, period = 1;
+    unsigned next_write = 0, seed = rate ^ refill ^ (unsigned)slack, period = 1;
     /* With a 240-frame target the 5 ms refill sees 48 frames left.
      * The next producer tick after 9 ms arrives at frame 485. */
-    unsigned target = refill == 240 ? 240 : 128;
+    unsigned target = refill == 480 ? (slack ? 480 : 960) : refill;
     for (unsigned tick = 0; tick <= 2000; tick++)
     {
         unsigned delta = 48;
@@ -1405,8 +1415,8 @@ static void partial_client(unsigned rate, unsigned refill)
             if (refill == 512) unix_queue_pcm(s, refill);
             else
             {
-                assert(padding <= 960);
-                if (padding < 960) unix_queue_pcm(s, 960 - padding);
+                assert(padding <= target);
+                if (padding < target) unix_queue_pcm(s, target - padding);
             }
             next_write += refill;
         }
@@ -1425,8 +1435,10 @@ static void partial_client(unsigned rate, unsigned refill)
     free(s);
     speaker_latency = 108;
     fake_system = FALSE;
-    if (!refill) printf("PASS: randomized refills, periods and producer jitter at %u Hz\n", rate);
-    else printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
+    unsetenv("MACGACHA_SURROUND_LOW_LATENCY");
+    unsetenv("MACGACHA_SURROUND_LEAD_UNFOCUSED_MS");
+    if (!refill) return;
+    printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
 }
 
 static void timing_changes(unsigned delay_ms, unsigned extra_frame)
@@ -1517,11 +1529,17 @@ static void small_client(void)
     stop_and_check(s, 0, ca_played(s));
     assert(!unix_reset(&reset) && reset.result == S_OK);
     assert(!unix_start(&start) && start.result == S_OK);
-    unix_queue_pcm(s, 128);
+    unix_queue_pcm(s, 64);
+    BYTE *data = NULL;
+    struct get_render_buffer_params acquire = {handle, 64, &data, E_FAIL};
+    struct release_render_buffer_params release = {handle, 64, 0, S_OK};
+    assert(!unix_get_render_buffer(&acquire) && acquire.result == S_OK && data && s->getbuf_last == 64);
     blocked = fail_standby = TRUE;
-    assert(ca_system_tick(s) && unix_client_padding(s) == 128);
+    assert(ca_system_tick(s) && unix_client_padding(s) == 64);
     fake_now += 1000000000;
     assert(!ca_system_tick(s));
+    assert(!unix_release_render_buffer(&release) && release.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    assert(!s->getbuf_last && s->written_frames == 64 && s->held_frames == 64 && s->wri_offs_frames == 64);
     UINT32 padding;
     struct get_current_padding_params get = {(uintptr_t)s, &padding, E_FAIL};
     assert(!unix_get_current_padding(&get) && get.result == AUDCLNT_E_DEVICE_INVALIDATED);
@@ -1529,6 +1547,21 @@ static void small_client(void)
     struct get_position_params clock = {(uintptr_t)s, FALSE, S_OK, &position, NULL};
     assert(!unix_get_position(&clock) && clock.result == AUDCLNT_E_DEVICE_INVALIDATED);
     assert(position == UINT64_MAX);
+    UINT32 frames = UINT_MAX;
+    REFERENCE_TIME delay = -1;
+    struct get_buffer_size_params size = {handle, &frames, S_OK};
+    struct get_latency_params get_delay = {handle, S_OK, &delay};
+    struct get_frequency_params freq = {handle, S_OK, &position};
+    struct is_started_params started = {handle, S_OK};
+    struct stop_params stop = {handle, S_OK};
+    assert(!unix_get_buffer_size(&size) && size.result == AUDCLNT_E_DEVICE_INVALIDATED && frames == UINT_MAX);
+    assert(!unix_get_latency(&get_delay) && get_delay.result == AUDCLNT_E_DEVICE_INVALIDATED && delay == -1);
+    assert(!unix_get_frequency(&freq) && freq.result == AUDCLNT_E_DEVICE_INVALIDATED && position == UINT64_MAX);
+    assert(!unix_is_started(&started) && started.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    assert(!unix_get_render_buffer(&acquire) && acquire.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    assert(!unix_stop(&stop) && stop.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    assert(!unix_reset(&reset) && reset.result == AUDCLNT_E_DEVICE_INVALIDATED);
+    puts("PASS: permanent failure cancels an outstanding reservation and invalidates render queries");
     ca_system_close(s);
     fake_dispose(s->unit);
     macgacha_spatial_dispose(s);
@@ -1815,13 +1848,18 @@ int main(void)
     assert(mg_game_layer(27, 25, 1000) && mg_game_layer(1002, 25, 1000));
     assert(!mg_game_layer(25, 25, 1000) && !mg_game_layer(1000, 25, 1000));
     negotiation_timing();
-    partial_client(48000, 480);
-    partial_client(48000, 512);
-    partial_client(44100, 512);
-    partial_client(48000, 240);
-    partial_client(48000, 128);
-    partial_client(48000, 0);
-    partial_client(44100, 0);
+    partial_client(48000, 480, 0);
+    partial_client(48000, 512, 0);
+    partial_client(44100, 512, 0);
+    partial_client(48000, 240, 0);
+    partial_client(48000, 128, 0);
+    partial_client(48000, 480, 24); /* 219.5 ms safe, one period of padding */
+    for (int slack = -480; slack <= 480; slack += 24)
+    {
+        partial_client(48000, 0, slack);
+        partial_client(44100, 0, slack);
+    }
+    puts("PASS: randomized jitter and refills from -2 to +2 quanta of override slack");
     timing_changes(220, 0);
     timing_changes(220, 1);
     timing_changes(500, 0);

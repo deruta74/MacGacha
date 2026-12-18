@@ -55,12 +55,13 @@ fresh anchor. Timing updates on the same device preserve queued audio.
 If a larger lead requires a gap, only the next packet starts a new span.
 A fixed 500 ms override continues playing through small latency changes.
 
-For targets above the HAL requirement, the next packet stays contiguous
-as long as its start is at least the measured safe lead ahead of the
-renderer. With a 220 ms target and a 205 ms requirement, a first packet
-ending at 225 ms can still be followed at 20 ms. One more frame misses
-that deadline. At or below the safe lead the existing one-packet jitter
-tolerance accommodates short refills.
+The producer tolerates the larger of one packet of refill jitter and
+the target lead minus the HAL requirement. At 220 ms with a 219.5 ms
+requirement, the full packet allowance still applies. With a 205 ms
+requirement, a packet ending at 225 ms can still be followed at 20 ms.
+One more frame misses that deadline. Seeded refill tests sweep the
+override from two quanta below to two above the measured lead.
+
 An empty or changing stream list or a failed stream-latency read invalidates
 the whole measurement. The producer pauses, retries and falls back after
 250 consecutive failures. Rev 2 still tolerates individual read failures.
@@ -100,7 +101,9 @@ the stopped ring and clock. Route changes, automatic flushes and output
 configuration notifications retire elapsed PCM once and schedule remaining
 PCM from the new playhead plus recomputed lead. A renderer failure, a stalled clock with scheduled audio or backpressure
 blocking pending PCM for over 500 ms returns the unplayed ring to rev2.
-A failed standby start invalidates padding, buffer and audio clock requests. Changing Control Center modes can cause an
+If standby also fails, buffer, latency, clock and started-state queries
+return device invalidation. ReleaseBuffer cancels an outstanding reservation
+without committing frames or advancing the write offset. Changing Control Center modes can cause an
 OS-level audio gap. Test Genshin with AirPods and speakers for sync, route
 handoff and Control Center Off, Fixed and Head Tracked options.
 
@@ -207,10 +210,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 309,230 | `da7892c5d1c1c7b845b9182eae869650f8e73e62a42d3a6587418450c0278535` |
-| `x86_64-unix/winecoreaudio.so` | 135,056 | `bf00d8826a6a63a63ba9c2925b364d20616dbc36167c975816e9c1d100436544` |
+| `surround-audio-wine-11.22-3.zip` | 310,011 | `dbd99f47021f1857f90872366f24690a24074b09b38bc0a4fb9ee6a3d4a0e9ee` |
+| `x86_64-unix/winecoreaudio.so` | 135,072 | `b3dc946192b154f45a25d86a7e2d95a6c5ab23c8c537186cf99706053e8c52cf` |
 
-The ZIP expands to 1,175,051 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,181,008 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
@@ -227,7 +230,9 @@ current ZIP digest in its installation receipt for setup, activation and
 launch. New draft receipts carry `localDraft: true`. They require an exact
 digest match even after publication. Reinstall if the bytes change.
 Unmarked receipts keep the usual kind and version checks for published
-components. Published IDs remain immutable.
+components. A verified signed catalog supersedes a local draft with the
+same ID during refresh and restoration, even when the bytes match.
+Published IDs remain immutable.
 Ordinary dependencies
 and Release exclude it. A previously selected local draft falls back to a
 compatible published recommendation without changing unrelated pins.

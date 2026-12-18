@@ -574,7 +574,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
          ca_wrap_buffer(stream->local_buffer,
                         stream->wri_offs_frames * stream->fmt->nBlockAlign,
                         stream->bufsize_frames * stream->fmt->nBlockAlign,
-@@ -1695,124 +1399,57 @@
+@@ -1695,128 +1399,6 @@
      }
  }
  
@@ -643,50 +643,35 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -    return S_OK;
 -}
 -
- static NTSTATUS unix_get_latency(void *args)
- {
-     struct get_latency_params *params = args;
-     struct coreaudio_stream *stream = handle_get_stream(params->stream);
-+    AudioDeviceID device;
-     UInt32 latency, stream_latency, size;
-     AudioObjectPropertyAddress addr;
-     OSStatus sc;
- 
-     os_unfair_lock_lock(&stream->lock);
+-static NTSTATUS unix_get_latency(void *args)
+-{
+-    struct get_latency_params *params = args;
+-    struct coreaudio_stream *stream = handle_get_stream(params->stream);
+-    UInt32 latency, stream_latency, size;
+-    AudioObjectPropertyAddress addr;
+-    OSStatus sc;
 -
-+    latency = stream->system_latency;
-+    os_unfair_lock_unlock(&stream->lock);
-+    if (latency)
-+    {
-+        *params->latency = muldiv(latency, 10000000, stream->fmt->nSamplesPerSec);
-+        params->result = S_OK;
-+        return STATUS_SUCCESS;
-+    }
-+
-+    device = get_stream_device(stream);
-     addr.mScope = get_scope(stream->flow);
-     addr.mSelector = kAudioDevicePropertyLatency;
-     addr.mElement = 0;
- 
-     size = sizeof(latency);
+-    os_unfair_lock_lock(&stream->lock);
+-
+-    addr.mScope = get_scope(stream->flow);
+-    addr.mSelector = kAudioDevicePropertyLatency;
+-    addr.mElement = 0;
+-
+-    size = sizeof(latency);
 -    sc = AudioObjectGetPropertyData(get_stream_device(stream), &addr, 0, NULL, &size, &latency);
 -    if(sc != noErr){
-+    sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &latency);
-+    if(sc != noErr || size != sizeof(latency)){
-         WARN("Couldn't get _Latency property: %x\n", (int)sc);
+-        WARN("Couldn't get _Latency property: %x\n", (int)sc);
 -        os_unfair_lock_unlock(&stream->lock);
 -        params->result = osstatus_to_hresult(sc);
-+        params->result = sc == noErr ? E_FAIL : osstatus_to_hresult(sc);
-         return STATUS_SUCCESS;
-     }
- 
+-        return STATUS_SUCCESS;
+-    }
+-
 -    params->result = ca_get_max_stream_latency(stream, &stream_latency);
-+    params->result = ca_get_max_stream_latency(device, addr.mScope, &stream_latency);
-     if(FAILED(params->result)){
+-    if(FAILED(params->result)){
 -        os_unfair_lock_unlock(&stream->lock);
-         return STATUS_SUCCESS;
-     }
- 
+-        return STATUS_SUCCESS;
+-    }
+-
 -    latency += stream_latency;
 -    /* pretend we process audio in Period chunks, so max latency includes
 -     * the period time */
@@ -711,24 +696,14 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -    os_unfair_lock_lock(&stream->lock);
 -    *params->padding = get_current_padding_nolock(stream);
 -    os_unfair_lock_unlock(&stream->lock);
-+    /* Hardware frame counts must use the same route snapshot and its rate.
-+     * Keep legacy conversion for physical routes. */
-+    if (stream->follows_default_output)
-+    {
-+        if (!ca_follow_latency(device, latency, stream_latency, params->latency))
-+        {
-+            params->result = E_FAIL;
-+            return STATUS_SUCCESS;
-+        }
-+    }
-+    else
-+        *params->latency = muldiv(latency + stream_latency, 10000000, stream->fmt->nSamplesPerSec);
-+    *params->latency += stream->period;
-+
-     params->result = S_OK;
-     return STATUS_SUCCESS;
- }
-@@ -1843,177 +1480,7 @@
+-    params->result = S_OK;
+-    return STATUS_SUCCESS;
+-}
+-
+ static void unix_timer_loop(void *args)
+ {
+     struct coreaudio_stream *stream = args;
+@@ -1843,177 +1425,7 @@
      }
  }
  
@@ -907,7 +882,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  
  static NTSTATUS unix_get_capture_buffer(void *args)
  {
-@@ -2119,36 +1586,6 @@
+@@ -2119,63 +1531,6 @@
      return STATUS_SUCCESS;
  }
  
@@ -941,10 +916,37 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 -    return STATUS_SUCCESS;
 -}
 -
- static NTSTATUS unix_get_frequency(void *args)
+-static NTSTATUS unix_get_frequency(void *args)
+-{
+-    struct get_frequency_params *params = args;
+-    struct coreaudio_stream *stream = handle_get_stream(params->stream);
+-
+-    if(stream->share == AUDCLNT_SHAREMODE_SHARED)
+-        *params->freq = (UINT64)stream->fmt->nSamplesPerSec * stream->fmt->nBlockAlign;
+-    else
+-        *params->freq = stream->fmt->nSamplesPerSec;
+-
+-    params->result = S_OK;
+-    return STATUS_SUCCESS;
+-}
+-
+-static NTSTATUS unix_is_started(void *args)
+-{
+-    struct is_started_params *params = args;
+-    struct coreaudio_stream *stream = handle_get_stream(params->stream);
+-
+-    if(stream->playing)
+-        params->result = S_OK;
+-    else
+-        params->result = S_FALSE;
+-
+-    return STATUS_SUCCESS;
+-}
+-
+ static NTSTATUS get_device_vid_pid(const char *device, DWORD *vid, DWORD *pid)
  {
-     struct get_frequency_params *params = args;
-@@ -2219,6 +1656,20 @@
+     UInt32 type_property;
+@@ -2219,6 +1574,20 @@
      struct get_prop_value_params *params = args;
      const PROPERTYKEY *prop = params->prop;
  
@@ -965,7 +967,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      if(IsEqualPropertyKey(*prop, DEVPKEY_Device_InstanceId)){
          DWORD vid = 0, pid = 0;
  
-@@ -2249,40 +1700,6 @@
+@@ -2249,40 +1618,6 @@
      return STATUS_SUCCESS;
  }
  
@@ -1006,16 +1008,16 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
  static NTSTATUS unix_set_event_handle(void *args)
  {
      struct set_event_handle_params *params = args;
-@@ -2290,7 +1707,7 @@
+@@ -2290,7 +1625,7 @@
      HRESULT hr = S_OK;
  
      os_unfair_lock_lock(&stream->lock);
 -    if(!stream->unit)
-+    if(!stream->system && !stream->unit)
++    if(ca_invalid_locked(stream) || (!stream->system && !stream->unit))
          hr = AUDCLNT_E_DEVICE_INVALIDATED;
      else if(!(stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK))
          hr = AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
-@@ -2308,8 +1725,8 @@
+@@ -2308,8 +1643,8 @@
  {
      unix_not_implemented,
      unix_not_implemented,
@@ -1026,7 +1028,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      unix_get_endpoint_ids,
      unix_create_stream,
      unix_release_stream,
-@@ -2321,7 +1738,7 @@
+@@ -2321,7 +1656,7 @@
      unix_get_capture_buffer,
      unix_release_capture_buffer,
      unix_is_format_supported,
@@ -1035,7 +1037,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      unix_get_mix_format,
      unix_get_device_period,
      unix_get_buffer_size,
-@@ -2758,8 +2175,8 @@
+@@ -2758,8 +2093,8 @@
  {
      unix_wow64_process_attach,
      unix_not_implemented,
@@ -1046,7 +1048,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
      unix_wow64_get_endpoint_ids,
      unix_wow64_create_stream,
      unix_wow64_release_stream,
-@@ -2771,7 +2188,7 @@
+@@ -2771,7 +2106,7 @@
      unix_wow64_get_capture_buffer,
      unix_release_capture_buffer,
      unix_wow64_is_format_supported,
@@ -1365,11 +1367,110 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +}
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-buffer.h
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,378 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha CoreAudio helpers — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_BUFFER_H
 +#define MACGACHA_BUFFER_H
++
++/* The producer publishes permanent failure under the ring lock. */
++static BOOL ca_invalid_locked(const struct coreaudio_stream *stream)
++{
++    return stream->system && stream->system->invalid;
++}
++
++static NTSTATUS unix_get_frequency(void *args)
++{
++    struct get_frequency_params *params = args;
++    struct coreaudio_stream *stream = handle_get_stream(params->stream);
++
++    os_unfair_lock_lock(&stream->lock);
++    if (ca_invalid_locked(stream))
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    else
++    {
++        *params->freq = stream->fmt->nSamplesPerSec;
++        if (stream->share == AUDCLNT_SHAREMODE_SHARED) *params->freq *= stream->fmt->nBlockAlign;
++        params->result = S_OK;
++    }
++    os_unfair_lock_unlock(&stream->lock);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS unix_is_started(void *args)
++{
++    struct is_started_params *params = args;
++    struct coreaudio_stream *stream = handle_get_stream(params->stream);
++
++    os_unfair_lock_lock(&stream->lock);
++    if (ca_invalid_locked(stream))
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    else
++        params->result = stream->playing ? S_OK : S_FALSE;
++    os_unfair_lock_unlock(&stream->lock);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS unix_get_latency(void *args)
++{
++    struct get_latency_params *params = args;
++    struct coreaudio_stream *stream = handle_get_stream(params->stream);
++    AudioDeviceID device;
++    UInt32 latency, stream_latency, size;
++    AudioObjectPropertyAddress addr;
++    OSStatus sc;
++
++    os_unfair_lock_lock(&stream->lock);
++    if (ca_invalid_locked(stream))
++    {
++        os_unfair_lock_unlock(&stream->lock);
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    latency = stream->system_latency;
++    os_unfair_lock_unlock(&stream->lock);
++    if (latency)
++    {
++        *params->latency = muldiv(latency, 10000000, stream->fmt->nSamplesPerSec);
++        params->result = S_OK;
++        return STATUS_SUCCESS;
++    }
++
++    device = get_stream_device(stream);
++    addr.mScope = get_scope(stream->flow);
++    addr.mSelector = kAudioDevicePropertyLatency;
++    addr.mElement = 0;
++
++    size = sizeof(latency);
++    sc = AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &latency);
++    if(sc != noErr || size != sizeof(latency)){
++        WARN("Couldn't get _Latency property: %x\n", (int)sc);
++        params->result = sc == noErr ? E_FAIL : osstatus_to_hresult(sc);
++        return STATUS_SUCCESS;
++    }
++
++    params->result = ca_get_max_stream_latency(device, addr.mScope, &stream_latency);
++    if(FAILED(params->result)){
++        return STATUS_SUCCESS;
++    }
++
++    /* Hardware frame counts must use the same route snapshot and its rate.
++     * Keep legacy conversion for physical routes. */
++    if (stream->follows_default_output)
++    {
++        if (!ca_follow_latency(device, latency, stream_latency, params->latency))
++        {
++            params->result = E_FAIL;
++            return STATUS_SUCCESS;
++        }
++    }
++    else
++        *params->latency = muldiv(latency + stream_latency, 10000000, stream->fmt->nSamplesPerSec);
++    *params->latency += stream->period;
++
++    params->result = S_OK;
++    return STATUS_SUCCESS;
++}
 +
 +static NTSTATUS unix_get_position(void *args)
 +{
@@ -1377,20 +1478,21 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    struct coreaudio_stream *stream = handle_get_stream(params->stream);
 +    LARGE_INTEGER stamp;
 +
-+    if (params->device) {
-+        FIXME("Device position reporting not implemented\n");
-+        params->result = E_NOTIMPL;
-+        return STATUS_SUCCESS;
-+    }
-+
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if (stream->system && stream->system->invalid)
++    if (ca_invalid_locked(stream))
 +    {
 +        os_unfair_lock_unlock(&stream->lock);
 +        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
 +        return STATUS_SUCCESS;
 +    }
++    if (params->device) {
++        os_unfair_lock_unlock(&stream->lock);
++        FIXME("Device position reporting not implemented\n");
++        params->result = E_NOTIMPL;
++        return STATUS_SUCCESS;
++    }
++
 +    *params->pos = ca_played(stream);
 +
 +    if(stream->share == AUDCLNT_SHAREMODE_SHARED)
@@ -1414,9 +1516,14 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    ca_service_render_route(stream);
 +    os_unfair_lock_lock(&stream->lock);
-+    *params->frames = ca_client_buffer_size(stream);
++    if (ca_invalid_locked(stream))
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    else
++    {
++        *params->frames = ca_client_buffer_size(stream);
++        params->result = S_OK;
++    }
 +    os_unfair_lock_unlock(&stream->lock);
-+    params->result = S_OK;
 +    return STATUS_SUCCESS;
 +}
 +
@@ -1435,7 +1542,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    ca_service_render_route(stream);
 +    os_unfair_lock_lock(&stream->lock);
-+    if (stream->system && stream->system->invalid)
++    if (ca_invalid_locked(stream))
 +        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
 +    else
 +    {
@@ -1454,7 +1561,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if (stream->system && stream->system->invalid)
++    if (ca_invalid_locked(stream))
 +        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
 +    else if((stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && !stream->event)
 +        params->result = AUDCLNT_E_EVENTHANDLE_NOT_SET;
@@ -1482,7 +1589,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if(!stream->playing)
++    if (ca_invalid_locked(stream))
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    else if(!stream->playing)
 +        params->result = S_FALSE;
 +    else{
 +        if (stream->system) stream->system->stop_generation = ++stream->system->generation;
@@ -1504,7 +1613,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if(stream->playing)
++    if (ca_invalid_locked(stream))
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    else if(stream->playing)
 +        params->result = AUDCLNT_E_NOT_STOPPED;
 +    else if(stream->getbuf_last)
 +        params->result = AUDCLNT_E_BUFFER_OPERATION_PENDING;
@@ -1534,7 +1645,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    ca_service_render_route(stream);
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if (stream->system && stream->system->invalid)
++    if (ca_invalid_locked(stream))
 +    {
 +        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
 +        goto end;
@@ -1593,7 +1704,12 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +
 +    os_unfair_lock_lock(&stream->lock);
 +
-+    if(!params->written_frames){
++    if (ca_invalid_locked(stream))
++    {
++        stream->getbuf_last = 0;
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    }
++    else if(!params->written_frames){
 +        stream->getbuf_last = 0;
 +        params->result = S_OK;
 +    }else if(!stream->getbuf_last)
@@ -3190,7 +3306,7 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +#endif
 --- /dev/null
 +++ b/dlls/winecoreaudio.drv/macgacha-system.h
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,500 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* MacGacha — https://github.com/deruta74/MacGacha */
 +#ifndef MACGACHA_SYSTEM_H
@@ -3559,10 +3675,9 @@ Wine 11.22 version 1.3 Unix side only; no Unix-call ABI changes.
 +    a->blocked = FALSE;
 +    frames = ca_system_copy(s);
 +    if (!frames) return TRUE;
-+    /* A target above the HAL requirement has real scheduling slack.
-+     * At or below it, retain the one-packet tolerance for sub-period
-+     * refills. A late packet starts a new span without flushing old PCM. */
-+    deadline = a->lead > a->safe ? a->safe : a->lead - min(a->lead, a->quantum);
++    /* Keep at least one packet of refill tolerance. A higher target
++     * may provide still more slack above the HAL delivery deadline. */
++    deadline = min(a->safe, a->lead - min(a->lead, a->quantum));
 +    pts = a->next && a->next >= now + deadline ? a->next : now + a->lead;
 +    if (a->count == MG_PACKETS && pts != a->next) goto failed;
 +    if (!mg_av_push(a->av, a->pcm, frames, pts)) goto failed;
