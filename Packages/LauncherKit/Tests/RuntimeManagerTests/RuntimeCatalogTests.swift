@@ -19,7 +19,11 @@ import TestSupport
             at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096))
         let debug = try RuntimeManifest(components: baseline.components + [draft], bundles: baseline.bundles)
         let bytes = Mutex<Data?>(nil)
-        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } })
+        let failWrite = Mutex(false)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in
+            if failWrite.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
+            bytes.withLock { $0 = data }
+        })
         let key = Curve25519.Signing.PrivateKey()
         let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
         let service = RuntimeCatalogService(baseline: debug, store: store, signatureVerifier: proof == 0 ? nil : verifier)
@@ -33,6 +37,10 @@ import TestSupport
         var expected = selected.selections
         expected.helpers[.surroundAudio] = .init(id: try #require(selected.catalog.recommendedHelpers[.surroundAudio]))
         let normal = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: proof == 0 ? nil : verifier)
+        failWrite.withLock { $0 = true }
+        await #expect(throws: RuntimeCatalogPublicationFailure.self) { try await normal.persistSelection() }
+        #expect(try store.load()?.selections == selected.selections)
+        failWrite.withLock { $0 = false }
         let restored = try await normal.persistSelection()
         #expect(restored.selections == expected)
         #expect(restored.catalog.manifest.component(id: draft.id) == nil)

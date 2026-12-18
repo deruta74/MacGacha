@@ -272,7 +272,10 @@ public actor RuntimeCatalogService {
         let fallback = recoveryFallback
         let worker = Task.detached {
             try await BlockingIO.run {
-                if let state = try store.load() { return (try Self.restore(state, contract: contract, verifier: verifier), true, state.signedMetadata) }
+                if let state = try store.load() {
+                    let restored = try Self.restore(state, contract: contract, verifier: verifier)
+                    return (restored, restored.selections == state.selections, state.signedMetadata)
+                }
                 // A first write that failed before publication may still have
                 // no state file; only that previously observed absence permits
                 // keeping its bundled initial snapshot.
