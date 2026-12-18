@@ -127,7 +127,26 @@ struct RuntimeCatalogContract: Sendable {
             helperBindings: helpers, recommendedBundles: state.catalog.recommendedBundles,
             recommendedHelpers: state.catalog.recommendedHelpers)
         try validate(catalog)
-        return try RuntimeCatalogSnapshot(catalog: catalog, selections: state.selections, contract: self)
+        return try restoredSnapshot(catalog, selections: state.selections)
+    }
+
+    // A local qualification pin can outlive its Debug descriptor. Only
+    // migrate that exact missing helper. A signed release of it stays valid.
+    func restoredSnapshot(_ catalog: RuntimeCatalog, selections: RuntimeCatalogSelections) throws -> RuntimeCatalogSnapshot {
+        var result = selections
+        if let draft = selections.helpers[.surroundAudio]?.id,
+            draft.rawValue == SurroundAudio.wine1122Revision3ComponentID, catalog.manifest.component(id: draft) == nil,
+            let bundle = selections.bundles[.d3dmetal]?.id,
+            let profile = catalog.bundleBindings.first(where: { $0.bundleID == bundle })?.profileID {
+            let bindings = catalog.helperBindings + baseline.helperBindings
+            let compatible = catalog.manifest.components.filter { item in
+                item.kind == .surroundAudio && bindings.contains { $0.componentID == item.id && $0.profileIDs.contains(profile) }
+            }
+            if let replacement = compatible.first(where: { $0.id == catalog.recommendedHelpers[.surroundAudio] }) ?? compatible.first {
+                result.helpers[.surroundAudio] = .init(id: replacement.id)
+            }
+        }
+        return try RuntimeCatalogSnapshot(catalog: catalog, selections: result, contract: self)
     }
 
     func merging(_ update: RuntimeCatalog, into history: RuntimeCatalog) throws -> RuntimeCatalog {

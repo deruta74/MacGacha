@@ -14,6 +14,21 @@ import RuntimeManager
         #expect(manifest.component(id: id) == nil)
     }
 
+    @Test func leavingDraftQualificationRestoresOrdinaryDependencies() async throws {
+        let bytes = Mutex<Data?>(nil)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } })
+        let draft = try await BundledRuntimeManifest.load(arguments: ["-MacGachaDebugDraftComponents"])
+        let service = RuntimeCatalogService(baseline: draft, store: store)
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        _ = try await service.selectHelper(id: id, pinned: true, installedComponentIDs: [id])
+        let ordinary = try await BundledRuntimeManifest.load(arguments: [])
+        let reopened = RuntimeCatalogService(baseline: ordinary, store: store)
+        let snapshot = try await reopened.snapshot()
+        #expect(snapshot.catalog.manifest.component(id: id) == nil)
+        #expect(snapshot.selectedHelper(for: .surroundAudio)?.id == snapshot.recommendedHelper(for: .surroundAudio)?.id)
+        #expect(snapshot.selections.helpers[.surroundAudio]?.pinned == false)
+    }
+
     @Test(arguments: [15, 26])
     func systemSpatialOfferTracksSelectedHelperAndProfile(major: Int) async throws {
         let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))

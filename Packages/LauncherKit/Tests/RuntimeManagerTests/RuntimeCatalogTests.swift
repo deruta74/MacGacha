@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import CryptoKit
 import Synchronization
 import Testing
 import LauncherCore
@@ -8,6 +9,36 @@ import LauncherCore
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test(arguments: [0, 1, 2])
+    func ordinaryStartupReplacesOnlyTheUnpublishedSurroundPin(proof: Int) async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let fs = try ContainedFileSystem(root: root)
+        let draft = try JSONDecoder().decode(RuntimeComponent.self, from: fs.readFile(
+            at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096))
+        let debug = try RuntimeManifest(components: baseline.components + [draft], bundles: baseline.bundles)
+        let bytes = Mutex<Data?>(nil)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } })
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: debug, store: store, signatureVerifier: proof == 0 ? nil : verifier)
+        if proof == 2 {
+            let body = try fs.readFile(at: SafeRelativePath("RuntimeCatalog/runtime-catalog.json"), maxBytes: 1 << 20)
+            _ = try await service.accept(metadata: body, signature: key.signature(for: body))
+        }
+        let bundle = try SafeIdentifier(SurroundAudio.wine1122BundleID)
+        _ = try await service.selectBundle(id: bundle, pinned: true, installedBundleIDs: [bundle])
+        let selected = try await service.selectHelper(id: draft.id, pinned: true, installedComponentIDs: [draft.id])
+        var expected = selected.selections
+        expected.helpers[.surroundAudio] = .init(id: try #require(selected.catalog.recommendedHelpers[.surroundAudio]))
+        let normal = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: proof == 0 ? nil : verifier)
+        let restored = try await normal.persistSelection()
+        #expect(restored.selections == expected)
+        #expect(restored.catalog.manifest.component(id: draft.id) == nil)
+        #expect(try store.load()?.selections == expected)
+    }
+
     @Test(arguments: ["cn-profile2-dxmt-v1", "cn-dxmt-v1", "d3dmetal-wrong-backend"])
     func remoteBundleIDsMustStartWithTheirBackend(id: String) throws {
         let fixture = try CatalogFixture()

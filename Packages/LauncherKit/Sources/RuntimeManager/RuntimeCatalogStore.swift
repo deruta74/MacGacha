@@ -210,7 +210,7 @@ public actor RuntimeCatalogService {
                 // Fail closed rather than replacing its valid history/pins.
                 let restored = try Self.restore(state, contract: contract, verifier: signatureVerifier)
                 try Task.checkCancellation()
-                hasPersistedState = true
+                hasPersistedState = restored.selections == state.selections
                 signedMetadata = state.signedMetadata
                 current = restored; return restored
             }
@@ -294,11 +294,25 @@ public actor RuntimeCatalogService {
 
     private static func restore(_ state: RuntimeCatalogStoredState, contract: RuntimeCatalogContract,
         verifier: RuntimeCatalogSignatureVerifier?) throws -> RuntimeCatalogSnapshot {
-        guard let verifier else { return try contract.restoring(state) }
+        guard let verifier else {
+            // An unsigned local store can also contain the draft in its merged history.
+            let draft = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+            let history = state.catalog
+            guard contract.baseline.manifest.component(id: draft) == nil, history.manifest.component(id: draft) != nil else {
+                return try contract.restoring(state)
+            }
+            try contract.validate(history)
+            let manifest = try RuntimeManifest(components: history.manifest.components.filter { $0.id != draft },
+                bundles: history.manifest.bundles)
+            let published = RuntimeCatalog(revision: history.revision, manifest: manifest, bundleBindings: history.bundleBindings,
+                helperBindings: history.helperBindings.filter { $0.componentID != draft },
+                recommendedBundles: history.recommendedBundles, recommendedHelpers: history.recommendedHelpers)
+            return try contract.restoring(RuntimeCatalogStoredState(catalog: published, selections: state.selections, signedMetadata: nil))
+        }
         guard let proof = state.signedMetadata else {
             // Unsigned 0.2.x caches can retain only selections already trusted
             // by the compiled baseline. Their recommendations never authorize installs.
-            return try RuntimeCatalogSnapshot(catalog: contract.baseline, selections: state.selections, contract: contract)
+            return try contract.restoredSnapshot(contract.baseline, selections: state.selections)
         }
         try verifier.verify(body: proof.body, signature: proof.signature)
         let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: proof.body)
