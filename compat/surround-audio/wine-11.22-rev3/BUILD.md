@@ -22,12 +22,14 @@ Each system stream owns one AVSampleBufferAudioRenderer and one
 AVSampleBufferRenderSynchronizer. A dedicated pthread copies interleaved
 float32 from the original ring in packets of up to 5 ms at the negotiated rate,
 applies stream gains and maps Windows 0x63f to MPEG 7.1 C with
-`0,1,2,3,6,7,4,5`. Short writes coalesce for up to 5 ms. The sample
+`0,1,2,3,6,7,4,5`. Each ready producer tick submits available PCM immediately within the scheduling window. The sample
 count, next timestamp and ledger all use the actual tail length. Adjacent
 packets share a ledger entry. The renderer accepts multichannel spatialization and follows the
 default device. Master mute acts only on the renderer, including queued
 packets. PCM retains the last nonzero master and current channel gains.
 The producer creates the rev2 DefaultOutput unit and mixer only on fallback.
+A disconnected virtual render UID resolves to the current default during
+shared mix and period negotiation. Physical UIDs stay pinned.
 GetMixFormat records endpoint eligibility only. Wine 11.22 calls
 `main_loop_start` in both modes and passes no share mode to GetDevicePeriod.
 That call therefore uses Wine's fresh HAL period lookup, including during
@@ -66,10 +68,11 @@ target. The fake client maintains 20 ms of padding in a 100 ms buffer
 with a 220 ms lead. Separate 512-frame refill cases check contiguous
 timestamps and played frames at 48 and 44.1 kHz.
 The ring reserves 65,536 downstream frames (one second above 65,536 Hz
-for the beta). While coalescing a short tail, credit extends through
-that tail within the reserve, excluding concurrent writes. The scheduling
-gate limits the submitted lookahead to one quantum before staging. A
-128-frame padding target in a 4,800-frame buffer exercises this case. Thus written minus played equals client
+for the beta). After a successful short submission, credit extends
+through that packet within the reserve, excluding concurrent writes.
+The scheduling gate permits one quantum of lookahead before submission.
+Tests cover 128- and 240-frame targets in a 4,800-frame buffer and seeded
+refill and producer jitter at 48 and 44.1 kHz. Thus written minus played equals client
 padding plus downstream frames during playback. Credited frames remain
 available for replay after a flush. A HAL lead above one second or 65,536 frames
 selects rev2. Fallback issues no further credit. Each rev2 pull retires existing
@@ -192,10 +195,10 @@ MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD="$work/out-a" swift test --package-path 
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `surround-audio-wine-11.22-3.zip` | 307,310 | `c50458011616ebb3ed0893f731417606aa103543fc23dbf8020d48a464130fd3` |
-| `x86_64-unix/winecoreaudio.so` | 135,008 | `0b1722c84150c6cf7dc98b3ebb601c6e9c0b9deea92291bed1b8b524a230e206` |
+| `surround-audio-wine-11.22-3.zip` | 308,360 | `30939c2b46c9bfda8a6bdd98d201470e06977f76e67d3a27c002a04541670890` |
+| `x86_64-unix/winecoreaudio.so` | 135,024 | `c2c63d43abe23420e35ccbc52d67e0151bc30148cec6c557cb227b04148ac285` |
 
-The ZIP expands to 1,165,039 regular bytes across 22 entries. `PATCHSUMS`
+The ZIP expands to 1,171,334 regular bytes across 22 entries. `PATCHSUMS`
 pins the rev 3 patch and all three frozen Wine inputs. The ZIP includes
 the LGPL notices and reproducible inputs, and the checker verifies the Unix
 exports, ntdll import names, system-only dependencies, signature, archived
@@ -207,7 +210,10 @@ WinMM-style queue depth, Unix pre-start padding and drain, mixer
 lease/retry, stream-only gain and latency without opening devices.
 Only explicit Debug qualification with `-MacGachaDebugDraftComponents`
 (or `includeDraftComponents: true` in package tests)
-loads the pinned descriptor from `draftComponents`. Ordinary dependencies
+loads the pinned descriptor from `draftComponents`. A draft requires the
+current ZIP digest in its installation receipt for setup, activation and
+launch. Reinstall after a draft rebuild. Published IDs remain immutable.
+Ordinary dependencies
 and Release exclude it. A previously selected local draft falls back to a
 compatible published recommendation without changing unrelated pins.
 Move it into the released list when the catalog includes it.

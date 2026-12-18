@@ -616,6 +616,19 @@ static HRESULT get_device_period_frame_size(AudioDeviceID device, EDataFlow flow
     *frames = devices[device - 1].frames;
     return S_OK;
 }
+struct get_mix_format_params {
+    const char *device;
+    EDataFlow flow;
+    WAVEFORMATEXTENSIBLE *fmt;
+    HRESULT result;
+};
+static HRESULT get_device_channel_mask(AudioDeviceID device, EDataFlow flow, unsigned short *channels, UInt32 *mask)
+{
+    if (!device || device != current_device) return AUDCLNT_E_DEVICE_INVALIDATED;
+    *channels = devices[device - 1].channels;
+    *mask = *channels == 8 ? KSAUDIO_SPEAKER_7POINT1_SURROUND : 3;
+    return S_OK;
+}
 #include "macgacha-stream.h"
 
 static void negotiation_timing(void)
@@ -664,6 +677,48 @@ static void negotiation_timing(void)
     ca_negotiation.rate = 48000;
     assert(ca_client_period(96000, &frames, &estimate) && frames == 2048);
     puts("PASS: one-shot initialization timing and client-rate period bounds");
+}
+
+static void removed_shared_initialize(const char *mode)
+{
+    const char *uid = MACGACHA_SURROUND_ENDPOINT "headphones";
+    WAVEFORMATEXTENSIBLE fmt = {0};
+    REFERENCE_TIME period, minimum;
+    unsigned channels;
+    stream_handle handle = 0;
+    struct get_mix_format_params mix = {"headphones", eRender, &fmt, E_FAIL};
+    struct get_device_period_params timing = {"headphones", eRender, E_FAIL, &period, &minimum};
+    struct create_stream_params init = {.device = uid, .flow = eRender, .share = AUDCLNT_SHAREMODE_SHARED,
+        .fmt = &fmt.Format, .duration = 1000000, .channel_count = &channels, .stream = &handle};
+    setenv("MACGACHA_SURROUND", mode, 1);
+    current_device = 1;
+    saved_headphones = kAudioObjectUnknown;
+    assert(!unix_get_mix_format(&mix) && FAILED(mix.result));
+    assert(!unix_get_device_period(&timing) && FAILED(timing.result));
+    mix.device = timing.device = uid;
+    assert(!ca_begin_initialize(NULL)); /* exclusive skips GetMixFormat */
+    assert(!unix_get_device_period(&timing) && FAILED(timing.result));
+    /* Wine 11.22 mmdevapi/client.c shared Initialize call order. */
+    assert(!unix_get_mix_format(&mix) && mix.result == S_OK && fmt.Format.nChannels == 8);
+    assert(!ca_begin_initialize(NULL));
+    assert(!unix_get_device_period(&timing) && timing.result == S_OK && period == 26666);
+    init.period = max(100000, period);
+    fake_system = !strcmp(mode, "system");
+    assert(!unix_create_stream(&init) && init.result == S_OK);
+    struct coreaudio_stream *stream = handle_get_stream(handle);
+    assert(stream->dev_id == current_device && stream->follows_default_output && channels == 8);
+    assert(!!stream->system == fake_system);
+    if (stream->system) ca_system_close(stream);
+    else
+    {
+        fake_dispose(stream->unit);
+        macgacha_spatial_dispose(stream);
+    }
+    release_ring(stream);
+    free(stream->fmt);
+    free(stream);
+    fake_system = FALSE;
+    assert(!live_units && !allocations);
 }
 
 static void removed_virtual_endpoint(void)
@@ -1307,18 +1362,41 @@ static void partial_client(unsigned rate, unsigned refill)
     assert(unix_client_size(s) == rate / 10 && s->period_frames == rate / 100);
     assert(!unix_start(&start) && start.result == S_OK);
     /* A refill every 512 frames need not align with a producer tick. */
-    unsigned next_write = 0;
+    unsigned next_write = 0, seed = rate ^ refill, period = 1;
+    /* With a 240-frame target the 5 ms refill sees 48 frames left.
+     * The next producer tick after 9 ms arrives at frame 485. */
+    unsigned target = refill == 240 ? 240 : 128;
     for (unsigned tick = 0; tick <= 2000; tick++)
     {
-        fake_time = tick * rate / 1000;
-        fake_now += 1000000;
-        if (refill == 128)
+        unsigned delta = 48;
+        if (!refill)
+        {
+            /* Deterministic producer jitter. Refill by 1..960 frames at
+             * variable intervals, keeping PCM available at every deadline. */
+            seed = seed * 1664525u + 1013904223u;
+            delta = 24 + (seed >> 16) % 60;
+            if (tick >= next_write)
+            {
+                period = 1 + (seed >> 8) % 8;
+                unsigned padding = unix_client_padding(s);
+                unsigned need = period * 84;
+                unsigned write = 1 + seed % (tick < 1000 ? 128 : 960);
+                if (padding < need) write = max(write, need - padding);
+                if (padding < 1800) unix_queue_pcm(s, write);
+                next_write = tick + period;
+            }
+        }
+        if (!refill) fake_time += tick ? delta : 0;
+        else fake_time = tick * rate / 1000 + (refill == 240 && tick == 10 ? 5 : 0);
+        fake_now += (uint64_t)delta * 1000000000 / rate + (refill == 240 && tick == 10 ? 104167 : 0);
+        if (refill == 128 || (refill == 240 && !(tick % 5)))
         {
             unsigned padding = unix_client_padding(s);
-            assert(padding <= 128);
-            if (padding < 128) unix_queue_pcm(s, 128 - padding);
+            if (refill == 240 && tick == 5) assert(padding == 48);
+            assert(padding <= target);
+            if (padding < target) unix_queue_pcm(s, target - padding);
         }
-        else if (fake_time >= next_write)
+        else if (refill && refill != 240 && fake_time >= next_write)
         {
             unsigned padding = unix_client_padding(s);
             if (refill == 512) unix_queue_pcm(s, refill);
@@ -1334,8 +1412,8 @@ static void partial_client(unsigned rate, unsigned refill)
         if (pushes) assert((uint64_t)(packet_end - first_pts) == ca_played(s) + s->system->submitted);
         assert(s->written_frames == ca_played(s) + s->downstream + unix_client_padding(s));
     }
-    if (refill == 512) assert(short_packets);
-    if (refill == 128) assert(pushes > 300 && first_pts == 10560 + 48);
+    if (refill == 512 || !refill) assert(short_packets);
+    if (refill == 128) assert(pushes > 300 && first_pts == 10560);
     check_packets = 0;
     stop_and_check(s, 0, ca_played(s));
     ca_system_close(s);
@@ -1344,7 +1422,8 @@ static void partial_client(unsigned rate, unsigned refill)
     free(s);
     speaker_latency = 108;
     fake_system = FALSE;
-    printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
+    if (!refill) printf("PASS: randomized refills, periods and producer jitter at %u Hz\n", rate);
+    else printf("PASS: continuous %u-frame refill at %u Hz with 220 ms lead and synchronous Stop\n", refill, rate);
 }
 
 static void small_client(void)
@@ -1367,9 +1446,9 @@ static void small_client(void)
     assert(unix_client_size(s) == 128);
     assert(!unix_start(&start) && start.result == S_OK);
     unix_queue_pcm(s, 128);
-    assert(ca_system_tick(s) && !pushes && !unix_client_padding(s));
+    assert(ca_system_tick(s) && pushes == 1 && !unix_client_padding(s));
     unix_queue_pcm(s, 128);
-    assert(ca_system_tick(s) && pushes == 1 && s->system->submitted == 240);
+    assert(ca_system_tick(s) && pushes == 2 && s->system->submitted == 256);
     UINT32 safe = s->system->safe, latency;
     fail_latency = TRUE;
     fake_now += 250000000;
@@ -1664,6 +1743,8 @@ int main(void)
     underestimated_quantum_preserves_capacity();
     pcm_and_companded_gains();
     spatial_follow();
+    removed_shared_initialize("system");
+    removed_shared_initialize("1");
     removed_virtual_endpoint();
     retry_budget_resets_on_device_change();
     mixer_render_lease();
@@ -1675,7 +1756,10 @@ int main(void)
     partial_client(48000, 480);
     partial_client(48000, 512);
     partial_client(44100, 512);
+    partial_client(48000, 240);
     partial_client(48000, 128);
+    partial_client(48000, 0);
+    partial_client(44100, 0);
     small_client();
     latency_policy();
     focus_overrides();
