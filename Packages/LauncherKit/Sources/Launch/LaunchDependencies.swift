@@ -11,11 +11,15 @@ public struct LaunchRuntimeSelection: Sendable {
     public let componentIDs: [String]
     public let componentRoots: [ComponentKind: URL]
     public let compatibilityComponentIDs: [ComponentKind: String]
+    let supportsSystemSpatial: Bool
     public init(bundle: InstalledRuntimeBundle, componentIDs: [String], componentRoots: [ComponentKind: URL],
-        compatibilityComponentIDs: [ComponentKind: String] = [:], runtimeProfileID: String? = nil) {
+        compatibilityComponentIDs: [ComponentKind: String] = [:], runtimeProfileID: String? = nil,
+        surroundComponent: RuntimeComponent? = nil) {
         self.bundle = bundle; self.runtimeProfileID = runtimeProfileID ?? bundle.id.rawValue
         self.componentIDs = componentIDs; self.componentRoots = componentRoots
         self.compatibilityComponentIDs = compatibilityComponentIDs
+        supportsSystemSpatial = surroundComponent?.supportsSystemSpatial == true &&
+            surroundComponent?.id.rawValue == compatibilityComponentIDs[.surroundAudio]
     }
 }
 
@@ -111,7 +115,8 @@ public struct LiveLaunchRuntimes: LaunchRuntimeProviding {
             return (roots, ids)
         }
         return LaunchRuntimeSelection(bundle: bundle, componentIDs: definition.components.map(\.rawValue),
-            componentRoots: roots, compatibilityComponentIDs: ids, runtimeProfileID: current?.profile(for: definition.id)?.rawValue)
+            componentRoots: roots, compatibilityComponentIDs: ids, runtimeProfileID: current?.profile(for: definition.id)?.rawValue,
+            surroundComponent: manifest.components.first { $0.id.rawValue == ids[.surroundAudio] })
     }
 }
 

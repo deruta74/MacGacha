@@ -88,7 +88,7 @@ public enum LaunchResolver {
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
         wineBinary: URL, proxyPort: UInt16, componentRoots: [ComponentKind: URL], baseEnvironment: [String: String],
         runtimeBundleID: String? = nil, displays: [ConnectedDisplay] = [],
-        gameModeRuntime: GameModeRuntime? = nil, gameModeEnabled: Bool = true,
+        gameModeRuntime: GameModeRuntime? = nil, gameModeEnabled: Bool = true, supportsSystemSpatial: Bool = false,
         genshinFpsRiskAcknowledged: Bool = false,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> ResolvedLaunch {
         guard Recipes.recipe(for: recipe.game) != nil else { throw LauncherError.io("Unknown launch game: \(recipe.game)") }
@@ -163,7 +163,10 @@ public enum LaunchResolver {
             componentCopies.append(LaunchComponentCopy(root: try requiredRoot(.crypt32Fix, in: componentRoots),
                 source: try SafeRelativePath("x86_64-windows/crypt32.dll"), toSystem32: "crypt32.dll"))
         }
-        if surroundActive { environment["MACGACHA_SURROUND"] = "1" }
+        if surroundActive {
+            let system = settings.surroundSystemSpatial && supportsSystemSpatial && runtimeBundleID == SurroundAudio.wine1122BundleID
+            environment["MACGACHA_SURROUND"] = system ? "system" : "1"
+        }
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { environment[key] = proxy }

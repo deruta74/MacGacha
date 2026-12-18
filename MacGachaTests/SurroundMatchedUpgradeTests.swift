@@ -8,6 +8,24 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test(arguments: [15, 26])
+    func systemSpatialOfferTracksSelectedHelperAndProfile(major: Int) async throws {
+        let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))
+        let current = try #require(f.model.runtimeCatalog)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+        let newer = try current.selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        f.model.applyRuntimeCatalog(newer)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+        var selections = newer.selections
+        selections.helpers[.surroundAudio] = .init(id: try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID), pinned: true)
+        f.model.applyRuntimeCatalog(try newer.replacingSelections(selections))
+        #expect(f.model.offersSurroundSystemSpatial(for: "genshin") == (major >= 26))
+        #expect(f.model.offersSurroundSystemSpatial(for: "zzz-cn") == (major >= 26))
+        #expect(!f.model.offersSurroundSystemSpatial(for: "starrail"))
+        f.model.applyRuntimeCatalog(newer)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+    }
+
     @Test func sequoiaSetupSkipsThePairedSurroundInstallAndKeepsTheOptIn() async throws {
         let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: 15, minorVersion: 4, patchVersion: 0))
         let game = "genshin"

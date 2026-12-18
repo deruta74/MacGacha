@@ -15,6 +15,16 @@ import TestSupport
         #expect(throws: LauncherError.self) { try RuntimeCatalogContract(fixture.baseline).validate(catalog) }
     }
 
+    @Test func onlyWine1122SurroundRevisionThreeAndLaterSupportSystemSpatialization() throws {
+        for version in ["wine-11.22-1", "wine-11.22-2", "wine-11.20-3", "wine-11.22-3beta", "wine-11.22-03"] {
+            #expect(try !CatalogFixture.makeComponent(kind: .surroundAudio, version: version).supportsSystemSpatial)
+        }
+        for version in ["wine-11.22-3", "wine-11.22-10"] {
+            #expect(try CatalogFixture.makeComponent(kind: .surroundAudio, version: version).supportsSystemSpatial)
+            #expect(try !CatalogFixture.makeComponent(kind: .crypt32Fix, version: version).supportsSystemSpatial)
+        }
+    }
+
     @Test func newBaselineRecommendsBothMacGachaWineBundles() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let manifest = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))

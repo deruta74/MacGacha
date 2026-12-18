@@ -76,6 +76,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public var compatibilityPatches: Bool
     public var display: DisplayChoice?
     public var surroundSound: Bool
+    public var surroundSystemSpatial: Bool
     public var metalHUD: Bool
     public var metalHUDContents: MetalHUDContents
     public var metalHUDElements: [MetalHUDElement]
@@ -85,12 +86,13 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
     public var unlockTarget: Int
 
     public init(backend: RuntimeBackend, retina: Bool, frameLimit: Int?, directX12: Bool, compatibilityPatches: Bool, display: DisplayChoice? = nil,
-        unlockFPS: Bool = false, unlockTarget: Int = 120, surroundSound: Bool = false, metalHUD: Bool = false,
+        unlockFPS: Bool = false, unlockTarget: Int = 120, surroundSound: Bool = false, surroundSystemSpatial: Bool = false, metalHUD: Bool = false,
         metalHUDContents: MetalHUDContents = .standard, metalHUDElements: [MetalHUDElement] = [.fps, .frameinterval, .gputime],
         metalHUDPosition: MetalHUDPosition = .topRight, metalHUDSize: MetalHUDSize = .standard) {
         self.backend = backend; self.retina = retina; self.frameLimit = frameLimit
         self.directX12 = directX12; self.compatibilityPatches = compatibilityPatches; self.display = display
         self.unlockFPS = unlockFPS; self.unlockTarget = unlockTarget; self.surroundSound = surroundSound
+        self.surroundSystemSpatial = surroundSystemSpatial
         self.metalHUD = metalHUD
         self.metalHUDContents = metalHUDContents; self.metalHUDElements = metalHUDElements
         self.metalHUDPosition = metalHUDPosition; self.metalHUDSize = metalHUDSize
@@ -101,7 +103,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
             directX12: GameDefinition.find(game)?.family == .zzz, compatibilityPatches: true)
     }
 
-    private enum CodingKeys: CodingKey { case accountProfile, backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, metalHUD,
+    private enum CodingKeys: CodingKey { case accountProfile, backend, retina, frameLimit, directX12, compatibilityPatches, display, unlockFPS, unlockTarget, surroundSound, surroundSystemSpatial, metalHUD,
         metalHUDContents, metalHUDElements, metalHUDPosition, metalHUDSize }
     // The store supplies the game so absent fields get that game's defaults.
     // A standalone decoder uses the shared defaults (60 FPS, DirectX 12 off).
@@ -116,6 +118,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         compatibilityPatches = try c.decodeIfPresent(Bool.self, forKey: .compatibilityPatches) ?? defaults.compatibilityPatches
         display = try c.decodeIfPresent(DisplayChoice.self, forKey: .display)
         surroundSound = try c.decodeIfPresent(Bool.self, forKey: .surroundSound) ?? false
+        surroundSystemSpatial = try c.decodeIfPresent(Bool.self, forKey: .surroundSystemSpatial) ?? false
         if c.contains(.accountProfile) {
             // Reserve zero for malformed selections so they cannot silently launch slot one.
             profileSlot = (try? c.decode(Int.self, forKey: .accountProfile)) ?? 0
@@ -144,6 +147,7 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
         try c.encode(directX12, forKey: .directX12); try c.encode(compatibilityPatches, forKey: .compatibilityPatches)
         try c.encodeIfPresent(display, forKey: .display)
         try c.encode(surroundSound, forKey: .surroundSound)
+        try c.encode(surroundSystemSpatial, forKey: .surroundSystemSpatial)
         try c.encode(profileSlot, forKey: .accountProfile)
         try c.encode(metalHUD, forKey: .metalHUD)
         try c.encode(metalHUDContents, forKey: .metalHUDContents)

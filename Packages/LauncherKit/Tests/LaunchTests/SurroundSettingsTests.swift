@@ -10,14 +10,19 @@ import TestSupport
 @Suite struct SurroundSettingsTests {
     @Test func legacyDefaultsAndPerEditionRoundTrip() async throws {
         let old = try JSONDecoder().decode(LaunchSettings.self, from: Data(#"{"backend":"d3dmetal"}"#.utf8))
-        #expect(!old.surroundSound)
+        #expect(!old.surroundSound && !old.surroundSystemSpatial)
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any]
+        #expect(encoded?["surroundSystemSpatial"] as? Bool == false)
         for game in GameDefinition.all { #expect(!LaunchSettings.defaults(for: game.id).surroundSound) }
         try await BlockingIO.run {
             let temp = try TempDir(), store = LaunchSettingsStore(paths: AppPaths(root: temp.url))
             var chosen = LaunchSettings.defaults(for: "genshin"); chosen.surroundSound = true
+            chosen.surroundSystemSpatial = true
+            #expect(String(describing: chosen).contains("surroundSystemSpatial: true"))
             try store.save(chosen, for: "genshin")
             #expect(try store.load("genshin") == chosen)
             #expect(try !store.load("genshin-cn").surroundSound)
+            #expect(try !store.load("genshin-cn").surroundSystemSpatial)
             #expect(try JSONDecoder().decode(LaunchSettings.self, from: JSONEncoder().encode(chosen)) == chosen)
         }
     }

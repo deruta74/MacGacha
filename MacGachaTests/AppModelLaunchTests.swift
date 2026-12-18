@@ -263,14 +263,19 @@ struct AppModelLaunchTests {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
         let model = fixture.model
         #expect(!model.surroundSound(for: "genshin"))
+        #expect(!model.surroundSystemSpatial(for: "genshin"))
+        try model.setSurroundSystemSpatial(true, for: "genshin")
         try model.setSurroundSound(true, for: "genshin")
         try await model.flushLaunchSettings()
         #expect(model.surroundSound(for: "genshin"))
         #expect(!model.surroundSound(for: "genshin-cn"))
         let persisted = try await BlockingIO.run { try LaunchSettingsStore(paths: fixture.paths).load("genshin") }
-        #expect(persisted.surroundSound)
+        #expect(persisted.surroundSound && persisted.surroundSystemSpatial)
+        #expect(!model.surroundSystemSpatial(for: "genshin-cn"))
         #expect(persisted.backend == .d3dmetal)
         try model.setSurroundSound(false, for: "genshin")
+        #expect(model.surroundSystemSpatial(for: "genshin"))
+        try model.setSurroundSystemSpatial(false, for: "genshin")
         try await model.flushLaunchSettings()
         #expect(!model.surroundSound(for: "genshin"))
     }

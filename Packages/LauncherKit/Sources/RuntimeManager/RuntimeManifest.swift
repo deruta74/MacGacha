@@ -202,6 +202,8 @@ public struct RuntimeManifest: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case schemaVersion, components, bundles }
+    private enum LocalKeys: String, CodingKey { case draftComponents }
+    private static let localInputs = CodingUserInfoKey(rawValue: "MacGacha.localRuntimeInputs")!
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -213,6 +215,18 @@ public struct RuntimeManifest: Codable, Sendable {
             guard components.count < 256 else { throw LauncherError.io("Too many runtime components") }
             components.append(try array.decode(RuntimeComponent.self))
         }
+        // Only local app files can append unpublished descriptors. The first
+        // released component keeps its priority and the same limits apply.
+        if decoder.userInfo[Self.localInputs] as? Bool == true {
+            let local = try decoder.container(keyedBy: LocalKeys.self)
+            if local.contains(.draftComponents) {
+                var drafts = try local.nestedUnkeyedContainer(forKey: .draftComponents)
+                while !drafts.isAtEnd {
+                    guard components.count < 256 else { throw LauncherError.io("Too many runtime components") }
+                    components.append(try drafts.decode(RuntimeComponent.self))
+                }
+            }
+        }
         try self.init(schemaVersion: schema, components: components, bundles: c.decodeIfPresent([RuntimeBundle].self, forKey: .bundles) ?? [])
     }
 
@@ -220,7 +234,9 @@ public struct RuntimeManifest: Codable, Sendable {
         guard let data = try RuntimeJSONFile.read(url, limit: 1 << 20) else {
             throw LauncherError.io("Runtime manifest is missing")
         }
-        return try JSONDecoder().decode(RuntimeManifest.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.userInfo[Self.localInputs] = true
+        return try decoder.decode(RuntimeManifest.self, from: data)
     }
 
     public func component(id: SafeIdentifier) -> RuntimeComponent? { components.first { $0.id == id } }
