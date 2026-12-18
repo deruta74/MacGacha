@@ -279,14 +279,15 @@ struct GameSettingsSheet: View {
                                 Toggle("Lower latency (beta)", isOn: settings.surroundLowLatency)
                                 if settings.wrappedValue.surroundLowLatency {
                                     SurroundLeadControl(title: "While playing", value: settings.surroundFocusedLeadMs,
-                                        range: AppModel.surroundFocusedLeadRange, automatic: nil, defaultValue: 150)
+                                        range: AppModel.surroundFocusedLeadRange,
+                                        automatic: "Automatic: \(SurroundLeadControl.formatted(150)) in full screen with Game Mode on", defaultValue: 150)
                                     SurroundLeadControl(title: "In the background", value: settings.surroundUnfocusedLeadMs,
                                         range: AppModel.surroundUnfocusedLeadRange,
                                         automatic: "Automatic: the headphones' own delay plus 50 ms", defaultValue: 210)
                                 }
                             } footer: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("While the game is in front, MacGacha keeps less sound queued. In full screen macOS turns on Game Mode, which shortens the AirPods delay. If the sound crackles or stops, raise the value.")
+                                    Text("In full screen with Game Mode on, MacGacha keeps less sound queued, because Game Mode shortens the AirPods delay. A value you set yourself also applies in a window. If the sound crackles or stops, raise it.")
                                     if settings.wrappedValue.surroundLowLatency {
                                         Link("Values differ between headphones. Tell us what works for yours",
                                             destination: SurroundLeadControl.reportURL)
@@ -505,23 +506,23 @@ private struct SurroundLeadControl: View {
         .replacingOccurrences(of: 0.formatted(), with: "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
 
+    static func formatted(_ milliseconds: Int) -> String {
+        Measurement(value: Double(milliseconds), unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated))
+    }
+
     let title: LocalizedStringKey
     @Binding var value: Int?
     let range: ClosedRange<Int>
-    let automatic: LocalizedStringKey?
+    let automatic: LocalizedStringKey
     let defaultValue: Int
 
     var body: some View {
-        if let automatic {
-            Toggle(isOn: Binding(get: { value == nil }, set: { value = $0 ? nil : defaultValue })) {
-                Text(title)
-                Text(automatic)
-            }
-            // The switch above already names the row.
-            if value != nil { editor }
-        } else {
-            LabeledContent(title) { editor }
+        Toggle(isOn: Binding(get: { value == nil }, set: { value = $0 ? nil : defaultValue })) {
+            Text(title)
+            Text(automatic)
         }
+        // The switch above already names the row.
+        if value != nil { editor }
     }
 
     private var editor: some View {

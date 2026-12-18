@@ -1,6 +1,89 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Automatic: %@ in full screen with Game Mode on" : {
+      "comment" : "Subtitle of the playing audio delay switch; the argument is a duration such as 150 ms",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch: %@ im Vollbild mit Spielmodus"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automático: %@ en pantalla completa con el modo Juego"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatique : %@ en plein écran avec le mode Jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatis: %@ dalam layar penuh dengan Mode Game"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動：フルスクリーンかつゲームモード時は%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동: 전체 화면 및 게임 모드에서 %@"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automático: %@ em tela cheia com o Modo de Jogo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически: %@ в полноэкранном режиме с игровым режимом"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อัตโนมัติ: %@ ในโหมดเต็มหน้าจอที่เปิดโหมดเกม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматично: %@ у повноекранному режимі з ігровим режимом"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự động: %@ ở chế độ toàn màn hình với Chế độ trò chơi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动：全屏且开启游戏模式时为 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動：全螢幕且開啟遊戲模式時為 %@"
+          }
+        }
+      }
+    },
     "Automatic: the headphones' own delay plus 50 ms" : {
       "comment" : "Subtitle of the background audio delay switch",
       "localizations" : {
@@ -499,85 +582,85 @@
         }
       }
     },
-    "While the game is in front, MacGacha keeps less sound queued. In full screen macOS turns on Game Mode, which shortens the AirPods delay. If the sound crackles or stops, raise the value." : {
+    "In full screen with Game Mode on, MacGacha keeps less sound queued, because Game Mode shortens the AirPods delay. A value you set yourself also applies in a window. If the sound crackles or stops, raise it." : {
       "comment" : "Game settings footer for Lower latency (beta)",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solange das Spiel im Vordergrund ist, hält MacGacha weniger Ton in der Warteschlange. Im Vollbild aktiviert macOS den Spielmodus, der die Verzögerung der AirPods verkürzt. Wenn der Ton knackt oder aussetzt, erhöhe den Wert."
+            "value" : "Im Vollbild mit aktiviertem Spielmodus hält MacGacha weniger Ton in der Warteschlange, weil der Spielmodus die Verzögerung der AirPods verkürzt. Ein selbst eingestellter Wert gilt auch im Fenster. Wenn der Ton knackt oder aussetzt, erhöhe ihn."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mientras el juego está en primer plano, MacGacha mantiene menos sonido en cola. En pantalla completa, macOS activa el modo Juego, que acorta el retardo de los AirPods. Si el sonido chisporrotea o se corta, sube el valor."
+            "value" : "En pantalla completa con el modo Juego activado, MacGacha mantiene menos sonido en cola, porque el modo Juego acorta el retardo de los AirPods. Un valor que ajustes tú también se aplica en una ventana. Si el sonido chisporrotea o se corta, súbelo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tant que le jeu est au premier plan, MacGacha garde moins de son en file d’attente. En plein écran, macOS active le mode Jeu, qui réduit le délai des AirPods. Si le son grésille ou s’arrête, augmentez la valeur."
+            "value" : "En plein écran avec le mode Jeu activé, MacGacha garde moins de son en file d’attente, car le mode Jeu réduit le délai des AirPods. Une valeur que vous réglez vous-même s’applique aussi dans une fenêtre. Si le son grésille ou s’arrête, augmentez-la."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selama game berada di depan, MacGacha menyimpan lebih sedikit suara dalam antrean. Dalam layar penuh, macOS mengaktifkan Mode Game yang memperpendek jeda AirPods. Jika suara berderak atau berhenti, naikkan nilainya."
+            "value" : "Dalam layar penuh dengan Mode Game aktif, MacGacha menyimpan lebih sedikit suara dalam antrean, karena Mode Game memperpendek jeda AirPods. Nilai yang Anda atur sendiri juga berlaku dalam jendela. Jika suara berderak atau berhenti, naikkan nilainya."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームが前面にある間、MacGachaはキューに入れるサウンドを減らします。フルスクリーンではmacOSがゲームモードをオンにし、AirPodsの遅延が短くなります。音割れや途切れがある場合は値を大きくしてください。"
+            "value" : "フルスクリーンでゲームモードがオンのとき、ゲームモードでAirPodsの遅延が短くなるため、MacGachaはキューに入れるサウンドを減らします。自分で設定した値はウインドウ表示でも適用されます。音割れや途切れがある場合は値を大きくしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게임이 앞에 있는 동안 MacGacha는 대기열에 두는 소리를 줄입니다. 전체 화면에서는 macOS가 게임 모드를 켜서 AirPods 지연 시간이 짧아집니다. 소리가 지직거리거나 끊기면 값을 높이십시오."
+            "value" : "전체 화면에서 게임 모드가 켜져 있으면 게임 모드가 AirPods 지연 시간을 줄이므로 MacGacha는 대기열에 두는 소리를 줄입니다. 직접 설정한 값은 윈도우에서도 적용됩니다. 소리가 지직거리거나 끊기면 값을 높이십시오."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enquanto o jogo está em primeiro plano, o MacGacha mantém menos som na fila. Em tela cheia, o macOS ativa o Modo de Jogo, que encurta o atraso dos AirPods. Se o som chiar ou parar, aumente o valor."
+            "value" : "Em tela cheia com o Modo de Jogo ativado, o MacGacha mantém menos som na fila, porque o Modo de Jogo encurta o atraso dos AirPods. Um valor que você definir também vale em uma janela. Se o som chiar ou parar, aumente-o."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пока игра на переднем плане, MacGacha держит в очереди меньше звука. В полноэкранном режиме macOS включает игровой режим, и задержка AirPods становится меньше. Если звук хрипит или пропадает, увеличьте значение."
+            "value" : "В полноэкранном режиме с включённым игровым режимом MacGacha держит в очереди меньше звука, потому что игровой режим уменьшает задержку AirPods. Значение, заданное вручную, действует и в окне. Если звук хрипит или пропадает, увеличьте его."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ขณะที่เกมอยู่ด้านหน้า MacGacha จะเก็บเสียงในคิวน้อยลง ในโหมดเต็มหน้าจอ macOS จะเปิดโหมดเกมซึ่งช่วยลดความหน่วงของ AirPods หากเสียงแตกหรือขาดหาย ให้เพิ่มค่า"
+            "value" : "ในโหมดเต็มหน้าจอที่เปิดโหมดเกม MacGacha จะเก็บเสียงในคิวน้อยลง เพราะโหมดเกมช่วยลดความหน่วงของ AirPods ค่าที่คุณตั้งเองจะใช้ในหน้าต่างด้วย หากเสียงแตกหรือขาดหาย ให้เพิ่มค่า"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поки гра на передньому плані, MacGacha тримає в черзі менше звуку. У повноекранному режимі macOS вмикає ігровий режим, і затримка AirPods стає меншою. Якщо звук хрипить або зникає, збільште значення."
+            "value" : "У повноекранному режимі з увімкненим ігровим режимом MacGacha тримає в черзі менше звуку, бо ігровий режим зменшує затримку AirPods. Значення, задане вручну, діє і у вікні. Якщо звук хрипить або зникає, збільште його."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Khi trò chơi ở phía trước, MacGacha giữ ít âm thanh trong hàng đợi hơn. Ở chế độ toàn màn hình, macOS bật Chế độ trò chơi, giúp giảm độ trễ của AirPods. Nếu âm thanh bị rè hoặc mất, hãy tăng giá trị."
+            "value" : "Ở chế độ toàn màn hình khi bật Chế độ trò chơi, MacGacha giữ ít âm thanh trong hàng đợi hơn, vì Chế độ trò chơi giảm độ trễ của AirPods. Giá trị bạn tự đặt cũng áp dụng trong cửa sổ. Nếu âm thanh bị rè hoặc ngắt quãng, hãy tăng giá trị."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "游戏位于前台时，MacGacha 会减少排队的声音。全屏时 macOS 会开启游戏模式，缩短 AirPods 的延迟。如果声音出现杂音或中断，请调高数值。"
+            "value" : "全屏且游戏模式开启时，由于游戏模式会缩短 AirPods 的延迟，MacGacha 会减少排队的声音。你自行设置的值在窗口模式下也会生效。如果声音爆音或中断，请调高数值。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遊戲位於前景時，MacGacha 會減少排隊的聲音。全螢幕時 macOS 會開啟遊戲模式，縮短 AirPods 的延遲。如果聲音出現雜音或中斷，請調高數值。"
+            "value" : "全螢幕且遊戲模式開啟時，由於遊戲模式會縮短 AirPods 的延遲，MacGacha 會減少排隊的聲音。你自行設定的值在視窗模式下也會生效。如果聲音爆音或中斷，請調高數值。"
           }
         }
       }
