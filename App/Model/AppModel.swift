@@ -1228,7 +1228,12 @@ extension AppModel {
 #endif
 
 struct BundledRuntimeManifest {
-    @concurrent static func load(includeDraftComponents: Bool = false) async throws -> RuntimeManifest {
+    @concurrent static func load(arguments: [String] = ProcessInfo.processInfo.arguments) async throws -> RuntimeManifest {
+        #if DEBUG
+        let includeDraftComponents = arguments.contains("-MacGachaDebugDraftComponents")
+        #else
+        let includeDraftComponents = false
+        #endif
         guard let url = Bundle.main.url(forResource: "runtime-manifest", withExtension: "json") else {
             throw LauncherError.io("Bundled runtime manifest is missing")
         }
