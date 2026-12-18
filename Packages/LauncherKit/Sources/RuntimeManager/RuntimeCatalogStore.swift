@@ -120,13 +120,14 @@ public actor RuntimeCatalogService {
                 throw RuntimeCatalogSignatureError.rejected
             }
             let proof = RuntimeSignedCatalog(body: metadata, signature: signature)
-            previous = try contract.restoring(RuntimeCatalogStoredState(catalog: update, selections: rejected.selections, signedMetadata: proof))
+            previous = try contract.restoring(RuntimeCatalogStoredState(catalog: update, selections: rejected.selections, signedMetadata: proof),
+                authenticated: true)
             hasPersistedState = true; signedMetadata = nil
         }
         if update.revision == previous.catalog.revision, let signedMetadata, signedMetadata.body != metadata {
             throw catalogError("Changed signed bytes at the same revision")
         }
-        let catalog = try contract.merging(update, into: previous.catalog)
+        let catalog = try contract.merging(update, into: previous.catalog, authenticated: signatureVerifier != nil)
         let next = try RuntimeCatalogSnapshot(catalog: catalog, selections: previous.selections, contract: contract)
         return try await publish(next, proof: signature.map { RuntimeSignedCatalog(body: metadata, signature: $0) })
     }
@@ -319,7 +320,8 @@ public actor RuntimeCatalogService {
         }
         try verifier.verify(body: proof.body, signature: proof.signature)
         let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: proof.body)
-        return try contract.restoring(RuntimeCatalogStoredState(catalog: catalog, selections: state.selections, signedMetadata: proof))
+        return try contract.restoring(RuntimeCatalogStoredState(catalog: catalog, selections: state.selections, signedMetadata: proof),
+            authenticated: true)
     }
 
     private func acquire() async {

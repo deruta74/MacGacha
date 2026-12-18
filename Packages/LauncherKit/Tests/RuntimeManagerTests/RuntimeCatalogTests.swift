@@ -10,6 +10,48 @@ import LauncherCore
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test(arguments: [false, true])
+    func signedPublicationSupersedesBundledDraftAcrossRestart(sameBytes: Bool) async throws {
+        let f = try BundleFixture()
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "next")
+        let changed = try bundleComponent(published, bytes: Data("other bytes".utf8))
+        let draft = (sameBytes ? published : changed).asLocalDraft()
+        let baseline = try RuntimeManifest(components: f.manifest.components + [draft], bundles: [f.bundle])
+        func metadata(_ component: RuntimeComponent, revision: UInt64) throws -> Data {
+            let manifest = try RuntimeManifest(components: f.manifest.components + [component], bundles: [f.bundle])
+            let bindings = RuntimeCatalog.bundled(manifest)
+            return try JSONEncoder().encode(RuntimeCatalog(revision: revision, manifest: manifest,
+                bundleBindings: bindings.bundleBindings, helperBindings: bindings.helperBindings,
+                recommendedBundles: bindings.recommendedBundles, recommendedHelpers: bindings.recommendedHelpers))
+        }
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let store = RuntimeCatalogStore(root: f.temp.url)
+        let service = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: verifier)
+        let body = try metadata(published, revision: 1)
+        let signature = try key.signature(for: body)
+        if !sameBytes {
+            let unsigned = RuntimeCatalogService(baseline: baseline)
+            await #expect(throws: LauncherError.self) { try await unsigned.accept(metadata: body, signature: signature) }
+        }
+        let accepted = try await service.accept(metadata: body, signature: signature)
+        let reopened = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: verifier)
+        let restored = try await reopened.snapshot()
+        let receipt = try InstalledComponent(kind: draft.kind, version: draft.version.rawValue,
+            installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: draft.sha256, isLocalDraft: true)
+        for snapshot in [accepted, restored] {
+            let selected = try #require(snapshot.selectedHelper(for: .jadeite))
+            #expect(!selected.isLocalDraft && selected.sha256 == published.sha256)
+            #expect(selected.matchesInstallation(receipt) == sameBytes)
+        }
+        let mutation = try metadata(changed, revision: 2)
+        let nextSignature = try key.signature(for: mutation)
+        await #expect(throws: LauncherError.self) { try await reopened.accept(metadata: mutation, signature: nextSignature) }
+        let conflicting = try RuntimeManifest(components: f.manifest.components + [changed], bundles: [f.bundle])
+        let strict = RuntimeCatalogService(baseline: conflicting, store: store, signatureVerifier: verifier)
+        await #expect(throws: LauncherError.self) { try await strict.snapshot() }
+    }
+
     @Test func installedDraftRequiresMatchingBytesAfterSignedPublication() async throws {
         let fixture = try BundleFixture()
         _ = try await fixture.manager.install(fixture.bundle)
