@@ -54052,6 +54052,171 @@
           }
         }
       }
+    },
+    "Yaagl pre-download for %@" : {
+      "comment" : "Storage cleanup item; the argument is a game name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorab-Download von Yaagl für %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Predescarga de Yaagl de %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pré-téléchargement Yaagl de %@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pra-unduh Yaagl untuk %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@のYaagl事前ダウンロード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 Yaagl 사전 다운로드"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pré-download do Yaagl de %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Предзагрузка Yaagl для %@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การดาวน์โหลดล่วงหน้าของ Yaagl สำหรับ %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попереднє завантаження Yaagl для %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản tải trước của Yaagl cho %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的 Yaagl 预下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的 Yaagl 預先下載"
+          }
+        }
+      }
+    },
+    "Yaagl left these files in the game folder. MacGacha doesn’t use them, and the game doesn’t need them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl hat diese Dateien im Spielordner gelassen. MacGacha verwendet sie nicht, und das Spiel braucht sie nicht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl dejó estos archivos en la carpeta del juego. MacGacha no los usa y el juego no los necesita."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl a laissé ces fichiers dans le dossier du jeu. MacGacha ne les utilise pas et le jeu n’en a pas besoin."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl meninggalkan file ini di folder game. MacGacha tidak menggunakannya, dan game tidak memerlukannya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaaglがゲームフォルダに残したファイルです。MacGachaは使用せず、ゲームにも必要ありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl이 게임 폴더에 남긴 파일입니다. MacGacha는 사용하지 않으며 게임에도 필요하지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Yaagl deixou estes arquivos na pasta do jogo. O MacGacha não os usa, e o jogo não precisa deles."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эти файлы оставил Yaagl в папке игры. MacGacha их не использует, и игре они не нужны."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl ทิ้งไฟล์เหล่านี้ไว้ในโฟลเดอร์เกม MacGacha ไม่ได้ใช้ และเกมก็ไม่ต้องการไฟล์เหล่านี้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ці файли залишив Yaagl у папці гри. MacGacha їх не використовує, і грі вони не потрібні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yaagl đã để lại các tệp này trong thư mục trò chơi. MacGacha không dùng chúng và trò chơi cũng không cần."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些文件是 Yaagl 留在游戏文件夹中的。MacGacha 不使用它们，游戏也不需要。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這些檔案是 Yaagl 留在遊戲資料夾中的。MacGacha 不會使用，遊戲也不需要。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
