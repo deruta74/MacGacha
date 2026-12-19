@@ -81,8 +81,11 @@ private struct DependencyCard: View {
 
     private var hasCatalog: Bool { model.runtimeCatalog != nil }
     private var autoUpdate: DependencyAutoUpdateState? { model.dependencyAutoUpdate(for: group.id) }
+    private var catalogStatus: RuntimeVersionGroup.Status {
+        group.status(selected: model.runtimeIsSelected, recommended: model.runtimeIsRecommended, hasCatalog: hasCatalog)
+    }
     private var status: RuntimeVersionGroup.Status {
-        let status = group.status(selected: model.runtimeIsSelected, recommended: model.runtimeIsRecommended, hasCatalog: hasCatalog)
+        let status = catalogStatus
         // An automatic update works beside the version games use, so the card keeps describing that one.
         switch autoUpdate {
         case .installing, .waitingToActivate, .graphicsUpdateOffered, .graphicsUpdateDeclined:
@@ -92,6 +95,11 @@ private struct DependencyCard: View {
         // A Wine version the user picked by hand is a choice, not an outdated install.
         if offersWineChoice, case .updateAvailable(let current, _) = status, model.runtimeIsPinned(current.id) { return .ready(current) }
         return status
+    }
+    /// A Wine version picked by hand stays, but the card still says which newer one is recommended.
+    private var recommendedOverPin: RuntimeRow? {
+        guard offersWineChoice, case .updateAvailable(let current, let newer) = catalogStatus, model.runtimeIsPinned(current.id) else { return nil }
+        return newer
     }
     /// Runtime bundles for one graphics layer differ by Wine. Wine is chosen
     /// automatically, with tested alternatives behind a disclosure.
@@ -203,6 +211,7 @@ private struct DependencyCard: View {
             // choice stays collapsed, so the header names what games use.
             VStack(alignment: .leading, spacing: 6) {
                 if offersWineChoice { ActiveVersionLine(row: row, wineChoice: true) } else if !showsVersions { ActiveVersionLine(row: row) }
+                if let newer = recommendedOverPin { RecommendedWineNote(newer: newer) }
                 if let autoUpdate { AutoUpdateNote(state: autoUpdate, group: group, wineChoice: offersWineChoice) }
             }
         case .damaged:
@@ -265,7 +274,7 @@ private struct AutoUpdateNote: View {
 
     private func name(_ id: String) -> String {
         guard let row = group.rows.first(where: { $0.id == id }) else { return id }
-        return wineChoice ? DependencyText.wine(row) : DependencyText.name(row)
+        return wineChoice ? DependencyText.wineBuild(row) : DependencyText.name(row)
     }
 
     var body: some View {
@@ -397,7 +406,8 @@ private struct ActiveVersionLine: View {
 
     var body: some View {
         let pinned = model.runtimeIsPinned(row.id)
-        let using = String(localized: "Using \(DependencyText.name(row))")
+        // Wine builds share one name, so the build number tells 1.0 from 1.4.
+        let using = String(localized: "Using \(wineChoice ? DependencyText.joined([DependencyText.wineBuild(row)] + [DependencyText.graphics(row)].compactMap { $0 }) : DependencyText.name(row))")
         Label {
             if wineChoice {
                 // Automatic or a chosen version is already shown on the Wine Version row below.
@@ -619,7 +629,34 @@ private struct WineChoice: View {
 
     private var summary: String {
         guard let active else { return String(localized: "Automatic", comment: "Wine version choice") }
-        return isAutomatic ? String(localized: "Automatic", comment: "Wine version choice") : DependencyText.wine(active)
+        return isAutomatic ? String(localized: "Automatic", comment: "Wine version choice") : DependencyText.wineBuild(active)
+    }
+}
+
+/// Under a pinned Wine that is older than the recommendation: the newer version and the way back
+/// to Automatic. The pin itself stays until the user switches.
+private struct RecommendedWineNote: View {
+    @Environment(AppModel.self) private var model
+    let newer: RuntimeRow
+
+    var body: some View {
+        let installed = if case .installed = newer.state { true } else { false }
+        let recommended = String(localized: "Recommended: \(DependencyText.wineBuild(newer))", comment: "Under a pinned Wine version; the argument is the newer recommended Wine")
+        HStack(spacing: 8) {
+            Label {
+                Text(installed ? recommended : DependencyText.joined([recommended] + [DependencyText.download(newer)].compactMap { $0 }))
+            } icon: {
+                Image(systemName: "arrow.up.circle")
+            }
+            .labelStyle(TintedIconLabelStyle(tint: .secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .detailStyle()
+            Button("Switch to Automatic") { model.useRuntimeVersion(newer.id, pinned: false) }
+                .buttonStyle(.link)
+                .font(.callout)
+                .disabled(!model.canUseRuntimeVersion(newer.id))
+                .help("Let MacGacha choose the Wine version tested best with this graphics layer")
+        }
     }
 }
 
@@ -658,7 +695,7 @@ private struct AutomaticWineRow: View {
     }
 
     private var caption: String {
-        let now = String(localized: "The recommended version, now \(DependencyText.wine(recommended))")
+        let now = String(localized: "The recommended version, now \(DependencyText.wineBuild(recommended))")
         // With updates off, the header's Update button already says what there is to get.
         if model.autoUpdateDependencies, case .notInstalled = recommended.state, let download = DependencyText.download(recommended) {
             return StatusText.joined(now, download)
@@ -772,6 +809,12 @@ enum DependencyText {
     static func wine(_ row: RuntimeRow) -> String {
         guard let summary = row.summary, let split = summary.range(of: " · ") else { return name(row) }
         return String(summary[..<split.lowerBound])
+    }
+
+    /// "MacGacha Wine 11.22, version 1.4": every build of one Wine release has the same name.
+    static func wineBuild(_ row: RuntimeRow) -> String {
+        guard let raw = row.wineVersion else { return wine(row) }
+        return String(localized: "\(wine(row)), version \(build(raw))", comment: "Wine name and its build number, e.g. MacGacha Wine 11.22, version 1.4")
     }
 
     static func graphics(_ row: RuntimeRow) -> String? {
