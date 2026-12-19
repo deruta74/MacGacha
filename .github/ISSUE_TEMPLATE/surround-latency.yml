@@ -1,0 +1,91 @@
+name: Surround latency report
+description: Tell us which lower-latency values work with your headphones.
+title: "Surround latency: "
+labels: ["surround", "feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **Lower latency (beta)** for macOS spatial audio.
+        Headphones differ, so we collect the values that work for each model.
+        Please don't paste account names, UIDs or anything personal.
+  - type: input
+    id: headphones
+    attributes:
+      label: Headphones or speakers
+      description: Model and generation, for example "AirPods Pro 2 (USB-C)" or "AirPods Max".
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Headphone firmware
+      description: System Settings → your headphones → About. Leave empty if you don't know.
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      description: For example "MacBook Pro M3, macOS 27.1".
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      options:
+        - Genshin Impact (Global)
+        - Genshin Impact (Mainland China)
+        - Zenless Zone Zero (Global)
+        - Zenless Zone Zero (Mainland China)
+    validations:
+      required: true
+  - type: input
+    id: focused
+    attributes:
+      label: Delay while the game is active (ms)
+      description: The value you settled on, for example 150.
+    validations:
+      required: true
+  - type: input
+    id: unfocused
+    attributes:
+      label: Delay while the game is in the background (ms)
+      description: Write "Auto" if you kept the default.
+    validations:
+      required: true
+  - type: dropdown
+    id: window
+    attributes:
+      label: Game window
+      description: Game Mode turns on only in full screen, and it lowers the headphone delay.
+      options:
+        - Full screen
+        - Windowed
+    validations:
+      required: true
+  - type: dropdown
+    id: spatial
+    attributes:
+      label: Spatial Audio in Control Center
+      options:
+        - Head Tracked
+        - Fixed
+        - "Off"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How does it sound?
+      options:
+        - Clean
+        - Occasional crackle
+        - Constant crackle
+        - Silence
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Lowest value that still sounded clean, what happened after switching to another app and back, or a diagnostics bundle (Settings → Diagnostics).

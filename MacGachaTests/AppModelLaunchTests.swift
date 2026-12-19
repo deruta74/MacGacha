@@ -107,6 +107,27 @@ struct AppModelLaunchTests {
         #expect(!model.hasLaunchDetails("hi3"))
     }
 
+    @Test func diagnosticAudioRowsShowBothOverridesAndAutomatic() throws {
+        let digest = try Digest(algorithm: .sha256, hex: String(repeating: "1", count: 64))
+        func configuration(_ settings: LaunchSettings) -> LaunchConfiguration {
+            LaunchConfiguration(gameBuild: "1", bundleID: "wine", runtimeProfileID: "profile", runtimeDigest: digest,
+                componentIDs: [], compatibilityComponentIDs: [:], recipeVersion: 1, settings: settings)
+        }
+        var settings = LaunchSettings.defaults(for: "genshin")
+        settings.surroundUnfocusedLeadMs = 210
+        let previous = configuration(settings)
+        settings.surroundSystemSpatial = true
+        settings.surroundLowLatency = true
+        settings.surroundFocusedLeadMs = 150
+        settings.surroundUnfocusedLeadMs = nil
+        let rows = LaunchDiagnosticText.changedValues(previous: previous, attempted: configuration(settings))
+        #expect(rows.map(\.field) == ["surroundSystemSpatial", "surroundLowLatency", "surroundFocusedLeadMs", "surroundUnfocusedLeadMs"])
+        #expect(rows.map(\.previous) == [String(localized: "Off"), String(localized: "Off"), String(localized: "Automatic"),
+            Measurement(value: 210, unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated))])
+        #expect(rows.map(\.attempted) == [String(localized: "On"), String(localized: "On"),
+            Measurement(value: 150, unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated)), String(localized: "Automatic")])
+    }
+
     @Test func diagnosticDiffShowsEveryChangedValueIncludingIndividualSettings() throws {
         let digest = try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64))
         var settings = LaunchSettings.defaults(for: "genshin")
@@ -263,14 +284,33 @@ struct AppModelLaunchTests {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
         let model = fixture.model
         #expect(!model.surroundSound(for: "genshin"))
+        #expect(!model.surroundSystemSpatial(for: "genshin"))
+        #expect(!model.surroundLowLatency(for: "genshin"))
+        #expect(AppModel.surroundFocusedLeadRange == 60...500)
+        #expect(AppModel.surroundUnfocusedLeadRange == 60...1000)
+        try model.setSurroundLowLatency(true, for: "genshin")
+        try model.setSurroundFocusedLeadMs(600, for: "genshin")
+        try model.setSurroundUnfocusedLeadMs(50, for: "genshin")
+        try model.setSurroundSystemSpatial(true, for: "genshin")
         try model.setSurroundSound(true, for: "genshin")
         try await model.flushLaunchSettings()
         #expect(model.surroundSound(for: "genshin"))
         #expect(!model.surroundSound(for: "genshin-cn"))
         let persisted = try await BlockingIO.run { try LaunchSettingsStore(paths: fixture.paths).load("genshin") }
-        #expect(persisted.surroundSound)
+        #expect(persisted.surroundSound && persisted.surroundSystemSpatial)
+        #expect(persisted.surroundLowLatency && !model.surroundLowLatency(for: "genshin-cn"))
+        #expect(persisted.surroundFocusedLeadMs == 500 && persisted.surroundUnfocusedLeadMs == 60)
+        #expect(model.surroundFocusedLeadMs(for: "genshin") == 500)
+        #expect(model.surroundUnfocusedLeadMs(for: "genshin") == 60)
+        try model.setSurroundFocusedLeadMs(nil, for: "genshin")
+        try model.setSurroundUnfocusedLeadMs(nil, for: "genshin")
+        #expect(model.surroundFocusedLeadMs(for: "genshin") == nil)
+        #expect(model.surroundUnfocusedLeadMs(for: "genshin") == nil)
+        #expect(!model.surroundSystemSpatial(for: "genshin-cn"))
         #expect(persisted.backend == .d3dmetal)
         try model.setSurroundSound(false, for: "genshin")
+        #expect(model.surroundSystemSpatial(for: "genshin"))
+        try model.setSurroundSystemSpatial(false, for: "genshin")
         try await model.flushLaunchSettings()
         #expect(!model.surroundSound(for: "genshin"))
     }

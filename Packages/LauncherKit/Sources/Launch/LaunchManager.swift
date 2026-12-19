@@ -366,6 +366,7 @@ public actor LaunchManager {
             var previewChoice = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: 0, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment,
                 runtimeBundleID: selection.runtimeProfileID, displays: displayProbe.connectedDisplays(), gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
+                supportsSystemSpatial: selection.supportsSystemSpatial,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
@@ -386,6 +387,7 @@ public actor LaunchManager {
             }
             let validated = try await previous.mapSelection(using: runtimes, settings: settings)
             guard validated.bundle == bundle, validated.runtimeProfileID == selection.runtimeProfileID,
+                !surroundRequested || validated.supportsSystemSpatial == selection.supportsSystemSpatial,
                 Set(validated.componentIDs) == Set(selection.componentIDs),
                 requiredComponents.allSatisfy({ validated.componentRoots[$0] == selection.componentRoots[$0]
                     && validated.compatibilityComponentIDs[$0] == selection.compatibilityComponentIDs[$0] }) else {
@@ -487,6 +489,7 @@ public actor LaunchManager {
             let displays = displayProbe.connectedDisplays()
             let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
+                supportsSystemSpatial: selection.supportsSystemSpatial,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.

@@ -146,9 +146,7 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
         return try await service.followRecommendedHelpers(installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
-        Set(manifest.components.filter { component in
-            scan.components.contains { $0.kind == component.kind && $0.version == component.version.rawValue }
-        }.map(\.id))
+        manifest.installedComponentIDs(in: scan.components)
     }
 }
 

@@ -31,6 +31,11 @@ enum LaunchDiagnosticText {
             if changed ?? (old != new) { rows.append(LaunchChangedValue(field: field, label: label, previous: old, attempted: new)) }
         }
         func flag(_ value: Bool) -> String { value ? String(localized: "On") : String(localized: "Off") }
+        func lead(_ milliseconds: Int?) -> String {
+            guard let milliseconds else { return String(localized: "Automatic") }
+            return Measurement(value: Double(milliseconds), unit: UnitDuration.milliseconds)
+                .formatted(.measurement(width: .abbreviated))
+        }
         func helpers(_ value: LaunchConfiguration) -> String {
             value.compatibilityComponentIDs.sorted { $0.key.rawValue < $1.key.rawValue }.map {
                 componentName($0.value, manifest: manifest)
@@ -74,6 +79,18 @@ enum LaunchDiagnosticText {
         add("display", String(localized: "Display"), old.display?.name ?? String(localized: "Main Display"),
             new.display?.name ?? String(localized: "Main Display"), changed: old.display != new.display)
         add("surround", String(localized: "Surround sound"), flag(old.surroundSound), flag(new.surroundSound))
+        add("surroundSystemSpatial", String(localized: "macOS Spatial Audio",
+            comment: "Launch Details row comparing whether macOS renders spatial audio for the game."),
+            flag(old.surroundSystemSpatial), flag(new.surroundSystemSpatial))
+        add("surroundLowLatency", String(localized: "Lower audio latency (beta)",
+            comment: "Launch Details row comparing whether the lower latency option for spatial audio is enabled."),
+            flag(old.surroundLowLatency), flag(new.surroundLowLatency))
+        add("surroundFocusedLeadMs", String(localized: "Audio delay while playing",
+            comment: "Launch Details row comparing the audio delay while the game is active, in milliseconds or Automatic."),
+            lead(old.surroundFocusedLeadMs), lead(new.surroundFocusedLeadMs))
+        add("surroundUnfocusedLeadMs", String(localized: "Audio delay in the background",
+            comment: "Launch Details row comparing the audio delay while another app is active, in milliseconds or Automatic."),
+            lead(old.surroundUnfocusedLeadMs), lead(new.surroundUnfocusedLeadMs))
         add("metalHUD", String(localized: "Metal HUD"), flag(old.metalHUD), flag(new.metalHUD))
         add("hudContents", String(localized: "Contents"), MetalHUDDisplayName.name(of: old.metalHUDContents), MetalHUDDisplayName.name(of: new.metalHUDContents))
         add("hudElements", String(localized: "Metal HUD"), old.metalHUDElements.map { MetalHUDDisplayName.name(of: $0) }.joined(separator: ", "), new.metalHUDElements.map { MetalHUDDisplayName.name(of: $0) }.joined(separator: ", "))
