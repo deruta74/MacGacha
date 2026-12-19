@@ -54052,6 +54052,10 @@
           }
         }
       }
+    },
+    "Yaagl pre-download" : {},
+    "Yaagl left these files in the folder for %@. MacGacha doesn’t use them." : {
+      "comment" : "Storage cleanup detail; the argument is a game name"
     }
   },
   "version" : "1.0"

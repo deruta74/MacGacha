@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 import LauncherCore
+import GameLibrary
 import Launch
 import RuntimeManager
 @testable import MacGacha
@@ -47,16 +48,27 @@ import RuntimeManager
         let fs = try ContainedFileSystem(root: root)
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-old"))
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-older"))
+        let install = root.appendingPathComponent("adopted")
+        try fs.createDirectory(at: SafeRelativePath("adopted/.sophon-predownload"))
+        let fd = open(install.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        let record = GameRecord(installPath: install, ownership: .adopted, executable: try SafeRelativePath("game.exe"),
+            installed: InstalledBuild(tag: "1", buildID: "1", categories: [], voices: []),
+            installIdentity: try SystemFileSystemIdentityProvider().identity(of: fd))
+        try await GameRecordStore(directory: model.paths.games).save(record, for: "genshin")
         let service = CountingStorage(base: StorageInventory(paths: model.paths))
         model.storageService = service
         let candidates = try await model.refreshStorage().candidates
-        #expect(candidates.count == 2)
+        #expect(candidates.count == 3)
+        #expect(candidates.contains { $0.kind == .foreignPreDownload })
         await service.resetRefreshes()
         await service.attach(model)
         try await model.cleanUp(candidates)
         #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-old")) == nil)
         #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-older")) == nil)
-        #expect(await service.reservedDuringEveryCleanUp())
+        #expect(try fs.itemType(at: SafeRelativePath("adopted/.sophon-predownload")) == nil)
+        #expect(await service.reservedDuringEveryCleanUp(count: candidates.count))
         #expect(await service.refreshes == 1)
         #expect(model.storage?.candidates.isEmpty == true)
         #expect(!model.storageCleanupInProgress)
@@ -194,5 +206,5 @@ private actor CountingStorage: StorageServicing {
     }
     private weak var model: AppModel?
     func attach(_ model: AppModel) { self.model = model }
-    func reservedDuringEveryCleanUp() -> Bool { reservedFlags.count == 2 && reservedFlags.allSatisfy { $0 } }
+    func reservedDuringEveryCleanUp(count: Int) -> Bool { reservedFlags.count == count && reservedFlags.allSatisfy { $0 } }
 }
