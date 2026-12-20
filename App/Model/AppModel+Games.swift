@@ -583,6 +583,14 @@ private struct GameSnapshot: Sendable {
             var snapshot = await Task.detached { await readGame(services, id: id, draining: initialDrain) }.value
             guard let self, self.gameOperation == token else { return }
             let cacheInfo = try? await services.preDownloadInfo(id, refresh: false)
+            var originalFolder: URL?
+            if token.isMoving, completed, let old = token.installPath,
+                (try? await BlockingIO.run {
+                    let parent = try ContainedFileSystem(root: old.deletingLastPathComponent())
+                    return try parent.itemType(at: SafeRelativePath(old.lastPathComponent)) == .directory
+                }) == true {
+                originalFolder = old
+            }
             guard self.gameOperation == token else { return }
             // Recheck after every read: a mount may finish its refresh already,
             // or queue behind this consumer. Late ejects still require drainage.
@@ -603,7 +611,7 @@ private struct GameSnapshot: Sendable {
                     self.showMoveVolumeUnavailable(originalFolder: snapshot.record?.installPath == token.installPath)
                 } else if let failure { self.show(failure) }
                 else if completed, let folder = snapshot.record?.installPath {
-                    self.moveCompletion = GameMoveCompletion(gameID: id, folder: folder)
+                    self.moveCompletion = GameMoveCompletion(gameID: id, folder: folder, originalFolder: originalFolder)
                 }
             } else {
                 if failure == .installVolumeUnavailable { self.gameLocationPauseReasons[id] = .installVolumeUnavailable }

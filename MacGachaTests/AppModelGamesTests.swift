@@ -970,9 +970,14 @@ struct AppModelGamesTests {
         #expect(model.moveCompletion == nil)
     }
 
-    @Test func completedMoveIsConfirmedOnceWithItsNewFolder() async throws {
+    @Test(arguments: [false, true]) func completedMoveIsConfirmedOnceWithItsNewFolder(retained: Bool) async throws {
         let (model, fake, _) = try gameFixture()
         fake.setStatus(.installed(tag: "1.0"), for: "genshin")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let old = temp.appendingPathComponent("old")
+        if retained { try ContainedFileSystem(root: temp).createDirectory(at: SafeRelativePath("old")) }
+        fake.setLocation(old, for: "genshin")
         await model.start()
         let folder = URL(fileURLWithPath: "/Volumes/Destination")
         model.moveGame("genshin", to: folder)
@@ -985,6 +990,7 @@ struct AppModelGamesTests {
         await task.value
         #expect(model.moveCompletion?.gameID == "genshin")
         #expect(model.moveCompletion?.folder == moved)
+        #expect(model.moveCompletion?.originalFolder == (retained ? old : nil))
     }
 
     @Test func moveUsesGameReservationAndRefusesLanguageRestart() async throws {
