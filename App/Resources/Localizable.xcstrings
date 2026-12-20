@@ -39792,84 +39792,84 @@
         }
       }
     },
-    "The Wine prefix will be recreated the next time you play. In-prefix settings, including Star Rail’s saved frame rate, will be reset. Game files, saved logins in the game folder and launcher settings are kept." : {
+    "This resets all Wine profiles for this edition of the game and deletes all settings and data in their prefixes. Game files, saved logins in the game folder and launcher settings are kept." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Wine-Präfix wird beim nächsten Spielstart neu erstellt. Die Einstellungen im Präfix, einschließlich der gespeicherten Bildrate von Star Rail, werden zurückgesetzt. Spieldateien, gespeicherte Anmeldungen im Spielordner und Launcher-Einstellungen bleiben erhalten."
+            "value" : "Alle Wine-Profile dieser Spielausgabe werden zurückgesetzt. Alle Einstellungen und Daten in ihren Präfixen werden gelöscht. Spieldateien, gespeicherte Anmeldungen im Spielordner und Launcher-Einstellungen bleiben erhalten."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El prefijo de Wine se recreará la próxima vez que juegues. Se restablecerán los ajustes del prefijo, incluida la tasa de fotogramas guardada de Star Rail. Se conservarán los archivos del juego, los inicios de sesión guardados en su carpeta y los ajustes del lanzador."
+            "value" : "Se restablecerán todos los perfiles de Wine de esta edición del juego y se eliminarán todos los ajustes y datos de sus prefijos. Se conservarán los archivos del juego, los inicios de sesión guardados en su carpeta y los ajustes del lanzador."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le préfixe Wine sera recréé au prochain lancement du jeu. Les réglages du préfixe, dont la fréquence d’images enregistrée de Star Rail, seront réinitialisés. Les fichiers du jeu, les connexions enregistrées dans son dossier et les réglages du lanceur seront conservés."
+            "value" : "Tous les profils Wine de cette édition du jeu seront réinitialisés. Tous les réglages et toutes les données de leurs préfixes seront supprimés. Les fichiers du jeu, les connexions enregistrées dans son dossier et les réglages du lanceur seront conservés."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prefix Wine akan dibuat ulang saat Anda bermain lagi. Pengaturan dalam prefix, termasuk frame rate tersimpan Star Rail, akan direset. File game, login tersimpan di folder game, dan pengaturan launcher tetap disimpan."
+            "value" : "Semua profil Wine untuk edisi game ini akan direset. Semua pengaturan dan data dalam prefix masing-masing akan dihapus. File game, login tersimpan di folder game, dan pengaturan launcher tetap disimpan."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次回のゲーム起動時にWineプレフィックスが再作成されます。スターレイルの保存済みフレームレートを含む、プレフィックス内の設定はリセットされます。ゲームファイル、ゲームフォルダ内の保存済みログイン情報、ランチャーの設定は保持されます。"
+            "value" : "このエディションのゲームのすべてのWine プロファイルがリセットされ、各プレフィックス内の設定とデータがすべて削除されます。ゲームファイル、ゲームフォルダ内の保存済みログイン情報、ランチャーの設定は保持されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다음 게임 실행 시 Wine 접두사가 다시 생성됩니다. 스타레일의 저장된 프레임 레이트를 포함한 접두사 내 설정이 초기화됩니다. 게임 파일, 게임 폴더에 저장된 로그인 정보 및 런처 설정은 유지됩니다."
+            "value" : "이 게임 에디션의 모든 Wine 프로필이 초기화되고 각 접두사에 저장된 설정과 데이터가 모두 삭제됩니다. 게임 파일, 게임 폴더에 저장된 로그인 정보 및 런처 설정은 유지됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O prefixo do Wine será recriado na próxima vez que jogar. As configurações do prefixo, incluindo a taxa de quadros salva de Star Rail, serão redefinidas. Os arquivos do jogo, os logins salvos na pasta do jogo e as configurações do inicializador serão mantidos."
+            "value" : "Todos os perfis do Wine desta edição do jogo serão redefinidos. Todas as configurações e todos os dados nos respectivos prefixos serão apagados. Os arquivos do jogo, os logins salvos na pasta do jogo e as configurações do inicializador serão mantidos."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Префикс Wine будет создан заново при следующем запуске игры. Настройки в префиксе, включая сохранённую частоту кадров Star Rail, будут сброшены. Файлы игры, сохранённые данные входа в папке игры и настройки лаунчера сохранятся."
+            "value" : "Будут сброшены все профили Wine для этой редакции игры. Все настройки и данные в их префиксах будут удалены. Файлы игры, сохранённые данные входа в папке игры и настройки лаунчера сохранятся."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wine Prefix จะถูกสร้างใหม่เมื่อคุณเล่นครั้งถัดไป การตั้งค่าใน Prefix รวมถึงอัตราเฟรมที่บันทึกไว้ของ Star Rail จะถูกรีเซ็ต ไฟล์เกม ข้อมูลเข้าสู่ระบบที่บันทึกในโฟลเดอร์เกม และการตั้งค่าตัวเปิดเกมจะยังอยู่"
+            "value" : "โปรไฟล์ Wine ทั้งหมดของเกมรุ่นนี้จะถูกรีเซ็ต การตั้งค่าและข้อมูลทั้งหมดใน Prefix ของแต่ละโปรไฟล์จะถูกลบ ไฟล์เกม ข้อมูลเข้าสู่ระบบที่บันทึกในโฟลเดอร์เกม และการตั้งค่าตัวเปิดเกมจะยังอยู่"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Префікс Wine буде створено заново під час наступного запуску гри. Налаштування у префіксі, зокрема збережену частоту кадрів Star Rail, буде скинуто. Файли гри, збережені дані входу в папці гри та налаштування лаунчера залишаться."
+            "value" : "Усі профілі Wine для цієї редакції гри буде скинуто. Усі налаштування й дані в їхніх префіксах буде видалено. Файли гри, збережені дані входу в папці гри та налаштування лаунчера залишаться."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tiền tố Wine sẽ được tạo lại vào lần chơi tiếp theo. Các cài đặt trong tiền tố, bao gồm tốc độ khung hình đã lưu của Star Rail, sẽ được đặt lại. Tệp trò chơi, thông tin đăng nhập lưu trong thư mục trò chơi và cài đặt trình khởi chạy được giữ nguyên."
+            "value" : "Tất cả hồ sơ Wine của phiên bản trò chơi này sẽ được đặt lại. Mọi cài đặt và dữ liệu trong các tiền tố tương ứng sẽ bị xóa. Tệp trò chơi, thông tin đăng nhập lưu trong thư mục trò chơi và cài đặt trình khởi chạy được giữ nguyên."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下次开始游戏时将重新创建 Wine 前缀。前缀内的设置将被重置，包括《崩坏：星穹铁道》保存的帧率。游戏文件、游戏文件夹中保存的登录信息和启动器设置将被保留。"
+            "value" : "此游戏版本的所有 Wine 档案都将重置，各前缀中的所有设置和数据都将删除。游戏文件、游戏文件夹中保存的登录信息和启动器设置将被保留。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下次開始遊戲時將重新建立 Wine 前綴。前綴內的設定將被重設，包括《崩壞：星穹鐵道》儲存的幀率。遊戲檔案、遊戲資料夾中儲存的登入資訊和啟動器設定將會保留。"
+            "value" : "此遊戲版本的所有 Wine 設定檔都將重設，各前綴中的所有設定與資料都將刪除。遊戲檔案、遊戲資料夾中儲存的登入資訊和啟動器設定將會保留。"
           }
         }
       }
@@ -54214,6 +54214,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這些檔案是 Yaagl 留在遊戲資料夾中的。MacGacha 不會使用，遊戲也不需要。"
+          }
+        }
+      }
+    },
+    "%@\n\nAffected profiles — %@ · %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nBetroffene Profile – %@ · %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nPerfiles afectados — %@ · %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nProfils concernés — %@ · %@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nProfil yang terpengaruh — %@ · %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\n対象のプロファイル — %@ · %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\n영향을 받는 프로필 — %@ · %@"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nPerfis afetados — %@ · %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nБудут сброшены профили — %@ · %@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nโปรไฟล์ที่ได้รับผลกระทบ — %@ · %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nБуде скинуто профілі — %@ · %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\nHồ sơ bị ảnh hưởng — %@ · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\n受影响的配置文件 — %@ · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@\n\n受影響的設定檔 — %@ · %@"
           }
         }
       }

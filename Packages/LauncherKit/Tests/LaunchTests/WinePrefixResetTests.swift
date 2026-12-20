@@ -105,17 +105,45 @@ import TestSupport
         #expect(try fs.readFile(at: child, maxBytes: 100) == bytes)
     }
 
+    @Test func resetPreviewSharesEditionOwnershipWithResetAndRefusesNewPrefixes() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
+        let resetter = WinePrefixResetter(paths: paths, inspector: ResetIdleInspector())
+        let empty = try await resetter.preview(game: "genshin")
+        #expect(empty.profileSlots.isEmpty)
+        #expect(empty.allocatedBytes == 0)
+        let entries = try ["genshin-old", "genshin-profile2-dxmt", "genshin-profile2-d3dmetal",
+            ".macgacha-retired-genshin-profile10-dxmt"].map { try SafeRelativePath("Prefixes/\($0)") }
+        for entry in entries {
+            try fs.writeAtomically(Data(repeating: 1, count: 8192), to: SafeRelativePath("\(entry)/user.reg"))
+        }
+        try fs.writeAtomically(Data(repeating: 1, count: 32768), to: SafeRelativePath("Prefixes/genshin-cn-profile3-dxmt/user.reg"))
+        let preview = try await resetter.preview(game: "genshin")
+        #expect(preview.profileSlots == ["1", "2", "10"])
+        #expect(preview.allocatedBytes == (try fs.allocatedBytes(at: entries)))
+        let extra = try SafeRelativePath("Prefixes/genshin-profile4-dxmt")
+        try fs.createDirectory(at: extra)
+        await #expect(throws: LauncherError.self) { try await resetter.reset(game: "genshin", preview: preview) }
+        for entry in entries + [extra] { #expect(try fs.itemType(at: entry) == .directory) }
+        try await resetter.reset(game: "genshin", preview: resetter.preview(game: "genshin"))
+        #expect(try await resetter.preview(game: "genshin").profileSlots.isEmpty)
+        #expect(try await resetter.preview(game: "genshin-cn").profileSlots == ["3"])
+    }
+
     @Test func removesOnlyExactEditionPrefixesAndPreservesOtherData() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), fs = try ContainedFileSystem(root: temp.url)
-        for path in ["Prefixes/genshin-dxmt/keep", "Prefixes/genshin-old-bundle/keep", "Prefixes/genshin-cn-dxmt/keep",
-                     "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json", "Games/genshin/recovery/keep", "launch-settings.json", "game/ScreenShot/photo"] {
+        let removed = ["Prefixes/genshin-dxmt", "Prefixes/genshin-old-bundle",
+                       "Prefixes/genshin-profile2-dxmt", "Prefixes/genshin-profile9-d3dmetal"]
+        let kept = ["Prefixes/genshin-cn-dxmt/keep", "Prefixes/genshin-cn-profile2-dxmt/keep",
+                    "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json", "Games/genshin/recovery/keep",
+                    "launch-settings.json", "game/ScreenShot/photo"]
+        for path in removed.map({ $0 + "/keep" }) + kept {
             try fs.writeAtomically(Data("saved".utf8), to: SafeRelativePath(path))
         }
         try await WinePrefixResetter(paths: paths, inspector: ResetIdleInspector()).reset(game: "genshin")
-        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-dxmt")) == nil)
-        #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-old-bundle")) == nil)
-        for path in ["Prefixes/genshin-cn-dxmt/keep", "Prefixes/zzz-dxmt/keep", "Games/genshin/record.json",
-                     "Games/genshin/recovery/keep", "launch-settings.json", "game/ScreenShot/photo"] {
+        for path in removed {
+            #expect(try fs.itemType(at: SafeRelativePath(path)) == nil)
+        }
+        for path in kept {
             #expect(try fs.readFile(at: SafeRelativePath(path), maxBytes: 100) == Data("saved".utf8))
         }
     }

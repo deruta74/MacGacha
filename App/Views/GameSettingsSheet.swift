@@ -13,6 +13,8 @@ struct GameSettingsSheet: View {
 
     @State private var showsFpsRisk = false
     @State private var customFpsTarget = false
+    @State private var preparingReset = false
+    @State private var resetPreview: WinePrefixResetPreview?
     @State private var confirmingPrefixReset = false
     @State private var confirmingGameDataCopy = false
     @State private var gameDataCopyResult: String?
@@ -281,14 +283,14 @@ struct GameSettingsSheet: View {
                         }
                         Section {
                             LabeledContent {
-                                if model.prefixResetGame == game.id {
+                                if model.prefixResetGame == game.id || preparingReset {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     VStack(alignment: .trailing) {
                                         Button(model.gameDataCopyTitle) { confirmingGameDataCopy = true }
                                             .disabled(!hasOlderGameDataPrefix)
                                             .help(hasOlderGameDataPrefix ? "" : model.gameDataCopyNoOlderPrefix)
-                                        Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
+                                        Button(model.prefixResetTitle, role: .destructive) { preparingReset = true }
                                     }
                                     .disabled(model.prefixResetBlocker(for: game.id) != nil)
                                 }
@@ -315,15 +317,30 @@ struct GameSettingsSheet: View {
                     !Task.isCancelled, check == copyCheck else { return }
                 eligibleCopy = check
             }
-            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset) {
+            .task(id: preparingReset) {
+                guard preparingReset else { return }
+                defer { preparingReset = false }
+                do {
+                    let preview = try await model.winePrefixResetPreview(game.id)
+                    try Task.checkCancellation()
+                    resetPreview = preview
+                    confirmingPrefixReset = true
+                } catch { if launcherError(error) != .cancelled { model.show(error) } }
+            }
+            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset, presenting: resetPreview) { preview in
                 Button("Reset", role: .destructive) {
                     Task {
-                        do { try await model.resetWinePrefix(game.id) }
+                        do { try await model.resetWinePrefix(game.id, preview: preview) }
                         catch { if launcherError(error) != .cancelled { model.show(error) } }
                     }
                 }
-            } message: {
-                Text(model.prefixResetConfirmation)
+            } message: { preview in
+                if preview.profileSlots.isEmpty {
+                    Text(model.prefixResetConfirmation)
+                } else {
+                    let slots = preview.profileSlots.formatted(.list(type: .and))
+                    Text("\(model.prefixResetConfirmation)\n\nAffected profiles — \(slots) · \(ByteSize.text(preview.allocatedBytes))")
+                }
             }
             .confirmationDialog(model.gameDataCopyTitle, isPresented: $confirmingGameDataCopy) {
                 Button(model.gameDataCopyConfirmButton) {
