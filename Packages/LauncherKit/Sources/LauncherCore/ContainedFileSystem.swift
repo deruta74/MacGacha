@@ -1818,15 +1818,7 @@ extension ContainedFileSystem {
     private func emptyDiscardedDirectory(_ descriptor: Int32, depth: Int, checkAvailability: () throws -> Void) throws {
         try checkAvailability()
         guard depth <= 128 else { throw LauncherError.io("Removal depth exceeds limit") }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else { throw LauncherError.fileSystemFailure("Cannot inspect discarded directory") }
-        // Group or ACL permissions can allow removal without granting chmod.
-        // Only relax an owned directory when its existing access is insufficient.
-        if info.st_uid == geteuid(), info.st_mode & 0o700 != 0o700,
-            faccessat(descriptor, ".", R_OK | W_OK | X_OK, AT_EACCESS) != 0,
-            fchmod(descriptor, info.st_mode & 0o7777 | 0o700) != 0 {
-            throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
-        }
+        try prepareDiscardedDirectory(descriptor)
         try removeDiscardedChildren(in: descriptor, keeping: [], depth: depth, checkAvailability: checkAvailability)
         try synchronize(descriptor)
     }
@@ -1860,6 +1852,36 @@ extension ContainedFileSystem {
                 try fileOps.unlink(name, in: descriptor, isDirectory: isDirectory)
             }
         }
+    }
+
+    private func prepareDiscardedDirectory(_ descriptor: Int32) throws {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw LauncherError.fileSystemFailure("Cannot inspect discarded directory") }
+        // Group or ACL permissions can allow removal without granting chmod.
+        // Only relax an owned directory when its existing access is insufficient.
+        if info.st_uid == geteuid(), info.st_mode & 0o700 != 0o700,
+            faccessat(descriptor, ".", R_OK | W_OK | X_OK, AT_EACCESS) != 0,
+            fchmod(descriptor, info.st_mode & 0o7777 | 0o700) != 0 {
+            throw LauncherError.fileSystemFailure("Cannot prepare discarded directory")
+        }
+    }
+
+    /// Remove exactly one checked entry. Never recursively enumerate a move source
+    /// at deletion time. A new child prevents rmdir instead of being swept up.
+    package func removeMoveEntry(_ path: SafeRelativePath, matching expected: ClaimStamp,
+        isDirectory: Bool, checkCopy: () throws -> Bool) throws -> Bool {
+        guard let parent = try directory(Array(path.components.dropLast()), create: false) else { return false }
+        defer { close(parent) }
+        let name = path.components.last!
+        guard try checkCopy(), let info = try entry(name, parent: parent) else { return false }
+        let current = claimStamp(info)
+        // Removing another name for the same inode changes nlink and ctime.
+        let matches = isDirectory ? expected.sameObject(as: current) :
+            (expected.links > 1 && current.links < expected.links ? expected.sameContentMetadata(as: current) : expected.matches(current))
+        guard matches, (info.st_mode & S_IFMT == S_IFDIR) == isDirectory else { return false }
+        try prepareDiscardedDirectory(parent)
+        try fileOps.unlink(name, in: parent, isDirectory: isDirectory)
+        return true
     }
 
     package func removeMoveRoot(checkAvailability: () throws -> Void) throws {

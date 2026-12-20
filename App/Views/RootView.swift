@@ -443,8 +443,12 @@ struct MoveSuggestionAlerts: ViewModifier {
                 }
                 Button("OK", role: .cancel) { model.moveCompletion = nil }
             } message: { done in
-                Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
-                    comment: "Alert message after a game was moved; the argument is a folder path")
+                if let original = done.originalFolder {
+                    Text("The game is now in \((done.folder.path as NSString).abbreviatingWithTildeInPath). Check the files left in \((original.path as NSString).abbreviatingWithTildeInPath) before deleting anything.")
+                } else {
+                    Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
+                        comment: "Alert message after a game was moved; the argument is a folder path")
+                }
             }
             .onChange(of: next?.key, initial: true) { presentNext() }
     }

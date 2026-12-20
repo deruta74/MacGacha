@@ -858,3 +858,81 @@ private final class MoveDurabilityOps: FileOps {
         }
     }
 }
+
+struct MoveUserDataTests {
+    @Test(arguments: [false, true]) func preserveScreenshot(addedAfterVerification: Bool) async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let old = f.source.appendingPathComponent("photo.png")
+        let new = f.final.appendingPathComponent("photo.png")
+        let bytes = Data("synthetic photo".utf8)
+        if !addedAfterVerification { try bytes.write(to: old) }
+        let mover = f.mover(crossVolume: true) { point in
+            if addedAfterVerification && point == .verified {
+                try bytes.write(to: old)
+                #expect(try Data(contentsOf: old) == bytes)
+            }
+        }
+        try await mover.move(f.game, to: f.destination)
+        let preserved = [old,new].contains { (try? Data(contentsOf: $0)) == bytes }
+        #expect(preserved)
+    }
+
+    @Test(arguments: [false, true]) func sameSizeEditKeepsOriginal(editDestination: Bool) async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let old = f.source.appendingPathComponent("game.bin")
+        let new = f.final.appendingPathComponent("game.bin")
+        try await f.mover(crossVolume: true) { point in
+            if point == .switched {
+                let file = try FileHandle(forWritingTo: editDestination ? new : old)
+                try file.write(contentsOf: Data("other data".utf8))
+                try file.close()
+            }
+        }.move(f.game, to: f.destination)
+        #expect(try Data(contentsOf: old) == Data((editDestination ? "game bytes" : "other data").utf8))
+        #expect(try Data(contentsOf: new) == Data((editDestination ? "other data" : "game bytes").utf8))
+        #expect(try await f.store.readState("move-journal.json", for: f.game.id, maxBytes: 65536) == nil)
+    }
+
+    @Test(arguments: [false, true]) func preservePhotoAfterInterruptedMove(newInSource: Bool) async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let old = f.source.appendingPathComponent("photo.png")
+        let new = f.final.appendingPathComponent("photo.png")
+        let bytes = Data("synthetic photo".utf8)
+        if !newInSource { try bytes.write(to: old) }
+        let harness = Bundle(for: MoveBundleToken.self).bundleURL.deletingLastPathComponent().appendingPathComponent("CrashHarness")
+        let result = try await SystemProcessRunner().run(harness,
+            arguments: ["move-game", temp.url.path, GameMoveCheckpoint.switched.rawValue, "cross"],
+            environment: [:], currentDirectory: nil, timeout: .seconds(20), timeoutWait: { try await Task.sleep(for: $0) })
+        try #require(result.exitCode == 137)
+        if newInSource { try bytes.write(to: old) }
+        else {
+            try #require(try Data(contentsOf: new) == bytes)
+            try FileManager.default.removeItem(at: new)
+        }
+        try #require(try Data(contentsOf: old) == bytes)
+        try await f.mover(crossVolume: true).recover(f.game.id)
+        let preserved = [old, new].contains { (try? Data(contentsOf: $0)) == bytes }
+        #expect(preserved)
+    }
+}
+
+extension MoveUserDataTests {
+    @Test func rollbackPreservesFilesAddedToPublishedDestination() async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let photo = f.final.appendingPathComponent("photo.png")
+        let bytes = Data("new photo".utf8)
+        let mover = f.mover(crossVolume: true) { point in
+            if point == .published {
+                try bytes.write(to: photo)
+                throw LauncherError.cancelled
+            }
+        }
+        await #expect(throws: LauncherError.cancelled) { try await mover.move(f.game, to: f.destination) }
+        #expect(try await f.store.load(f.game.id)?.installPath == f.source)
+        #expect(try Data(contentsOf: photo) == bytes)
+    }
+}
