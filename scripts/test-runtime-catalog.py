@@ -76,6 +76,31 @@ class CatalogPublicationTests(unittest.TestCase):
             commands = [line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
             self.assertFalse(any("--clobber" in line for line in commands), path.name)
 
+    def test_release_write_access_is_isolated_from_build(self):
+        workflow = ROOT / ".github/workflows/release.yml"
+        jobs = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]).fetch('jobs'))",
+            str(workflow),
+        ]))
+        build = jobs["build"]
+        self.assertEqual(build["permissions"]["contents"], "read")
+        self.assertNotIn("GH_TOKEN", build.get("env", {}))
+        for step in build["steps"]:
+            if "GH_TOKEN" in step.get("env", {}):
+                self.assertIn("gh ", step["run"])
+                self.assertNotIn("package-dmg.sh", step["run"])
+                self.assertNotIn("SPARKLE_ED_PRIVATE_KEY", step["env"])
+        draft = jobs["draft"]
+        self.assertEqual(draft["needs"], "build")
+        self.assertEqual(draft["permissions"]["contents"], "write")
+        self.assertNotIn("GH_TOKEN", draft.get("env", {}))
+        self.assertEqual([step for step in draft["steps"] if "GH_TOKEN" in step.get("env", {})], [draft["steps"][-1]])
+        self.assertIn("gh release create", draft["steps"][-1]["run"])
+        self.assertIn("--draft", draft["steps"][-1]["run"])
+        self.assertNotIn("actions/checkout", json.dumps(draft))
+        self.assertIn("needs.build.outputs.artifact", json.dumps(draft))
+        self.assertIn("needs.build.outputs.checksum", json.dumps(draft))
+
     def test_workflow_actions_are_immutable(self):
         for path in (ROOT / ".github/workflows").glob("*.yml"):
             for action in re.findall(r"uses:\s*(\S+)", path.read_text()):
