@@ -208,3 +208,38 @@ private actor CountingStorage: StorageServicing {
     func attach(_ model: AppModel) { self.model = model }
     func reservedDuringEveryCleanUp(count: Int) -> Bool { reservedFlags.count == count && reservedFlags.allSatisfy { $0 } }
 }
+
+extension AppModelStorageTests {
+    @Test func cancellationAfterCacheDeletionReconcilesBeforeRelease() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root)
+        let cache = root.appendingPathComponent("cache")
+        let model = AppModel(paths: paths, manifest: try RuntimeManifest(components: []),
+            services: LiveRuntimeServices(paths: paths), defaults: nil,
+            storageService: CancelAfterDeletion(base: StorageInventory(paths: paths)), storageCacheDirectory: cache)
+        await model.start()
+        try ContainedFileSystem(root: cache).writeAtomically(Data(repeating: 42, count: 8192),
+            to: SafeRelativePath("GameArt/mainlandChina/picture"))
+        let item = try #require(try await model.refreshStorage().candidates.first { $0.kind == .inactiveRegionCache })
+        model.artHydrationTasks[.mainlandChina] = Task {}
+        let cleanup = Task { try await model.cleanUp(item) }
+        await #expect(throws: CancellationError.self) { try await cleanup.value }
+        #expect(model.artHydrationTasks[.mainlandChina] == nil)
+        #expect(model.storage?.candidates.isEmpty == true)
+        #expect(!model.storageCleanupInProgress)
+    }
+}
+
+private struct CancelAfterDeletion: StorageServicing {
+    let base: StorageInventory
+    func refresh(_ context: StorageContext) async throws -> StorageSnapshot { try await base.refresh(context) }
+    func cleanUp(_ item: StorageCleanupCandidate, context: StorageContext) async throws {
+        try await base.cleanUp(item, context: context)
+        withUnsafeCurrentTask { $0?.cancel() }
+        throw CancellationError()
+    }
+    func validateRuntimeCandidate(_ item: StorageCleanupCandidate, context: StorageContext) async throws {
+        try await base.validateRuntimeCandidate(item, context: context)
+    }
+}
