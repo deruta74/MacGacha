@@ -1,0 +1,133 @@
+name: Bug report
+description: Something doesn't work in MacGacha or in a game started from it.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. You can write in any language, 中文 too.
+        A one-line report usually can't be fixed, so please fill in every field you can.
+        You're welcome to use AI to help write the report. Make sure it describes what you actually did and what actually happened on your Mac.
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model
+      description: Apple menu → About This Mac.
+      placeholder: MacBook Pro 14-inch, M5 Pro, 24 GB
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: The version and build, from About This Mac (click the version to see the build).
+      placeholder: 27.3 (26C62)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MacGacha version
+      description: MacGacha menu → About MacGacha. Say if you use the legacy download for macOS 15 or 26.
+      placeholder: 0.5.1
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      options:
+        - Genshin Impact (Global)
+        - 原神 (Mainland China)
+        - "Honkai: Star Rail (Global)"
+        - 崩坏：星穹铁道 (Mainland China)
+        - Zenless Zone Zero (Global)
+        - 绝区零 (Mainland China)
+        - Honkai Impact 3rd (Global, any server)
+        - 崩坏3 (Mainland China)
+        - Petit Planet (Global)
+        - 星布谷地 (Mainland China)
+        - Not about one game
+    validations:
+      required: true
+  - type: input
+    id: game-version
+    attributes:
+      label: Game version
+      description: Shown above Play. For Honkai Impact 3rd, also name the server.
+      placeholder: "7.3"
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Graphics backend
+      description: Game settings → Graphics.
+      options:
+        - D3DMetal
+        - DXMT
+        - Not sure
+        - Not about launching a game
+    validations:
+      required: true
+  - type: input
+    id: wine
+    attributes:
+      label: Wine version
+      description: Shown on the D3DMetal or DXMT card in Dependencies. Say if you picked a version yourself.
+      placeholder: MacGacha Wine 11.22, version 1.4
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Installing, updating, verifying or pre-downloading
+        - The game doesn't start or closes before its window appears
+        - The game crashes or freezes while playing
+        - "In the game: graphics, sound, keyboard, mouse or controller"
+        - "In the game: login, captcha or network"
+        - The launcher window, settings or dependencies
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, including any error text. If something happens in the game, say where (for example the login screen, chat or a loading screen at 32%).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it?
+      description: The steps that lead to the problem, and whether it happens every time.
+      placeholder: |
+        1. Open the game settings and turn on Surround sound
+        2. Press Play
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings you changed
+      description: Anything you changed from the defaults, such as the frame limit, frame rate unlock, Surround sound, Game Mode, compatibility patches, a Wine profile or a keyboard input method. Also say if it worked before and what changed since (a MacGacha, game or macOS update).
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics bundle
+      description: |
+        For problems with installing or launching, please attach one: **Diagnostics** in the sidebar → **Export Diagnostic Bundle…**, then drag the ZIP file here. It removes paths and tokens.
+        Screenshots and short videos help a lot for problems you see in the game.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues and didn't find this one.
+          required: true
+        - label: I use the latest MacGacha version, or I said above why not.
+          required: true

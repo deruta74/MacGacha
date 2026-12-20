@@ -75,7 +75,7 @@ xattr -dr com.apple.quarantine /Applications/MacGacha.app
 
 ## 反馈
 
-发现错误或有新想法？请[提交 issue](https://github.com/deruta74/MacGacha/issues)，说明操作步骤、实际结果、Mac 型号、macOS 版本、游戏及其图形后端。如果遇到安装或启动问题，请附上诊断包：侧边栏中的**诊断** → **导出诊断包…**。诊断包会移除路径和令牌。
+发现错误或有新想法？请[提交 issue](https://github.com/deruta74/MacGacha/issues/new/choose)并填写表单。表单会询问操作步骤、实际结果、Mac 型号、macOS 版本、游戏及其图形后端，可以用中文填写。如果遇到安装或启动问题，请附上诊断包：侧边栏中的**诊断** → **导出诊断包…**。诊断包会移除路径和令牌。
 
 ## 安全吗？
 
