@@ -66,6 +66,7 @@ import Launch
                 // Load notices before cancelling this observer's ticker, so its
                 // cancellation cannot suppress the BlockingIO-backed notice read.
                 await refreshPlayTime()
+                await refreshLaunchHistory()
                 let notices = try? await launchServices.notices()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
                 finishLaunchObservation(id)

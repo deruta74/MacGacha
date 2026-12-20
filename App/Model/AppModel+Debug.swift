@@ -271,9 +271,19 @@ extension AppModel {
         default: state = nil
         }
         // `ready` is an idle installed game with every runtime present, so the footer shows Play.
-        guard state != nil || recoveryNotice || name == "ready" else { return nil }
+        guard state != nil || recoveryNotice || name == "ready" || name == "launchFrozen" else { return nil }
+        var history = LaunchHistorySnapshot()
+        if name == "playing" || name == "launchFrozen", let fixture = debugLaunchDiagnosis(), let configuration = fixture.attempted {
+            for game in LauncherGame.games(in: region) {
+                history.successful[game.id] = fixture.previous
+                history.recent[game.id] = RecentLaunch(sessionID: UUID(), configuration: configuration,
+                    endedAt: name == "playing" ? nil : Date(timeIntervalSinceReferenceDate: 816_100_000),
+                    freezeStage: name == "playing" ? nil : .worldLoading)
+            }
+        }
         let model = AppModel.preview(logLines: [], games: Dictionary(uniqueKeysWithValues:
-            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: debugVersion($0.id)))) }), region: region)
+            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: debugVersion($0.id)))) }),
+            region: region, launchHistory: history)
         model.debugLaunchRuntimesReady = true
         for game in LauncherGame.games(in: region) {
             model.launchStates[game.id] = state
@@ -307,12 +317,14 @@ extension AppModel {
         let previous = LaunchConfiguration(gameBuild: "7.1.0", bundleID: "d3dmetal-wine11.20mg1.0-gptk4.0b3",
             runtimeProfileID: "d3dmetal-wine11.20mg1.0-gptk4.0b3", runtimeDigest: digest,
             componentIDs: ["wine-11.20-macgacha-1.0", "d3dmetal-4.0b3"], compatibilityComponentIDs: [:], recipeVersion: 1,
-            settings: settings, gameModeEnabled: true)
+            settings: settings, gameModeEnabled: true,
+            environment: LaunchEnvironment(macOSVersion: "26.5.2", macOSBuild: "25F80", appVersion: "0.5.0", legacy: true))
         settings.backend = .dxmt
         let attempted = LaunchConfiguration(gameBuild: "7.2.0", bundleID: "dxmt-wine11.22mg1.0-dxmt0.80",
             runtimeProfileID: "dxmt-wine11.22mg1.0-dxmt0.80", runtimeDigest: newDigest,
             componentIDs: ["wine-11.22-macgacha-1.0", "dxmt-0.80"], compatibilityComponentIDs: [:], recipeVersion: 1,
-            settings: settings, gameModeEnabled: true)
+            settings: settings, gameModeEnabled: true,
+            environment: LaunchEnvironment(macOSVersion: "27.3.0", macOSBuild: "26C62", appVersion: "0.5.1", legacy: false))
         guard let configuration = try? JSONEncoder().encode(previous),
             let wrapped = try? JSONSerialization.jsonObject(with: configuration) else { return nil }
         let object: [String: Any] = ["sessionID": "C2579465-61CA-4445-8C35-F00FF1395516",

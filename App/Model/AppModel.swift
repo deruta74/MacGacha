@@ -349,6 +349,8 @@ final class AppModel {
         didSet { dockStartingIndicator.setStarting(launchStates.values.contains { $0.showsDockStarting }) }
     }
     var successfulLaunches: [String: SuccessfulLaunch] = [:]
+    var recentLaunches: [String: RecentLaunch] = [:]
+    @ObservationIgnored var launchHistoryRevision = UUID()
     var playTimeSummaries: [String: PlayTimeSummary] = [:]
     @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
@@ -1276,7 +1278,8 @@ extension AppModel {
     static func preview(rows: [RuntimeRow] = sampleRows, consent: ConsentRequest? = nil,
         importState: ImportState? = nil, lastError: String? = nil,
         logLines: [String] = ["Runtime manager ready", "D3DMetal requires acceptance of Apple's license terms"],
-        games: [String: GameState] = sampleGameStates, region: Region = .global) -> AppModel {
+        games: [String: GameState] = sampleGameStates, region: Region = .global,
+        launchHistory: LaunchHistorySnapshot = LaunchHistorySnapshot()) -> AppModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Preview-\(UUID().uuidString)")
         let gameServices = PreviewGameServices(states: games)
         var art: [Region: any GameArtProviding] = [:]
@@ -1296,7 +1299,10 @@ extension AppModel {
         }
         #endif
         let model = AppModel(paths: AppPaths(root: root), manifest: try? RuntimeManifest(components: []),
-            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices)
+            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices,
+            launchServices: PreviewLaunchServices(history: launchHistory))
+        model.recentLaunches = launchHistory.recent
+        model.successfulLaunches = launchHistory.successful
         model.regionLoadingEnabled = false; model.region = region; model.games = [:]
         for (id, state) in games {
             model.setGameRecord(id, try? gameServices.previewRecord(id))

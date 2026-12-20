@@ -138,7 +138,39 @@ import RuntimeManager
     static let selectedGameKey = "selectedGame"
 
     func refreshLaunchHistory() async {
-        if let history = try? await launchServices.successfulLaunches() { successfulLaunches = history }
+        let revision = UUID()
+        launchHistoryRevision = revision
+        guard let history = try? await launchServices.launchHistory(), launchHistoryRevision == revision else { return }
+        successfulLaunches = history.successful
+        recentLaunches = history.recent
+    }
+
+    func reportableLaunch(_ id: String) -> RecentLaunch? {
+        guard let recent = recentLaunches[id] else { return nil }
+        switch launchStates[id] {
+        case .ready, .running: return recent.endedAt == nil ? recent : nil
+        case nil: return recent.endedAt == nil ? nil : recent
+        case .starting, .recoveryNeeded, .failed: return nil
+        }
+    }
+
+    func markFreeze(_ id: String, sessionID: UUID, stage: FreezeStage) async throws {
+        guard reportableLaunch(id)?.sessionID == sessionID else { throw LauncherError.busy("Launch session changed") }
+        try await launchServices.markFreeze(game: id, sessionID: sessionID, stage: stage)
+        await refreshLaunchHistory()
+    }
+
+    func launchIssueContext(_ id: String) -> LaunchIssueContext? {
+        guard let game = GameDefinition.find(id) else { return nil }
+        if case .failed(let failure) = launchStates[id] {
+            return LaunchIssueContext(game: game, configuration: failure.diagnosis?.attempted,
+                gameVersion: gameRecord(id)?.installed?.tag, previous: failure.diagnosis?.previous?.configuration,
+                problem: .failure(failure.stage, failure.diagnosis?.reason ?? .unknown))
+        }
+        let recent = reportableLaunch(id), baseline = successfulLaunches[id]
+        return LaunchIssueContext(game: game, configuration: recent?.configuration, gameVersion: gameRecord(id)?.installed?.tag,
+            previous: baseline?.sessionID == recent?.sessionID ? nil : baseline?.configuration,
+            problem: recent?.freezeStage.map(LaunchIssueContext.Problem.freeze))
     }
 
     func hostsFileRedirects(for gameID: String) -> HostsFileRedirects? { launchHostsFileRedirects[gameID] }
@@ -146,7 +178,7 @@ import RuntimeManager
     func hasLaunchDetails(_ id: String) -> Bool {
         if launchHostsFileRedirects[id] != nil { return true }
         if case .failed(let failure) = launchStates[id], failure.diagnosis != nil { return true }
-        return successfulLaunches[id] != nil
+        return reportableLaunch(id) != nil || successfulLaunches[id] != nil
     }
 
     func launchChangedValues(previous: LaunchConfiguration, attempted: LaunchConfiguration) -> [LaunchChangedValue] {
@@ -227,6 +259,8 @@ import RuntimeManager
         // A game started from the Dock menu or a shortcut is the one the launcher opens on next.
         rememberHonkaiServer(for: id)
         defaults?.set(id, forKey: Self.selectedGameKey)
+        launchHistoryRevision = UUID()
+        recentLaunches[id] = nil
         launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil
         launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
@@ -337,6 +371,7 @@ import RuntimeManager
             if launchStates[id] != .ready { launchStates[id] = .running }
             await captureLog(id)
             observeGameWindow(id)
+            await refreshLaunchHistory()
         case .ready: launchStates[id] = .ready; launchWindows.ready(gameID: id)
         case .ended:
             recordVerifiedEnd(id)

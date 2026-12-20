@@ -76,6 +76,8 @@ Alle Funktionen im Detail, die Ergebnisse der manuellen Tests und die nächsten 
 
 Einen Fehler gefunden oder eine Idee? [Erstelle ein Issue](https://github.com/deruta74/MacGacha/issues/new/choose) und fülle das Formular aus. Es fragt nach deinen Schritten und dem Ergebnis, deinem Mac-Modell, der macOS-Version, dem Spiel und dessen Grafik-Backend. Bei Installations- oder Startproblemen hänge ein Diagnosepaket an: **Diagnose** in der Seitenleiste → **Diagnosepaket exportieren …**. Pfade und Tokens werden daraus entfernt.
 
+Mit **Fehler melden…** unter **Startdetails** oder **Diagnose** kannst du einen Entwurf prüfen und kopieren oder das vorausgefüllte GitHub-Formular öffnen. Beim Öffnen sendet MacGacha die angezeigten Textfelder an GitHub. Wähle die vorgeschlagenen Optionen aus, ergänze deine Schritte und sende den Bericht selbst ab.
+
 ## Ist das sicher?
 
 Die Nutzung erfolgt auf eigenes Risiko. Die Nutzung eines Drittanbieter-Launchers kann gegen die Nutzungsbedingungen von HoYoverse verstoßen. Unter Wine verhindert der Anti-Cheat-Schutz den Start der Spiele. MacGacha nutzt deshalb Umgehungslösungen aus der Community. Für Star Rail kommt [jadeite](https://codeberg.org/mkrsym1/jadeite) zum Einsatz. Während das Spiel läuft, wird außerdem ein Spielserver über einen lokalen Proxy gesperrt. Für die anderen Spiele kommt ein Steam-Launcher-Shim zum Einsatz. Auch diese Umgehungslösungen können gegen die Nutzungsbedingungen verstoßen. Eine Kontosperre ist möglich, wenn auch unwahrscheinlich. Wenn du Bedenken hast, teste zuerst mit einem neuen kostenlosen Konto.

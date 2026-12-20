@@ -16,7 +16,8 @@ protocol LaunchServices: Sendable {
     func reattach() async throws -> [String: LaunchSession]
     func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
-    func successfulLaunches() async throws -> [String: SuccessfulLaunch]
+    func launchHistory() async throws -> LaunchHistorySnapshot
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis
     func observation(_ id: String) async throws -> LaunchObservation?
     func recover(_ id: String) async throws
@@ -29,7 +30,10 @@ protocol LaunchServices: Sendable {
 
 extension LaunchServices {
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> { throw LaunchConfigurationError.previousUnavailable }
-    func successfulLaunches() async throws -> [String: SuccessfulLaunch] { [:] }
+    func launchHistory() async throws -> LaunchHistorySnapshot { LaunchHistorySnapshot() }
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
+        throw LauncherError.busy("Launch session unavailable")
+    }
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis { LaunchDiagnosis(reason: reason, previous: nil, attempted: nil) }
 
     func startupReattachment() async throws -> LaunchStartupResult { LaunchStartupResult(sessions: try await reattach()) }
@@ -59,9 +63,11 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
             let runtimes: LiveLaunchRuntimes
             if let catalog { runtimes = LiveLaunchRuntimes(paths: paths, manager: bundles, store: store, snapshot: { try await catalog.snapshot() }) }
             else { runtimes = LiveLaunchRuntimes(manifest: manifest, manager: bundles, store: store) }
+            let environment = try? await BlockingIO.run { LaunchSystemInfo.current().environment }
             return LaunchManager(paths: paths, runtimes: runtimes,
                 prefixes: PrefixManager(paths: paths, runner: runner), preparation: LaunchPreparation(paths: paths, runner: runner),
-                spawner: SystemProcessSpawner(), inspector: SystemProcessInspector(), runner: runner, clock: ContinuousClock(), log: log, gameMode: GameModeHelper(paths: paths, icons: icons))
+                spawner: SystemProcessSpawner(), inspector: SystemProcessInspector(), runner: runner, clock: ContinuousClock(), log: log,
+                gameMode: GameModeHelper(paths: paths, icons: icons), environment: environment)
         }
         construction = task
         return try await task.value
@@ -93,7 +99,10 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         return try await manager().retryLastSuccessful(game: game, installRoot: record.installPath,
             gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, retryID: retryID)
     }
-    func successfulLaunches() async throws -> [String: SuccessfulLaunch] { try await manager().successfulLaunches() }
+    func launchHistory() async throws -> LaunchHistorySnapshot { try await manager().launchHistory() }
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
+        try await manager().markFreeze(game: game, sessionID: sessionID, stage: stage)
+    }
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis {
         guard let manager = try? await manager() else { return LaunchDiagnosis(reason: reason, previous: nil, attempted: nil) }
         return await manager.diagnose(game: game, gameBuild: gameBuild, gameBuildID: gameBuildID, reason: reason)
@@ -128,7 +137,15 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
     func acknowledge(_ id: UUID) async throws { try await manager().acknowledgeRecoveryNotice(id: id) }
 }
 
-struct PreviewLaunchServices: LaunchServices {
+actor PreviewLaunchServices: LaunchServices {
+    private var history: LaunchHistorySnapshot
+    init(history: LaunchHistorySnapshot = LaunchHistorySnapshot()) { self.history = history }
+    func launchHistory() async throws -> LaunchHistorySnapshot { history }
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
+        guard let recent = history.recent[game], recent.sessionID == sessionID else { throw LauncherError.busy("") }
+        history.recent[game] = RecentLaunch(sessionID: sessionID, configuration: recent.configuration,
+            endedAt: recent.endedAt, freezeStage: stage)
+    }
     func reattach() async throws -> [String: LaunchSession] { [:] }
     func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent> {
         AsyncStream { $0.finish() }

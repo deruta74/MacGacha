@@ -107,6 +107,60 @@ struct AppModelLaunchTests {
         #expect(!model.hasLaunchDetails("hi3"))
     }
 
+    @Test func freezeFollowsExactSessionThroughEndAndNeverUsesAnotherEdition() async throws {
+        let f = try LaunchModelFixture(); defer { f.remove() }
+        let session = try f.session(state: .running)
+        let configuration = LaunchConfiguration(gameBuild: "1.1.0", bundleID: "test", runtimeProfileID: "test",
+            runtimeDigest: session.runtimeDigest, componentIDs: ["wine-11.22-macgacha-1.4"],
+            compatibilityComponentIDs: [:], recipeVersion: 1, settings: session.settings)
+        let recent = RecentLaunch(sessionID: session.sessionID, configuration: configuration, endedAt: nil)
+        await f.services.setHistory(LaunchHistorySnapshot(recent: [session.game: recent]))
+        await f.model.handleLaunch(.running, id: session.game)
+        #expect(f.model.hasLaunchDetails(session.game))
+        #expect(f.model.reportableLaunch(session.game) == recent)
+        #expect(f.model.reportableLaunch("genshin-cn") == nil)
+        await #expect(throws: LauncherError.self) {
+            try await f.model.markFreeze(session.game, sessionID: UUID(), stage: .playing)
+        }
+        #expect(await f.services.freezeRequests.isEmpty)
+        try await f.model.markFreeze(session.game, sessionID: session.sessionID, stage: .exit)
+        #expect(await f.services.freezeRequests == [session.sessionID])
+        #expect(f.model.reportableLaunch(session.game)?.freezeStage == .exit)
+        let ended = RecentLaunch(sessionID: session.sessionID, configuration: configuration, endedAt: .distantPast, freezeStage: .exit)
+        await f.services.setHistory(LaunchHistorySnapshot(recent: [session.game: ended]))
+        await f.model.handleLaunch(.ended(normal: true), id: session.game)
+        #expect(f.model.reportableLaunch(session.game) == ended)
+        let details = try #require(f.model.launchIssueContext(session.game))
+        guard case .freeze(.exit) = details.problem else { Issue.record("Expected the manually marked stage"); return }
+        #expect(details.configuration == configuration)
+        f.model.launchStates[session.game] = .starting(.prepare)
+        #expect(f.model.reportableLaunch(session.game) == nil)
+        f.model.launchStates[session.game] = .failed(LaunchFailureInfo(stage: .prepare, message: "/Users/Private",
+            hasLog: true, unverifiedBuild: false, diagnosis: LaunchDiagnosis(reason: .runtime, previous: nil, attempted: nil)))
+        #expect(f.model.reportableLaunch(session.game) == nil)
+        let failed = try #require(f.model.launchIssueContext(session.game))
+        #expect(failed.configuration == nil)
+        guard case .failure(.prepare, .runtime) = failed.problem else { Issue.record("Expected the new failure"); return }
+    }
+
+    @Test func delayedHistoryReadCannotHideTheLatestSession() async throws {
+        let f = try LaunchModelFixture(); defer { f.remove() }
+        let session = try f.session(state: .running)
+        let configuration = LaunchConfiguration(gameBuild: "1.0", bundleID: "test", runtimeProfileID: "test",
+            runtimeDigest: session.runtimeDigest, componentIDs: ["wine"], compatibilityComponentIDs: [:],
+            recipeVersion: 1, settings: session.settings)
+        let gate = LaunchStartupGate()
+        await f.services.delayNextHistory(gate)
+        let delayed = Task { await f.model.refreshLaunchHistory() }
+        await gate.waitUntilEntered()
+        let recent = RecentLaunch(sessionID: session.sessionID, configuration: configuration, endedAt: .distantPast)
+        await f.services.setHistory(LaunchHistorySnapshot(recent: [session.game: recent]))
+        await f.model.refreshLaunchHistory()
+        await gate.release()
+        await delayed.value
+        #expect(f.model.reportableLaunch(session.game) == recent)
+    }
+
     @Test func diagnosticDiffShowsEveryChangedValueIncludingIndividualSettings() throws {
         let digest = try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64))
         var settings = LaunchSettings.defaults(for: "genshin")
@@ -159,7 +213,8 @@ struct AppModelLaunchTests {
         #expect(rows["display"]?.previous == priorDisplay.name)
         #expect(rows["display"]?.attempted == newDisplay.name)
         #expect(model.launchConfigurationDisplay(attempted) == LaunchConfigurationDisplay(gameBuild: "9.1.0",
-            runtime: bundle.displayName, components: "Wine 11.22-macgacha-1.0", backend: "D3DMetal"))
+            runtime: bundle.displayName, components: "Wine 11.22-macgacha-1.0", backend: "D3DMetal",
+            macOS: String(localized: "Unknown"), macGacha: String(localized: "Unknown")))
     }
 
     @Test(arguments: GameDefinition.all.map(\.id)) func metalHUDPersistsOnlyForItsEdition(game: String) async throws {
@@ -609,6 +664,22 @@ private actor LaunchModelServices: LaunchServices, GameOperationGuard {
     func setBusy(_ value: Bool) { busy = value }
     func willOperate(on game: String) async throws { guardCalls.append(game); if busy { throw LauncherError.busy("Playing") } }
 
+    private var history = LaunchHistorySnapshot()
+    private var historyGate: LaunchStartupGate?
+    var freezeRequests: [UUID] = []
+    func delayNextHistory(_ gate: LaunchStartupGate) { historyGate = gate }
+    func setHistory(_ value: LaunchHistorySnapshot) { history = value }
+    func launchHistory() async throws -> LaunchHistorySnapshot {
+        let value = history
+        if let gate = historyGate { historyGate = nil; await gate.pause() }
+        return value
+    }
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
+        freezeRequests.append(sessionID)
+        guard let recent = history.recent[game], recent.sessionID == sessionID else { throw LauncherError.busy("") }
+        history.recent[game] = RecentLaunch(sessionID: sessionID, configuration: recent.configuration,
+            endedAt: recent.endedAt, freezeStage: stage)
+    }
     private var currentSession: LaunchSession?
     func setSession(_ session: LaunchSession?) { currentSession = session }
     private var launchSession: LaunchSession?
