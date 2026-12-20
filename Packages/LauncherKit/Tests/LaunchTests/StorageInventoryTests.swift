@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import Testing
+import Synchronization
 import LauncherCore
 import RuntimeManager
 import GameLibrary
@@ -184,7 +185,8 @@ struct StorageInventoryTests {
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-cn-old"))
         try fs.writeAtomically(Data([1]), to: SafeRelativePath("Logs/ordinary.log"))
         let context = StorageContext(region: .global, selectedRuntimeIDs: ["current"])
-        let service = StorageInventory(paths: paths, locationProbe: UnavailableStorageVolume())
+        let probe = UnavailableStorageVolume()
+        let service = StorageInventory(paths: paths, locationProbe: probe)
         let snapshot = try await service.refresh(context)
         let edition = try #require(snapshot.editions.first { $0.id == "genshin-cn" })
         #expect(edition.game == .unavailable)
@@ -195,9 +197,11 @@ struct StorageInventoryTests {
         let unknownSelection = StorageContext(region: .global, prefixSelectionKnown: false)
         #expect(try await service.refresh(unknownSelection).candidates.allSatisfy { $0.kind != .orphanedPrefix })
         let old = try #require(snapshot.candidates.first)
+        probe.visits.withLock { $0 = 0 }
         try fs.moveItem(at: SafeRelativePath("Prefixes/genshin-cn-old"), to: SafeRelativePath("Prefixes/saved"))
         try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-cn-old"))
         await #expect(throws: (any Error).self) { try await service.cleanUp(old, context: context) }
+        #expect(probe.visits.withLock { $0 } == 0)
         #expect(try fs.itemType(at: SafeRelativePath("Prefixes/genshin-cn-old")) == .directory)
     }
 
@@ -391,6 +395,7 @@ struct StorageInventoryTests {
     }
 }
 
-private struct UnavailableStorageVolume: GameLocationProbing {
-    func requireAvailable(at root: URL) throws { throw LauncherError.installVolumeUnavailable }
+private final class UnavailableStorageVolume: GameLocationProbing {
+    let visits = Mutex(0)
+    func requireAvailable(at root: URL) throws { visits.withLock { $0 += 1 }; throw LauncherError.installVolumeUnavailable }
 }
