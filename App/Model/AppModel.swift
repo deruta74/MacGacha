@@ -354,6 +354,8 @@ final class AppModel {
     var recoveryNotices: [RecoveryNotice] = []
     var durableLaunchSettings: [String: LaunchSettings] = [:]
     var durableGlobalLaunchSettings = GlobalLaunchSettings()
+    var profileLabels: WineProfileLabels
+    var profileChoiceGameID: String?
     var launchSettingsCache: [String: LaunchSettings] = [:]
     var globalLaunchSettings = GlobalLaunchSettings() {
         didSet {
@@ -471,6 +473,7 @@ final class AppModel {
         self.moveDestinationProbe = moveDestinationProbe
         self.home = home
         self.moveSuggestionHistory = MoveSuggestionHistory.load(defaults)
+        self.profileLabels = WineProfileLabels(defaults: defaults)
         self.defaults = defaults; self.now = now
         if let defaults { UserDefaultsBackgroundSelectionStore.migrateLegacyHonkaiSelection(in: defaults) }
         if defaults?.string(forKey: Self.selectedGameKey) == "honkai-impact-3rd" {

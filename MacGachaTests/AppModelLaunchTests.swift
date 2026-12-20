@@ -622,7 +622,7 @@ private actor LaunchModelServices: LaunchServices, GameOperationGuard {
     func reattach() async throws -> [String: LaunchSession] {
         await gate?.pause(); return currentSession.map { [$0.game: $0] } ?? [:]
     }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile? = nil) async throws -> AsyncStream<LaunchEvent> {
         currentSession = launchSession
         let events = scriptedEvents
         return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }

@@ -14,7 +14,7 @@ struct LaunchObservation: Sendable {
 protocol LaunchServices: Sendable {
     func startupReattachment() async throws -> LaunchStartupResult
     func reattach() async throws -> [String: LaunchSession]
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent>
+    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
     func successfulLaunches() async throws -> [String: SuccessfulLaunch]
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis
@@ -84,9 +84,9 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         _ = try await reattach()
         try await manager().recoverIfNeeded(game: game)
     }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent> {
         _ = try await reattach()
-        return await (try manager()).launch(game: game, installRoot: record.installPath, gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID)
+        return await (try manager()).launch(game: game, installRoot: record.installPath, gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, profile: profile)
     }
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> {
         _ = try await reattach()
@@ -130,7 +130,7 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
 
 struct PreviewLaunchServices: LaunchServices {
     func reattach() async throws -> [String: LaunchSession] { [:] }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent> {
         AsyncStream { $0.finish() }
     }
     func observation(_ id: String) async throws -> LaunchObservation? { nil }

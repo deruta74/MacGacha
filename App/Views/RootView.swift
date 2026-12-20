@@ -201,6 +201,8 @@ struct RootView: View {
         }
         .sheet(item: $gameSheet) { sheet in
             switch sheet {
+            case .profileName(let id, let profile):
+                ProfileNameSheet(gameID: id, profile: profile)
             case .install(let id):
                 InstallSheet(game: Self.game(id), installRoot: model.installRoot)
             case .voices(let id):
@@ -220,6 +222,7 @@ struct RootView: View {
         }
         // While a panel is open, its sheet presents the consent and import flow instead.
         .modifier(RuntimeFlowSheets(active: panel == nil && gameSheet == nil))
+        .modifier(ShortcutProfileChoice())
         .alert("Something went wrong", isPresented: errorBinding, presenting: model.lastError) { _ in
             Button("OK", role: .cancel) { model.dismissError() }
         } message: { message in

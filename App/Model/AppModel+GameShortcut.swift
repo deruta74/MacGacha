@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import LauncherCore
+import Launch
 
 @MainActor extension AppModel {
     func canCreateShortcut(_ id: String) -> Bool {
@@ -9,25 +10,25 @@ import LauncherCore
     }
 
     /// Writes the game's shortcut app into ~/Applications and returns its location.
-    func createShortcut(_ id: String) async throws -> URL {
+    func createShortcut(_ id: String, profile: AccountProfile? = nil) async throws -> URL {
         guard canCreateShortcut(id), let game = LauncherGame.all.first(where: { $0.id == id }) else {
             throw LauncherError.busy("Shortcut unavailable")
         }
-        let url = try await shortcutWriter.write(gameID: id, name: editionDisplayName(game))
+        let url = try await shortcutWriter.write(gameID: id, name: editionDisplayName(game), profile: profile)
         EventLog(directory: paths.logs).post(.info, "shortcut", "Game shortcut created", metadata: ["game": id])
         return url
     }
 
     /// Handles `macgacha://play/<id>` from a shortcut. Unknown URLs are ignored.
     func openShortcutURL(_ url: URL) {
-        guard let id = GameShortcut.gameID(from: url) else { return }
+        guard let target = GameShortcut.target(from: url) else { return }
         shortcutTask?.cancel()
-        shortcutTask = Task { [weak self] in await self?.playFromShortcut(id) }
+        shortcutTask = Task { [weak self] in await self?.playFromShortcut(target.id, slot: target.slot) }
     }
 
     /// Plays through the same checks as the footer. Anything that needs the user (an update,
     /// setup, a missing drive, recovery) opens the launcher on that game instead.
-    func playFromShortcut(_ id: String) async {
+    func playFromShortcut(_ id: String, slot: Int? = nil) async {
         await waitForStartup()
         guard !Task.isCancelled, let game = GameDefinition.find(id) else { return }
         // Already playing: the shortcut has nothing to add.
@@ -41,8 +42,14 @@ import LauncherCore
             }
             guard !Task.isCancelled else { return }
         }
+        let profile = slot.flatMap(AccountProfile.init(rawValue:))
+        if slot != nil && (profile == nil || launchSettings(for: id).accountProfile == nil) {
+            profileChoiceGameID = id
+            revealLauncher(selecting: id)
+            return
+        }
         guard canPlayFromDock(id) else { shortcutEvent(id, "Shortcut opened the launcher", hidden: launchedHidden); revealLauncher(selecting: id); return }
-        play(id) { [weak self] in
+        play(id, profile: profile) { [weak self] in
             guard let self, self.launchedHidden else { return }
             self.revealLauncher(selecting: id)
         }

@@ -2282,7 +2282,7 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
         if let startupError { throw startupError }
         return [:]
     }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile? = nil) async throws -> AsyncStream<LaunchEvent> {
         launches.withLock { $0.append(record) }
         let events = events()
         return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }

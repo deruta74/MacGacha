@@ -4,6 +4,7 @@ import Foundation
 import Testing
 import LauncherCore
 import RuntimeManager
+import Launch
 @testable import MacGacha
 
 struct GameShortcutTests {
@@ -107,6 +108,28 @@ struct GameShortcutTests {
         #expect(GameShortcut.playURL("starrail")?.absoluteString == "macgacha://play/starrail")
     }
 
+    @Test func profileShortcutHasItsOwnBundleAndStrictSlotRoute() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Shortcuts-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func write(_ slot: AccountProfile?) throws -> URL {
+            try GameShortcut.write(gameID: "hi3", name: "Honkai Impact 3rd", icns: nil,
+                hostBundleID: "com.example.host", hostPath: "/Applications/Host.app", in: directory, profile: slot)
+        }
+        let ordinary = try write(nil), fixed = try write(.second), other = try write(.third)
+        #expect(Set([ordinary, fixed, other]).count == 3)
+        #expect(try write(.second) == fixed)
+        let script = try String(contentsOf: fixed.appendingPathComponent("Contents/MacOS/launch"), encoding: .utf8)
+        #expect(script.contains("url='macgacha://play/hi3?profile=2'"))
+        let legacy = try String(contentsOf: ordinary.appendingPathComponent("Contents/MacOS/launch"), encoding: .utf8)
+        #expect(legacy.contains("url='macgacha://play/hi3'"))
+        let url = try #require(GameShortcut.playURL("hi3", profile: .second))
+        #expect(GameShortcut.target(from: url)?.slot == 2)
+        for raw in ["play/hi3?profile=2&profile=3", "play/hi3?profile=abc", "play/hi3?profile=-1",
+                    "user@play/hi3", "play:123/hi3", "play/hi3?profile=2#x", "play/unknown?profile=2"] {
+            #expect(GameShortcut.target(from: try #require(URL(string: "macgacha://" + raw))) == nil)
+        }
+    }
+
     @Test func appNamesAvoidFinderSlashes() {
         #expect(GameShortcut.appName(for: "Honkai: Star Rail") == "Honkai Star Rail")
         #expect(GameShortcut.appName(for: "崩坏：星穹铁道") == "崩坏：星穹铁道")
@@ -175,6 +198,60 @@ struct GameShortcutTests {
         #expect(reveals == 1)
         #expect(model.launchState(for: "zzz") == nil)
         #expect(model.launchFailures["zzz"] == nil)
+    }
+
+    @Test func unknownProfileShortcutRevealsAChoiceAndNeverStartsTheDefault() async throws {
+        let model = model(hidden: true) {}
+        await model.start()
+        model.openShortcutURL(try #require(URL(string: "macgacha://play/zzz-cn?profile=9")))
+        await model.shortcutTask?.value
+        #expect(!model.launchedHidden && model.region == .mainlandChina)
+        #expect(model.profileChoiceGameID == "zzz-cn")
+        #expect(model.notificationSelection?.gameID == "zzz-cn")
+        #expect(model.launchSlotOwner == nil)
+        #expect(model.launchSettings(for: "zzz-cn").accountProfile == .primary)
+    }
+
+    @Test func labelsAreLocalPerEditionAndDoNotTouchLaunchSettings() throws {
+        let suite = "MacGacha.labels.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func make() throws -> AppModel {
+            AppModel(paths: AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                manifest: try RuntimeManifest(components: []), services: FakeRuntimeServices(), defaults: defaults)
+        }
+        let model = try make()
+        var legacy = model.launchSettings(for: "genshin")
+        legacy.profileSlot = 2
+        model.launchSettingsCache["genshin"] = legacy
+        let unnamed = model.profileLabel("genshin", .second)
+        model.renameProfile("genshin", .second, name: "   Вечер  ")
+        model.renameProfile("genshin-cn", .second, name: "晚间")
+        #expect(model.profileLabel("genshin", .second).contains("Вечер"))
+        #expect(model.profileName("genshin", .primary).isEmpty)
+        #expect(model.launchSettings(for: "genshin") == legacy)
+        #expect(!String(decoding: try JSONEncoder().encode(legacy), as: UTF8.self).contains("Вечер"))
+        let restarted = try make()
+        #expect(restarted.profileName("genshin", .second) == "Вечер")
+        #expect(restarted.profileName("genshin-cn", .second) == "晚间")
+        #expect(restarted.showsProfileMenu("genshin"))
+        #expect(!restarted.showsProfileMenu("zzz"))
+        restarted.renameProfile("genshin", .second, name: " \n  ")
+        #expect(try make().profileLabel("genshin", .second) == unnamed)
+        restarted.renameProfile("zzz", .primary, name: String(repeating: "a", count: 80))
+        #expect(restarted.profileName("zzz", .primary).count == 32)
+    }
+
+    @Test func legacyProfileDirectoriesRevealThePickerOnlyForTheirEdition() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fs = try ContainedFileSystem(root: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-cn-profile2-dxmt"))
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/genshin-dxmt"))
+        try fs.createDirectory(at: SafeRelativePath("Prefixes/zzz-dxmt-profile2-custom"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Prefixes/zzz-profile3-dxmt"), withDestinationURL: root.appendingPathComponent("Prefixes/genshin-cn-profile2-dxmt"))
+        #expect(WineProfileLabels.existingProfiles(AppPaths(root: root)) == ["genshin-cn"])
     }
 
     @Test func otherURLsDoNothing() async {

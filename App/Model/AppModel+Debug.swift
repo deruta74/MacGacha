@@ -103,6 +103,14 @@ extension AppModel {
                 model.launchSettingsCache[game.id] = settings
             }
         }
+        if let name = defaults.string(forKey: "MacGachaDebugWineProfile"), let model {
+            for game in GameDefinition.all {
+                var settings = model.launchSettings(for: game.id)
+                settings.profileSlot = 2
+                model.launchSettingsCache[game.id] = settings
+                model.renameProfile(game.id, .second, name: name)
+            }
+        }
         if defaults.bool(forKey: "MacGachaDebugStorage"), let model {
             // Inert sample sizes for screenshots of the Storage panel; cleanup candidates come only from a real inventory.
             let gb: Int64 = 1_000_000_000

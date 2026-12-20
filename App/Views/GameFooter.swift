@@ -9,10 +9,12 @@ import SwiftUI
 
 /// Sheets that act on one game, opened from its footer.
 enum GameSheet: Identifiable, Hashable {
+    case profileName(String, AccountProfile)
     case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String)
 
     var id: String {
         switch self {
+        case .profileName(let game, let profile): "profile-name-\(game)-\(profile.rawValue)"
         case .install(let game): "install-\(game)"
         case .voices(let game): "voices-\(game)"
         case .settings(let game): "settings-\(game)"
@@ -69,6 +71,9 @@ struct GameFooter: View {
                 }
                 if installedVersion != nil || showsServerPicker {
                     HStack(spacing: 8) {
+                        if installedVersion != nil, model.showsProfileMenu(game.id) {
+                            WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: true)
+                        }
                         if showsServerPicker {
                             HonkaiServerPicker()
                         }
@@ -810,9 +815,7 @@ struct GameMenu: View {
                     Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
                 if isInstalled {
-                    WineProfilePicker(gameID: game.id)
-                        .pickerStyle(.menu)
-                        .help(WineProfilePicker.explanation)
+                    WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: false)
                     Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
                     if model.hasLaunchDetails(game.id) {
                         Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
@@ -1123,34 +1126,5 @@ private struct InfoCapsule: View {
         .launcherGlass(in: .capsule)
         .foregroundStyle(.white)
         .accessibilityElement(children: .ignore)
-    }
-}
-
-struct WineProfilePicker: View {
-    @Environment(AppModel.self) private var model
-    let gameID: String
-
-    static var explanation: String {
-        String(localized: "Each profile has separate Wine settings and game data within its Wine prefix. Some games may share a saved login across profiles.")
-    }
-
-    var body: some View {
-        Picker("Wine Profile", selection: Binding(
-            get: { model.launchSettings(for: gameID).profileSlot },
-            set: { slot in
-                var settings = model.launchSettings(for: gameID)
-                settings.profileSlot = slot
-                do { try model.saveLaunchSettings(settings, for: gameID) }
-                catch { model.show(error) }
-            }
-        )) {
-            let settings = model.launchSettings(for: gameID)
-            if settings.accountProfile == nil {
-                Text("Unsupported Profile").tag(settings.profileSlot).disabled(true)
-            }
-            ForEach(AccountProfile.allCases, id: \.self) { profile in
-                Text("Profile \(profile.rawValue)").tag(profile.rawValue)
-            }
-        }
     }
 }

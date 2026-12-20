@@ -161,6 +161,20 @@ import GameLibrary
         #expect(LaunchFailureReason.classify(LauncherError.io("secret path and stderr")) == .unknown)
         #expect(LaunchFailureReason.classify(LauncherError.processSpawnFailed(errno: 1)) == .process)
     }
+    @Test func shortcutProfileAppliesOnceWithoutChangingTheSavedSlot() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        let manager = f.manager(), events = ManagerEvents()
+        let stream = await manager.launch(game: f.game, installRoot: f.installRoot, gameBuild: "4.6.0", profile: .second)
+        let consumer = Task { for await event in stream { await events.append(event) } }
+        await events.waitForRunning()
+        let snapshot = await manager.liveSession(for: f.game.id)
+        #expect(snapshot?.configuration?.settings.accountProfile == .second)
+        try await f.end(manager)
+        await consumer.value
+        let saved = try await BlockingIO.run { try LaunchSettingsStore(paths: f.paths).load(f.game.id) }
+        #expect(saved.accountProfile == .primary)
+    }
+
     @Test func comparisonIgnoresProfileButKeepsRetryableSettings() throws {
         let old = try configuration()
         var settings = old.settings

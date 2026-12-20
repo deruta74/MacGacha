@@ -28,6 +28,9 @@ import RuntimeManager
         guard GameDefinition.all.contains(where: { $0.id == id }) else { throw LauncherError.io("Invalid launch settings") }
         if GenshinFps.applies(to: id), settings.unlockFPS, !genshinFpsRiskAcknowledged { throw LauncherError.genshinFpsRiskNotAcknowledged }
         try settings.validate(for: id)
+        if settings.profileSlot != launchSettings(for: id).profileSlot {
+            profileLabels.used.insert(id)
+        }
         let revision = UUID(), preferences = launchPreferences
         launchSettingsRevision = revision; launchSettingsRevisions[id] = revision; launchSettingsCache[id] = settings
         refreshDependencyConsentGames()
@@ -110,9 +113,11 @@ import RuntimeManager
                 self.recoveryNotices = try await services.notices()
                 try await self.flushLaunchSettings()
                 let revisions = self.launchSettingsRevisions
+                let paths = self.paths
                 let settings = try await BlockingIO.run {
-                    (try preferences.loadGames(), try preferences.loadGlobal())
+                    (try preferences.loadGames(), try preferences.loadGlobal(), WineProfileLabels.existingProfiles(paths))
                 }
+                self.profileLabels.used.formUnion(settings.2)
                 for (id, value) in settings.0 where revisions[id] == self.launchSettingsRevisions[id] {
                     self.launchSettingsCache[id] = value; self.durableLaunchSettings[id] = value
                 }
@@ -164,8 +169,8 @@ import RuntimeManager
         play(id, retryID: retryID)
     }
 
-    func play(_ id: String, onInstallationChanged: (@MainActor () -> Void)? = nil) {
-        play(id, retryID: nil, onInstallationChanged: onInstallationChanged)
+    func play(_ id: String, profile: AccountProfile? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+        play(id, retryID: nil, profile: profile, onInstallationChanged: onInstallationChanged)
     }
 
     func installedRecordForPlay(_ id: String) -> GameRecord? {
@@ -195,7 +200,7 @@ import RuntimeManager
         return nil
     }
 
-    private func play(_ id: String, retryID: UUID?, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+    private func play(_ id: String, retryID: UUID?, profile: AccountProfile? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
         guard installedRecordForPlay(id) != nil else { return }
         guard canBeginGameOrRuntimeOperation() else { return }
         guard !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
@@ -263,7 +268,7 @@ import RuntimeManager
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)
                 } else {
-                    try await services.launch(game: game, record: record)
+                    try await services.launch(game: game, record: record, profile: profile)
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.

@@ -189,14 +189,15 @@ public actor LaunchManager {
         return (boot, Double(instant.tv_sec) + Double(instant.tv_nsec) / 1e9)
     }
 
-    public func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil) -> AsyncStream<LaunchEvent> {
-        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil)
+    public func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil,
+        profile: AccountProfile? = nil) -> AsyncStream<LaunchEvent> {
+        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil, profile: profile)
     }
 
     public func retryLastSuccessful(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil, retryID: UUID) throws -> AsyncStream<LaunchEvent> {
         guard let retry = retries.removeValue(forKey: retryID), retry.game == game.id,
             retry.configuration.gameBuild == gameBuild, retry.configuration.gameBuildID == gameBuildID else { throw LaunchConfigurationError.previousUnavailable }
-        return launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: retry.configuration)
+        return launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: retry.configuration, profile: nil)
     }
 
     public func successfulLaunches() async throws -> [String: SuccessfulLaunch] {
@@ -221,7 +222,7 @@ public actor LaunchManager {
         return LaunchDiagnosis(reason: reason, previous: previous, attempted: attempted, retryID: retryID)
     }
 
-    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?) -> AsyncStream<LaunchEvent> {
+    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?, profile: AccountProfile?) -> AsyncStream<LaunchEvent> {
         let pair = AsyncStream<LaunchEvent>.makeStream()
         // Reserve synchronously, before an actor reentrancy point or any I/O.
         if let busy = reservedGame ?? contexts.keys.sorted().first ?? supervision.keys.sorted().first ?? unresolvedStartup.sorted().first {
@@ -241,7 +242,7 @@ public actor LaunchManager {
         retries = retries.filter { $0.value.game != game.id }
         reservedGame = game.id
         // This owner task is deliberately unrelated to stream termination.
-        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous, events: pair.continuation) }
+        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous, profile: profile, events: pair.continuation) }
         return pair.stream
     }
 
@@ -281,7 +282,7 @@ public actor LaunchManager {
         note(context, "game window ready")
     }
 
-    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?, events: AsyncStream<LaunchEvent>.Continuation) async {
+    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?, profile requestedProfile: AccountProfile?, events: AsyncStream<LaunchEvent>.Continuation) async {
         defer { finishedSupervision(game: game.id) }
         var stage = LaunchStage.preflight
         var attempted: LaunchConfiguration?
@@ -295,8 +296,10 @@ public actor LaunchManager {
             let (settings, globalSettings, riskRefused) = try await BlockingIO.run {
                 let saved = try LaunchSettingsStore(paths: paths).load(game.id)
                 var settings = previous?.settings ?? saved
-                // Retrying a graphics configuration must never switch accounts.
-                settings.profileSlot = saved.profileSlot
+                // Only a fixed shortcut overrides the saved slot, for this launch alone.
+                // A future slot still requires an explicit choice in a compatible client.
+                let selected = try saved.requireProfile()
+                settings.profileSlot = (requestedProfile ?? selected).rawValue
                 var global = try GlobalLaunchSettingsStore(paths: paths).load()
                 if let mode = previous?.gameModeEnabled { global.gameModeEnabled = mode }
                 let refused = GenshinFps.applies(to: game.id) && settings.unlockFPS && !global.genshinFpsRiskAcknowledged
