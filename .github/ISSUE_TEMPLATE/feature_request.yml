@@ -1,0 +1,40 @@
+name: Feature request
+description: An idea for something MacGacha could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: You can write in any language, 中文 too.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The situation and what gets in the way today, rather than only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. Mention another launcher if it already does this.
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: Which games does it concern?
+      multiple: true
+      options:
+        - Genshin Impact
+        - "Honkai: Star Rail"
+        - Zenless Zone Zero
+        - Honkai Impact 3rd
+        - Petit Planet
+        - All games or the launcher itself
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues and the roadmap and didn't find this idea.
+          required: true

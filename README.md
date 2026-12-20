@@ -72,7 +72,7 @@ Every feature in detail, what was tested by hand and what comes next: [Roadmap](
 
 ## Feedback
 
-Found a bug or have an idea? [Open an issue](https://github.com/deruta74/MacGacha/issues) and say what you did and what happened, with your Mac model, macOS version, the game and its graphics backend. For problems with installing or launching, attach a diagnostics bundle: **Diagnostics** in the sidebar → **Export Diagnostic Bundle…**. It removes paths and tokens.
+Found a bug or have an idea? [Open an issue](https://github.com/deruta74/MacGacha/issues/new/choose) and fill in the form. It asks what you did and what happened, your Mac model, macOS version, the game and its graphics backend. For problems with installing or launching, attach a diagnostics bundle: **Diagnostics** in the sidebar → **Export Diagnostic Bundle…**. It removes paths and tokens.
 
 ## Is it safe?
 

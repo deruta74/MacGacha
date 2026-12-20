@@ -74,7 +74,7 @@ Alle Funktionen im Detail, die Ergebnisse der manuellen Tests und die nächsten 
 
 ## Feedback
 
-Einen Fehler gefunden oder eine Idee? [Erstelle ein Issue](https://github.com/deruta74/MacGacha/issues) und beschreibe deine Schritte und das Ergebnis, dein Mac-Modell, die macOS-Version, das Spiel und dessen Grafik-Backend. Bei Installations- oder Startproblemen hänge ein Diagnosepaket an: **Diagnose** in der Seitenleiste → **Diagnosepaket exportieren …**. Pfade und Tokens werden daraus entfernt.
+Einen Fehler gefunden oder eine Idee? [Erstelle ein Issue](https://github.com/deruta74/MacGacha/issues/new/choose) und fülle das Formular aus. Es fragt nach deinen Schritten und dem Ergebnis, deinem Mac-Modell, der macOS-Version, dem Spiel und dessen Grafik-Backend. Bei Installations- oder Startproblemen hänge ein Diagnosepaket an: **Diagnose** in der Seitenleiste → **Diagnosepaket exportieren …**. Pfade und Tokens werden daraus entfernt.
 
 ## Ist das sicher?
 

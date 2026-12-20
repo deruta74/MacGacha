@@ -37,6 +37,7 @@ The Global rail lists Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honk
 | `ReleaseNotes/` | Per-version Markdown embedded in the update window and reused as the initial draft release body. |
 | `project.yml` | XcodeGen spec. `MacGacha.xcodeproj` is generated and ignored. Never edit it by hand. |
 | `assets/` | README screenshots. |
+| `.github/ISSUE_TEMPLATE/` | Issue forms for bug reports (Mac, macOS, MacGacha, game, backend, Wine version, where it happens, steps, diagnostics bundle) and feature requests. Blank issues are off. Keep the game list and UI names in sync with the app. |
 | `docs/`, `spike/` | Gitignored local scratch folders. They aren't part of the project. |
 
 ### LauncherKit targets
