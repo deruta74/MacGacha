@@ -36,11 +36,14 @@ public struct LaunchFailure: Error, Sendable {
     public let diagnosis: LaunchDiagnosis?
     public let lockBlocker: LaunchLockBlocker?
     public let hostsFileRedirects: HostsFileRedirects?
+    /// Local association only. A new preflight failure must never inherit a prior freeze.
+    public let sessionID: UUID?
     public init(stage: LaunchStage, message: String, logURL: URL?, unverifiedBuild: Bool, cause: LaunchFailureCause? = nil,
-        diagnosis: LaunchDiagnosis? = nil, lockBlocker: LaunchLockBlocker? = nil, hostsFileRedirects: HostsFileRedirects? = nil) {
+        diagnosis: LaunchDiagnosis? = nil, lockBlocker: LaunchLockBlocker? = nil, hostsFileRedirects: HostsFileRedirects? = nil, sessionID: UUID? = nil) {
         self.stage = stage; self.message = message; self.logURL = logURL; self.unverifiedBuild = unverifiedBuild
         self.cause = cause; self.diagnosis = diagnosis; self.lockBlocker = lockBlocker
         self.hostsFileRedirects = hostsFileRedirects
+        self.sessionID = sessionID
     }
 }
 

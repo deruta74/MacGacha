@@ -586,7 +586,8 @@ public actor LaunchManager {
                     // A successful spawn is irreversible: retain ownership and
                     // defer its failure report until verified end and restore.
                     context.deferredFailure = Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
-                        unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+                        unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects,
+                        sessionID: context.session.sessionID)
                     await pending(context, reason: "Process state could not be confirmed")
                     await watch(game: game.id, executable: executable)
                 } else {
@@ -1125,7 +1126,8 @@ public actor LaunchManager {
         }
         context.continuation?.yield(.stage(.report))
         context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
-            unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects)))
+            unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects,
+            sessionID: context.session.sessionID)))
         context.continuation?.finish(); context.continuation = nil
     }
     /// Preflight redirects can explain a startup network failure once the driver log confirms it.
@@ -1151,9 +1153,9 @@ public actor LaunchManager {
         note(context, "failed \(stage.rawValue) case=\(fields["case", default: "io"])" + (fields["reason"].map { " reason=\($0)" } ?? ""))
     }
     private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil,
-        hostsFileRedirects: HostsFileRedirects? = nil) -> LaunchFailure {
+        hostsFileRedirects: HostsFileRedirects? = nil, sessionID: UUID? = nil) -> LaunchFailure {
         LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
-            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects, sessionID: sessionID)
     }
     private static func name(_ game: String) -> String {
         guard let definition = GameDefinition.find(game) else { return "A game" }

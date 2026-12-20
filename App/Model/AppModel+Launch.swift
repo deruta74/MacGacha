@@ -150,7 +150,10 @@ import RuntimeManager
         switch launchStates[id] {
         case .ready, .running: return recent.endedAt == nil ? recent : nil
         case nil: return recent.endedAt == nil ? nil : recent
-        case .starting, .recoveryNeeded, .failed: return nil
+        case .failed(let failure):
+            // A forced quit before the first window can be both a freeze and a launch failure.
+            return recent.endedAt != nil && failure.sessionID == recent.sessionID ? recent : nil
+        case .starting, .recoveryNeeded: return nil
         }
     }
 
@@ -162,12 +165,12 @@ import RuntimeManager
 
     func launchIssueContext(_ id: String) -> LaunchIssueContext? {
         guard let game = GameDefinition.find(id) else { return nil }
-        if case .failed(let failure) = launchStates[id] {
-            return LaunchIssueContext(game: game, configuration: failure.diagnosis?.attempted,
+        let recent = reportableLaunch(id), baseline = successfulLaunches[id]
+        if case .failed(let failure) = launchStates[id], recent?.freezeStage == nil {
+            return LaunchIssueContext(game: game, configuration: failure.diagnosis?.attempted ?? recent?.configuration,
                 gameVersion: gameRecord(id)?.installed?.tag, previous: failure.diagnosis?.previous?.configuration,
                 problem: .failure(failure.stage, failure.diagnosis?.reason ?? .unknown))
         }
-        let recent = reportableLaunch(id), baseline = successfulLaunches[id]
         return LaunchIssueContext(game: game, configuration: recent?.configuration, gameVersion: gameRecord(id)?.installed?.tag,
             previous: baseline?.sessionID == recent?.sessionID ? nil : baseline?.configuration,
             problem: recent?.freezeStage.map(LaunchIssueContext.Problem.freeze))
@@ -400,7 +403,8 @@ import RuntimeManager
             recordLaunchFailure(LaunchFailureInfo(stage: failure.stage,
                 message: LaunchFailureInfo.safeMessage(for: failure),
                 hasLog: sessionLogsEnabled && launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
-                cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects), id: id)
+                cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects,
+                sessionID: failure.sessionID), id: id)
             _ = await refreshLaunchSession(id)
         }
     }

@@ -143,6 +143,38 @@ struct AppModelLaunchTests {
         guard case .failure(.prepare, .runtime) = failed.problem else { Issue.record("Expected the new failure"); return }
     }
 
+    @Test func earlyExitKeepsTheReportedFreezeForThatAttemptOnly() async throws {
+        let f = try LaunchModelFixture(); defer { f.remove() }
+        let session = try f.session(state: .running)
+        let config = LaunchConfiguration(gameBuild: "1.0", bundleID: "test", runtimeProfileID: "test",
+            runtimeDigest: session.runtimeDigest, componentIDs: ["wine-11.22-macgacha-1.4"],
+            compatibilityComponentIDs: [:], recipeVersion: 1, settings: session.settings)
+        let active = RecentLaunch(sessionID: session.sessionID, configuration: config, endedAt: nil)
+        await f.services.setHistory(LaunchHistorySnapshot(recent: [session.game: active]))
+        await f.model.handleLaunch(.running, id: session.game)
+        try await f.model.markFreeze(session.game, sessionID: session.sessionID, stage: .login)
+        let ended = RecentLaunch(sessionID: session.sessionID, configuration: config, endedAt: .distantPast, freezeStage: .login)
+        await f.services.setHistory(LaunchHistorySnapshot(recent: [session.game: ended]))
+        await f.model.handleLaunch(.ended(normal: false), id: session.game)
+        let failure = LaunchFailure(stage: .watch, message: "private", logURL: nil, unverifiedBuild: false,
+            diagnosis: LaunchDiagnosis(reason: .unknown, previous: nil, attempted: config), sessionID: session.sessionID)
+        await f.model.handleLaunch(.failed(failure), id: session.game)
+        #expect(f.model.reportableLaunch(session.game) == ended)
+        if case .freeze(.login) = f.model.launchIssueContext(session.game)?.problem {} else {
+            Issue.record("A forced quit hid the reported login freeze")
+        }
+        try await f.model.markFreeze(session.game, sessionID: session.sessionID, stage: .worldLoading)
+        #expect(f.model.reportableLaunch(session.game)?.freezeStage == .worldLoading)
+        let unrelated = LaunchFailure(stage: .watch, message: "private", logURL: nil, unverifiedBuild: false,
+            diagnosis: failure.diagnosis, sessionID: UUID())
+        await f.model.handleLaunch(.failed(unrelated), id: session.game)
+        #expect(f.model.reportableLaunch(session.game) == nil)
+        guard case .failure(.watch, .unknown) = f.model.launchIssueContext(session.game)?.problem else {
+            Issue.record("An unrelated session inherited an older freeze")
+            return
+        }
+    }
+
     @Test func delayedHistoryReadCannotHideTheLatestSession() async throws {
         let f = try LaunchModelFixture(); defer { f.remove() }
         let session = try f.session(state: .running)
