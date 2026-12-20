@@ -76,9 +76,9 @@ struct UpdatePlayRequest: Equatable {
         guard completed, !Task.isCancelled, !updateQueueShuttingDown, languageRestart == nil,
             let record = installedRecordForPlay(token.id), let build = record.installed, build.tag == request.version,
             request.matches(record, profile: launchSettings(for: token.id).accountProfile),
-            case .installed(tag: build.tag) = games[token.id]?.status, canPlayFromDock(token.id) else { return nil }
+            case .installed(tag: build.tag) = games[token.id]?.status, canPlayInstalledGame(token.id) else { return nil }
         request.phase = .ready(build)
-        if notificationIsFrontmost(), isUserSessionUnlocked() {
+        if notificationIsFrontmost(), isUserSessionUnlocked(), visibleGames.contains(where: { $0.id == token.id }) {
             playUpdatedGame(request)
             return nil
         }
@@ -86,12 +86,18 @@ struct UpdatePlayRequest: Equatable {
         return request.id
     }
 
+    /// Selecting a ready card, like tapping the notification body, never starts the game.
+    func revealUpdatedGame(_ request: UpdatePlayRequest) {
+        guard updatePlay == request, request.isReady, let game = GameDefinition.find(request.gameID) else { return }
+        region = game.region
+        revealLauncher(selecting: game.id)
+    }
+
     func playFromUpdateNotification(gameID: String, notificationID: String) {
         guard let request = updatePlay, request.id.uuidString == notificationID, request.gameID == gameID,
-            request.isReady, let game = GameDefinition.find(gameID) else { return }
+            request.isReady else { return }
+        revealUpdatedGame(request)
         updatePlay = nil
-        region = game.region
-        revealLauncher(selecting: gameID)
         guard isUserSessionUnlocked(), !updateQueueShuttingDown, canPlayFromDock(gameID),
             request.matches(installedRecordForPlay(gameID), profile: launchSettings(for: gameID).accountProfile) else { return }
         playUpdatedGame(request)

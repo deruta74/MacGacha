@@ -14,7 +14,7 @@ struct LaunchObservation: Sendable {
 protocol LaunchServices: Sendable {
     func startupReattachment() async throws -> LaunchStartupResult
     func reattach() async throws -> [String: LaunchSession]
-    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent>
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
     func launchHistory() async throws -> LaunchHistorySnapshot
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
@@ -90,7 +90,7 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         _ = try await reattach()
         try await manager().recoverIfNeeded(game: game)
     }
-    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent> {
         _ = try await reattach()
         return await (try manager()).launch(game: game, installRoot: record.installPath, gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, profile: profile)
     }
@@ -147,7 +147,7 @@ actor PreviewLaunchServices: LaunchServices {
             endedAt: recent.endedAt, freezeStage: stage)
     }
     func reattach() async throws -> [String: LaunchSession] { [:] }
-    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile?) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent> {
         AsyncStream { $0.finish() }
     }
     func observation(_ id: String) async throws -> LaunchObservation? { nil }

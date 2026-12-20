@@ -75,10 +75,11 @@ struct AppModelGamesTests {
         if scenario == "success" {
             #expect(launches.lastRecord?.installed?.tag == "2.0")
             #expect(drain.entered)
+            #expect(launches.lastProfile == .afterUpdate(.primary))
         }
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["background", "locked", "denied", "stale", "cancelled", "revoked"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["background", "locked", "denied", "stale", "cancelled", "revoked", "region", "anotherUpdate", "newRelease"])
     func backgroundUpdateRequiresOneCurrentAuthenticatedPlayAction(scenario: String) async throws {
         let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
         let session = UpdatePlaySession()
@@ -88,6 +89,7 @@ struct AppModelGamesTests {
         fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
         model.debugLaunchRuntimesReady = true
         center.authorization = scenario == "denied" ? .denied : .allowed
+        fake.setStatus(.updateAvailable(from: "1.0", to: "3.0"), for: "zzz")
         await model.start()
         model.setPlayAfterUpdate(true, for: id)
         model.updateGame(id)
@@ -95,6 +97,10 @@ struct AppModelGamesTests {
         var opened = fake.opened.stream.makeAsyncIterator()
         _ = await opened.next()
         session.foreground = scenario == "locked"; session.unlocked = scenario != "locked"
+        if scenario == "region" {
+            model.regionLoadingEnabled = false
+            model.region = .mainlandChina
+        }
         fake.setStatus(.installed(tag: "2.0"), for: id)
         fake.emit(.phase(.completed)); fake.finish()
         await update.value
@@ -109,6 +115,36 @@ struct AppModelGamesTests {
         #expect(alert.kind == .updateFinished && alert.offersPlay)
         #expect(!alert.body.contains("Profile"))
         session.foreground = true; session.unlocked = true
+        if scenario == "newRelease" {
+            model.setGameState(id, GameState(status: .updateAvailable(from: "2.0", to: "3.0")))
+            #expect(model.updatePlay == nil)
+            #expect(model.canOfferPlayAfterUpdate(id))
+            center.onPlay?(id, alert.id)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "anotherUpdate" {
+            #expect(model.canOfferPlayAfterUpdate("zzz"))
+            model.setPlayAfterUpdate(true, for: "zzz")
+            center.onPlay?(id, alert.id)
+            #expect(model.updatePlay?.gameID == "zzz")
+            #expect(model.updatePlay?.phase == .armed)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "region" {
+            #expect(model.region == .mainlandChina)
+            let ready = try #require(model.updatePlay)
+            model.revealUpdatedGame(ready)
+            #expect(model.region == .global)
+            #expect(model.updatePlay == ready && launches.count == 0)
+            model.region = .mainlandChina
+            center.onPlay?(id, alert.id)
+            await model.launchTasks[id]?.value
+            #expect(model.region == .global)
+            #expect(launches.count == 1)
+            return
+        }
         if scenario == "revoked" {
             model.markGameRecordUnread(id)
             #expect(model.updatePlay == nil)
@@ -2389,6 +2425,8 @@ private struct GameAllocationFailureOps: FileOps {
 
 private final class LocationLaunchSpy: LaunchServices, Sendable {
     private let launches = Mutex<[GameRecord]>([])
+    private let selected = Mutex<LaunchProfileChoice?>(nil)
+    var lastProfile: LaunchProfileChoice? { selected.withLock { $0 } }
     private let events: @Sendable () -> [LaunchEvent]
     private let startupError: LauncherError?
     init(startupError: LauncherError? = nil, events: @escaping @Sendable () -> [LaunchEvent] = { [] }) {
@@ -2400,7 +2438,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
         if let startupError { throw startupError }
         return [:]
     }
-    func launch(game: GameDefinition, record: GameRecord, profile: AccountProfile? = nil) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice = .current) async throws -> AsyncStream<LaunchEvent> {
+        selected.withLock { $0 = profile }
         launches.withLock { $0.append(record) }
         let events = events()
         return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }

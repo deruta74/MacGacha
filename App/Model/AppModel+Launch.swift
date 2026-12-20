@@ -318,10 +318,14 @@ import RuntimeManager
                         return
                     }
                 }
+                let choice: LaunchProfileChoice
+                if let request = updateRequest { choice = .afterUpdate(request.profile) }
+                else if let profile { choice = .shortcut(profile) }
+                else { choice = .current }
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)
                 } else {
-                    try await services.launch(game: game, record: record, profile: profile)
+                    try await services.launch(game: game, record: record, profile: choice)
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.

@@ -125,7 +125,11 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func canPlayFromDock(_ id: String) -> Bool {
-        guard visibleGames.contains(where: { $0.id == id }), installedRecordForPlay(id) != nil,
+        visibleGames.contains(where: { $0.id == id }) && canPlayInstalledGame(id)
+    }
+
+    func canPlayInstalledGame(_ id: String) -> Bool {
+        guard installedRecordForPlay(id) != nil,
             (!isStarting || localLaunchReady), launchStartupError == nil,
             prefixResetGame == nil, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
             !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,

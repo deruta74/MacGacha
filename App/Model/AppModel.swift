@@ -536,8 +536,13 @@ final class AppModel {
             if fraction == nil { state.timing?.remaining = nil }
         } else { state.timing = nil }
         games[id] = state
-        if let request = updatePlay, request.gameID == id, request.phase == .armed, state.activity == nil {
-            if case .updateAvailable(_, request.version) = state.status {} else { updatePlay = nil }
+        if let request = updatePlay, request.gameID == id, state.activity == nil {
+            switch (request.phase, state.status) {
+            case (.armed, .updateAvailable(_, request.version)), (.ready, .installed(tag: request.version)), (.updating, _):
+                break
+            default:
+                updatePlay = nil
+            }
         }
     }
     func setGameRecord(_ id: String, _ record: GameRecord?) {

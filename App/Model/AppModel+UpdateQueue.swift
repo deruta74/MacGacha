@@ -280,12 +280,14 @@ import GameLibrary
         let id: String
         let unattended: Bool
         let onCommit: (@MainActor (AppModel) -> Void)?
+        let playRequestID: UUID?
     }
 
     private func requestQueueRemoval(_ id: String, unattended: Bool = false, onCommit: (@MainActor (AppModel) -> Void)? = nil) {
         guard canEditUpdateQueue, updateQueue.entries.contains(where: { $0.id == id }),
             !updateQueuePendingRemovals.contains(id) else { return }
-        let removal = QueueRemoval(id: id, unattended: unattended, onCommit: onCommit)
+        let playID = onCommit != nil && updatePlay?.gameID == id && updatePlay?.phase == .armed ? updatePlay?.id : nil
+        let removal = QueueRemoval(id: id, unattended: unattended, onCommit: onCommit, playRequestID: playID)
         if updateQueueStore == nil {
             finishQueueRemoval(removal, failure: nil)
         } else {
@@ -302,6 +304,7 @@ import GameLibrary
         updateQueuePendingRemovals.remove(id)
         defer { refreshUpdateQueueEnvironment() }
         if let failure {
+            if let playID = removal.playRequestID, updatePlay?.id == playID { updatePlay = nil }
             if removal.unattended { holdQueuedUpdate(id, failure: .operation(failure)) }
             else {
                 if updateQueue.entries.contains(where: { $0.id == id }) { updateQueueRemovalFailures[id] = failure }

@@ -121,6 +121,15 @@ extension AppModel {
                 activity: .working(.staging, fraction: 0.42, bytesPerSecond: 31_000_000,
                     downloaded: 213_800_000, total: 508_949_016)))
         }
+        if name == "update", let model, let game = games.first, defaults.bool(forKey: "MacGachaDebugUpdateReady"),
+            var record = model.gameRecord(game.id) {
+            model.debugLaunchRuntimesReady = true
+            model.setPlayAfterUpdate(true, for: game.id)
+            let build = InstalledBuild(tag: "7.2.0", buildID: "preview", categories: [], voices: [])
+            record.installed = build
+            model.updatePlay?.phase = .ready(build)
+            model.applyLocalGameRecord(record, id: game.id, status: .installed(tag: build.tag))
+        }
         if defaults.bool(forKey: "MacGachaDebugStorage"), let model {
             // Inert sample sizes for screenshots of the Storage panel; cleanup candidates come only from a real inventory.
             let gb: Int64 = 1_000_000_000
