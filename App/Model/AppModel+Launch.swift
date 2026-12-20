@@ -29,6 +29,7 @@ import RuntimeManager
         if GenshinFps.applies(to: id), settings.unlockFPS, !genshinFpsRiskAcknowledged { throw LauncherError.genshinFpsRiskNotAcknowledged }
         try settings.validate(for: id)
         if settings.profileSlot != launchSettings(for: id).profileSlot {
+            setPlayAfterUpdate(false, for: id)
             profileLabels.used.insert(id)
         }
         let revision = UUID(), preferences = launchPreferences
@@ -200,7 +201,12 @@ import RuntimeManager
         return nil
     }
 
-    private func play(_ id: String, retryID: UUID?, profile: AccountProfile? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+    func playUpdatedGame(_ request: UpdatePlayRequest) {
+        play(request.gameID, retryID: nil, updateRequest: request)
+    }
+
+    private func play(_ id: String, retryID: UUID?, profile: AccountProfile? = nil,
+        updateRequest: UpdatePlayRequest? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
         guard installedRecordForPlay(id) != nil else { return }
         guard canBeginGameOrRuntimeOperation() else { return }
         guard !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
@@ -214,6 +220,7 @@ import RuntimeManager
         let sandboxTask = automaticSandbox == nil ? nil : gameTask
         // Reserve before any await, and assume potentially live before spawning.
         // A post-spawn journal write may suspend before the .watch event arrives.
+        updatePlay = nil
         launchSlotOwner = id; liveLaunchGames.insert(id)
         automaticSandboxYieldingToPlay = automaticSandbox?.generation
         sandboxTask?.cancel()
@@ -264,6 +271,15 @@ import RuntimeManager
                     onInstallationChanged?()
                     _ = await self.refreshLaunchSession(id)
                     return
+                }
+                if let request = updateRequest {
+                    // The installed build, profile or console can change during Play preflight.
+                    guard request.matches(record, profile: self.launchSettings(for: id).accountProfile),
+                        self.isUserSessionUnlocked(), self.notificationIsFrontmost(),
+                        !self.updateQueueShuttingDown, self.languageRestart == nil else {
+                        _ = await self.refreshLaunchSession(id)
+                        return
+                    }
                 }
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)

@@ -111,6 +111,16 @@ extension AppModel {
                 model.renameProfile(game.id, .second, name: name)
             }
         }
+        if name == "update", let model, let game = games.first, defaults.bool(forKey: "MacGachaDebugPlayAfterUpdate") {
+            model.setPlayAfterUpdate(true, for: game.id)
+            let token = GameOperationToken(id: game.id, generation: UUID(), kind: .updating,
+                notificationCompletion: .updateFinished, isDownload: true)
+            model.gameOperation = token
+            model.bindPlayAfterUpdate(token, requestID: model.updatePlay?.id)
+            model.setGameState(game.id, GameState(status: .updateAvailable(from: "7.1.0", to: "7.2.0"),
+                activity: .working(.staging, fraction: 0.42, bytesPerSecond: 31_000_000,
+                    downloaded: 213_800_000, total: 508_949_016)))
+        }
         if defaults.bool(forKey: "MacGachaDebugStorage"), let model {
             // Inert sample sizes for screenshots of the Storage panel; cleanup candidates come only from a real inventory.
             let gb: Int64 = 1_000_000_000

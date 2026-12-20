@@ -98,6 +98,7 @@ struct GameFooter: View {
                     }
                     .transition(.opacity)
                 }
+                UpdatePlayControl(game: game)
                 if let held = state.spaceShortage?.heldByMacOS {
                     PurgeableSpaceHint(bytes: held)
                         .foregroundStyle(.white.opacity(0.85))

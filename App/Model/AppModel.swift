@@ -147,6 +147,8 @@ final class AppModel {
     var isGameOperationRunning: Bool { gameOperation != nil }
     private(set) var isRuntimeOperationRunning = false
     @ObservationIgnored let updater: any AppUpdating
+    var updatePlay: UpdatePlayRequest?
+    @ObservationIgnored let isUserSessionUnlocked: @MainActor () -> Bool
     var notificationAuthorization: GameNotificationAuthorization = .notDetermined
     var notificationSelection: GameNotificationSelection?
     var moveCompletion: GameMoveCompletion?
@@ -263,7 +265,10 @@ final class AppModel {
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
-    func setLanguageRestart(_ value: UUID?) { languageRestart = value }
+    func setLanguageRestart(_ value: UUID?) {
+        if value != nil { updatePlay = nil }
+        languageRestart = value
+    }
     @ObservationIgnored var lastGameConsumerOutcome: (token: GameOperationToken, outcome: GameConsumerOutcome)?
     @ObservationIgnored let relaunch: @MainActor ([String]) async throws -> Void
     @ObservationIgnored let terminateAfterLanguageRestart: @MainActor () -> Void
@@ -424,6 +429,7 @@ final class AppModel {
         notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
         notificationHistory: (any GameNotificationHistoryAccess)? = nil,
         notificationIsFrontmost: @escaping @MainActor () -> Bool = { NSApp?.isActive ?? true },
+        isUserSessionUnlocked: @escaping @MainActor () -> Bool = { true },
         notificationReveal: @escaping @MainActor () -> Void = {},
         notificationSettings: @escaping @MainActor () -> Void = {},
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -455,6 +461,7 @@ final class AppModel {
         self.notifications = notifications
         self.notificationHistory = notificationHistory ?? LiveGameNotificationHistory(store: GameNotificationHistory(paths: paths))
         self.notificationIsFrontmost = notificationIsFrontmost
+        self.isUserSessionUnlocked = isUserSessionUnlocked
         self.notificationReveal = notificationReveal
         self.notificationSettings = notificationSettings
         self.eventsServices = eventsServices
@@ -527,14 +534,20 @@ final class AppModel {
             if fraction == nil { state.timing?.remaining = nil }
         } else { state.timing = nil }
         games[id] = state
+        if let request = updatePlay, request.gameID == id, request.phase == .armed, state.activity == nil {
+            if case .updateAvailable(_, request.version) = state.status {} else { updatePlay = nil }
+        }
     }
     func setGameRecord(_ id: String, _ record: GameRecord?) {
         gameRecords[id] = record
+        if let request = updatePlay, request.gameID == id, request.isReady,
+            !request.matches(record, profile: launchSettings(for: id).accountProfile) { updatePlay = nil }
         localGameRecordsRead.insert(id)
         reconcileMoveSuggestion(id, record: record)
         if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
     }
     func markGameRecordUnread(_ id: String) {
+        setPlayAfterUpdate(false, for: id)
         if localGameRecordsRead.remove(id) != nil { gameRevisions[id] = UUID() }
         if var state = games[id] {
             state.status = .unknown
@@ -608,6 +621,7 @@ final class AppModel {
             rosettaProbe: SystemRosettaProbe(), displayProbe: SystemDisplayProbe(),
             displayNames: { ScreenDisplayNames.current() }, launchServices: launch, wishHistoryExporter: WishHistoryExporter(log: log),
             notifications: SystemGameNotificationCenter(), notificationIsFrontmost: { NSApp.isActive },
+            isUserSessionUnlocked: { AppModel.consoleIsUnlocked() },
             notificationReveal: { SystemGameNotificationCenter.revealLauncher() },
             notificationSettings: { SystemGameNotificationCenter.openSettings() }, updater: SparkleUpdaterService(), relaunch: { arguments in
                 let configuration = NSWorkspace.OpenConfiguration()
