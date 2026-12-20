@@ -7,6 +7,7 @@ body:
       value: |
         Thanks for taking the time to report this. You can write in any language, 中文 too.
         A one-line report usually can't be fixed, so please fill in every field you can.
+        You're welcome to use AI to help write the report. Make sure it describes what you actually did and what actually happened on your Mac.
   - type: input
     id: mac
     attributes:

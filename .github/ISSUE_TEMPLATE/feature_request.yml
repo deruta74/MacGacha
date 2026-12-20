@@ -4,7 +4,9 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: You can write in any language, 中文 too.
+      value: |
+        You can write in any language, 中文 too.
+        You're welcome to use AI to help write the request. Make sure it describes what you actually want to do.
   - type: textarea
     id: problem
     attributes:
