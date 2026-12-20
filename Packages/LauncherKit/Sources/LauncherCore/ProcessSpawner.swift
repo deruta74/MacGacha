@@ -3,17 +3,22 @@
 import Darwin
 import Foundation
 
-/// Child output is either a private regular log file or direct /dev/null descriptors.
+/// Child output goes to a file, a bounded session receiver or /dev/null.
 public enum ProcessOutput: Sendable {
     case file(URL)
-    case ownedFile(ProcessOutputFile)
+    case session(ProcessOutputStream)
     case discard
 }
 
-/// An opaque, retained inode. Only contained exclusive creation can supply it.
-public struct ProcessOutputFile: Sendable {
-    package let file: ContainedFileSystem.OwnedRegularFile
-    package init(file: ContainedFileSystem.OwnedRegularFile) { self.file = file }
+/// Only the write side of a bounded session stream crosses the spawn boundary.
+public struct ProcessOutputStream: Sendable {
+    private let handle: FileHandle
+    package init(handle: FileHandle) { self.handle = handle }
+    fileprivate func duplicate() throws -> Int32 {
+        let fd = fcntl(handle.fileDescriptor, F_DUPFD_CLOEXEC, 3)
+        guard fd >= 0 else { throw LauncherError.io("Cannot duplicate session output") }
+        return fd
+    }
 }
 
 /// Synchronous file/process I/O: async callers must use BlockingIO.run.
@@ -52,7 +57,7 @@ public struct SystemProcessSpawner: ProcessSpawner {
 
         let log: Int32? = switch output {
         case .file(let url): try openProcessLog(url)
-        case .ownedFile(let owned): try owned.file.duplicateForSpawning()
+        case .session(let stream): try stream.duplicate()
         case .discard: nil
         }
         defer { if let log { close(log) } }
