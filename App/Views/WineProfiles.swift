@@ -50,9 +50,9 @@ struct WineProfileMenu: View {
                 items
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "square.stack")
+                    Image(systemName: "square.stack").accessibilityHidden(true)
                     Text(verbatim: title).lineLimit(1).truncationMode(.tail)
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
                 }
                 .font(.callout)
                 .padding(.horizontal, 12)
