@@ -709,7 +709,7 @@ final class AppModel {
             // the catalog cannot change. Follow once it has completed.
             Task { [weak self] in
                 await self?.catalogRefreshTask?.value
-                await self?.followRecommendedRuntimeHelpers()
+                await self?.followRecommendedRuntimeVersions()
             }
             scheduleDependencyAutoUpdates()
         }

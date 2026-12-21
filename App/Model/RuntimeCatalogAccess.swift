@@ -11,12 +11,12 @@ protocol RuntimeCatalogAccess: Sendable {
     func persistSelection() async throws -> RuntimeCatalogSnapshot
     func refresh(force: Bool) async throws -> RuntimeCatalogSnapshot
     func activate(_ selections: RuntimeCatalogSelections) async throws -> RuntimeCatalogSnapshot
-    /// Moves unpinned helper preferences with no installed copy to the recommendation.
-    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot
+    /// Moves unpinned choices with no installed copy to the recommendation.
+    func followRecommendedVersions() async throws -> RuntimeCatalogSnapshot
 }
 
 extension RuntimeCatalogAccess {
-    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot { try await snapshot() }
+    func followRecommendedVersions() async throws -> RuntimeCatalogSnapshot { try await snapshot() }
 }
 
 actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
@@ -133,17 +133,21 @@ actor LiveRuntimeCatalogAccess: RuntimeCatalogAccess {
             unavailableOptionalHelpers: unavailableOptionalHelpers)
     }
     /// The caller holds the catalog mutation reservation, so no setup can be
-    /// installing the helper this pass treats as absent. A busy store skips it.
-    func followRecommendedHelpers() async throws -> RuntimeCatalogSnapshot {
+    /// installing the version this pass treats as absent. A busy store skips it.
+    func followRecommendedVersions() async throws -> RuntimeCatalogSnapshot {
         let service = try await service(), current = try await service.snapshot()
-        let scan: RuntimeScan
-        do { scan = try await services.scan() }
+        let scan: RuntimeScan, bundles: [String: InstalledRuntimeBundle]
+        do {
+            scan = try await services.scan()
+            bundles = try await services.scanBundles(current.catalog.manifest)
+        }
         catch {
             if error is CancellationError || (error as? LauncherError) == .cancelled { throw error }
             return current
         }
         try Task.checkCancellation()
-        return try await service.followRecommendedHelpers(installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
+        return try await service.followRecommendedVersions(installedBundleIDs: Set(bundles.keys.compactMap { try? SafeIdentifier($0) }),
+            installedComponentIDs: Self.componentIDs(scan, manifest: current.catalog.manifest))
     }
     private static func componentIDs(_ scan: RuntimeScan, manifest: RuntimeManifest) -> Set<SafeIdentifier> {
         Set(manifest.components.filter { component in

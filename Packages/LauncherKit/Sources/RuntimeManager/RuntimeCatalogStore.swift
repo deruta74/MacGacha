@@ -128,7 +128,7 @@ public actor RuntimeCatalogService {
 
     /// Validation/refresh only. Existing choices, including unpinned choices,
     /// remain active until an explicit successful installation or rollback.
-    /// `followRecommendedHelpers` separately moves helper preferences with no installed copy.
+    /// `followRecommendedVersions` separately moves choices with no installed copy.
     @discardableResult public func accept(metadata: Data, signature: Data? = nil) async throws -> RuntimeCatalogSnapshot {
         guard metadata.count <= RuntimeCatalog.metadataLimit else { throw catalogError("Metadata exceeds size limit") }
         try signatureVerifier?.verify(body: metadata, signature: signature)
@@ -157,13 +157,14 @@ public actor RuntimeCatalogService {
         return try await publish(next, proof: signature.map { RuntimeSignedCatalog(body: metadata, signature: $0) })
     }
 
-    /// Moves absent, unpinned helper preferences to the catalog recommendation.
-    /// The caller scans installed components just before calling.
-    @discardableResult public func followRecommendedHelpers(installedComponentIDs: Set<SafeIdentifier>) async throws -> RuntimeCatalogSnapshot {
+    /// Moves absent, unpinned choices to the catalog recommendation.
+    /// The caller scans installed versions just before calling.
+    @discardableResult public func followRecommendedVersions(installedBundleIDs: Set<SafeIdentifier>,
+        installedComponentIDs: Set<SafeIdentifier>) async throws -> RuntimeCatalogSnapshot {
         await acquire(); defer { release() }
         try Task.checkCancellation()
         let previous = try await loaded()
-        guard let next = previous.followingRecommendedHelpers(installedComponentIDs: installedComponentIDs) else { return previous }
+        guard let next = previous.followingRecommendedVersions(installedBundleIDs: installedBundleIDs, installedComponentIDs: installedComponentIDs) else { return previous }
         return try await publish(next)
     }
 

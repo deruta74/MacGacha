@@ -37,7 +37,7 @@ struct RuntimeInstallContext: Sendable {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             applyRuntimeCatalog(result)
             try await scanAndApply()
-            await followRecommendedRuntimeHelpers(withinRefresh: true)
+            await followRecommendedRuntimeVersions(withinRefresh: true)
         } catch {
             guard catalogSelectionGeneration == selectionGeneration else { return }
             // A rename may have published before an fsync error. Re-read the
@@ -46,19 +46,20 @@ struct RuntimeInstallContext: Sendable {
             if force && !Task.isCancelled { show(error) }
         }
     }
-    /// A helper preference with no installed copy follows the catalog
-    /// recommendation, so a first install takes the current revision. The
+    /// A choice with no installed copy follows the catalog recommendation,
+    /// so a first install takes the current version. The
     /// catalog reservation keeps setup from installing the old one meanwhile.
-    func followRecommendedRuntimeHelpers(withinRefresh: Bool = false) async {
+    func followRecommendedRuntimeVersions(withinRefresh: Bool = false) async {
         // A concurrent refresh could apply its older result over this one.
         guard let catalogAccess, let current = runtimeCatalog, canChangeRuntimeCatalog,
             withinRefresh || !runtimeCatalogRefreshing else { return }
         let installedIDs = Set(installed.compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
-        guard current.followingRecommendedHelpers(installedComponentIDs: installedIDs) != nil else { return }
-        let id = "follow-recommended-helpers"
+        guard current.followingRecommendedVersions(installedBundleIDs: Set(installedBundles.keys.compactMap { try? SafeIdentifier($0) }),
+            installedComponentIDs: installedIDs) != nil else { return }
+        let id = "follow-recommended-versions"
         runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()
         defer { if runtimeCatalogMutationID == id { runtimeCatalogMutationID = nil } }
-        do { applyRuntimeCatalog(try await catalogAccess.followRecommendedHelpers()) }
+        do { applyRuntimeCatalog(try await catalogAccess.followRecommendedVersions()) }
         catch {
             if let publication = error as? RuntimeCatalogPublicationFailure, let actual = publication.persistedSnapshot {
                 applyRuntimeCatalog(actual)

@@ -9,6 +9,21 @@ import Synchronization
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct RuntimeCatalogBundleUpgradeTests {
+    @Test func aFirstInstallTakesTheRecommendedVersionWithoutPinningIt() async throws {
+        let f = try await BundleUpgradeFixture.make()
+        #expect(f.model.runtimeIsSelected(f.old))
+        f.services.state.withLock { $0.bundles = [:] }
+        await f.model.refreshRuntimeCatalog(force: true)
+        #expect(f.model.runtimeIsSelected(f.new))
+        #expect(!f.model.runtimeIsPinned(f.new))
+        var events = f.services.installEvents.stream.makeAsyncIterator()
+        f.model.useRuntimeVersion(f.new, pinned: f.model.runtimeIsPinned(f.new))
+        #expect(await events.next() == f.new)
+        try f.publish(f.new); f.services.emit(.phase(.completed))
+        try await waitForCatalogModel { f.model.runtimeCatalogMutationID == nil }
+        #expect(f.model.runtimeIsSelected(f.new) && !f.model.runtimeIsPinned(f.new))
+    }
+
     @Test func aVersionForNewerAppsLeavesTheWorkingOneAndSaysSo() async throws {
         let f = try await BundleUpgradeFixture.make()
         #expect(!f.model.dependencyNeedsAppUpdate("bundle-d3dmetal"))
