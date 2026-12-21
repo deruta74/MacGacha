@@ -192,7 +192,10 @@ public struct GameMover: Sendable {
     private func requireNoRecovery(_ id: String, record: GameRecord, source: ContainedFileSystem) throws {
         let app = try ContainedFileSystem(root: paths.root)
         let parent = try ContainedFileSystem(root: record.installPath.deletingLastPathComponent())
-        for (fs, name) in [(app, "Games/\(id)/recovery"), (parent, ".macgacha-recovery/\(id)"),
+        guard try holdsNoRecoveredFiles(SafeRelativePath("Games/\(id)/recovery"), in: app) else {
+            throw LauncherError.busy("Game recovery is required")
+        }
+        for (fs, name) in [(parent, ".macgacha-recovery/\(id)"),
             (source, ".macgacha-recovery"), (source, ".macgacha-state.json")] {
             guard try fs.itemType(at: SafeRelativePath(name), allowingLeafSymlink: true) == nil else {
                 throw LauncherError.busy("Game recovery is required")
@@ -214,6 +217,21 @@ public struct GameMover: Sendable {
         }
         guard try CompletionReceipt.unacknowledged(fs: source).isEmpty else {
             throw LauncherError.busy("Game completion recovery is required")
+        }
+    }
+
+    /// Every finished session leaves this folder behind, empty or with notes that list nothing.
+    /// Preserved copies, unreadable notes and anything unexpected still block a move.
+    private func holdsNoRecoveredFiles(_ folder: SafeRelativePath, in fs: ContainedFileSystem) throws -> Bool {
+        guard let type = try fs.itemType(at: folder, allowingLeafSymlink: true) else { return true }
+        guard type == .directory else { return false }
+        struct Note: Decodable { let entries: [Item]; let intents: [Item]? }
+        struct Item: Decodable {}
+        return try fs.contentsOfDirectory(at: folder).allSatisfy { path in
+            guard path.components.last?.hasSuffix(".json") == true,
+                try fs.itemType(at: path, allowingLeafSymlink: true) == .regularFile,
+                let note = try? JSONDecoder().decode(Note.self, from: fs.readFile(at: path, maxBytes: 1 << 20)) else { return false }
+            return note.entries.isEmpty && note.intents?.isEmpty != false
         }
     }
 

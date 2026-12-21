@@ -397,6 +397,31 @@ import TestSupport
         #expect(try await f.store.readState("move-journal.json", for: f.game.id, maxBytes: 65536) == nil)
     }
 
+    @Test(arguments: ["empty", "emptyNote", "copy", "entry", "intent", "unreadable", "link"])
+    func onlyRecoveredFilesFromEarlierSessionsBlockAMove(content: String) async throws {
+        let temp = try TempDir(), f = try MoveFixture(root: temp.url)
+        try await f.save()
+        let fs = try ContainedFileSystem(root: f.paths.root), folder = "Games/\(f.game.id)/recovery"
+        try fs.createDirectory(at: SafeRelativePath(folder))
+        let note = try SafeRelativePath("\(folder)/\(UUID().uuidString).json")
+        switch content {
+        case "empty": break
+        case "emptyNote": try fs.writeAtomically(Data(#"{"entries":[],"intents":[]}"#.utf8), to: note)
+        case "copy": try fs.writeAtomically(Data("saved".utf8), to: SafeRelativePath("\(folder)/session/game.bin"))
+        case "entry": try fs.writeAtomically(Data(#"{"entries":[{}]}"#.utf8), to: note)
+        case "intent": try fs.writeAtomically(Data(#"{"entries":[],"intents":[{}]}"#.utf8), to: note)
+        case "unreadable": try fs.writeAtomically(Data("{".utf8), to: note)
+        default: try FileManager.default.createSymbolicLink(at: note.resolved(against: f.paths.root), withDestinationURL: f.source)
+        }
+        if content.hasPrefix("empty") {
+            try await f.mover(crossVolume: true).move(f.game, to: f.destination)
+            #expect(try await f.store.load(f.game.id)?.installPath == f.final)
+        } else {
+            await #expect(throws: LauncherError.self) { try await f.mover(crossVolume: true).move(f.game, to: f.destination) }
+            #expect(try await f.store.load(f.game.id)?.installPath == f.source)
+        }
+    }
+
     @Test(arguments: ["exists", "nested", "escape", "chain", "recovery", "notice", "plan", "launch"])
     func refusesUnsafeOrBusyMoves(reason: String) async throws {
         let temp = try TempDir(), f = try MoveFixture(root: temp.url)
