@@ -89,6 +89,9 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
     bundles = indexed(manifest["bundles"], "id")
     for identity, bundle in bundles.items():
         require(identity.startswith(bundle["backend"] + "-"), "Bundle ID must start with its backend")
+    # The app installs into case-insensitive folders and rejects the whole catalog on a collision.
+    require(len({(c["kind"], c["version"].lower()) for c in components.values()}) == len(components)
+            and len({i.lower() for i in bundles}) == len(bundles), "Identities differ only by case")
     require(len(components) <= 256 and len(bundles) <= 64, "Catalog count exceeds limit")
     bindings = indexed(catalog["bundleBindings"], "bundleID")
     helpers = indexed(catalog["helperBindings"], "componentID")
@@ -204,14 +207,14 @@ def verify_patch_helper(patch, opener):
         require(response.status == 200, "Patch request failed")
         data = response.read(min(patch["size"], 64 << 20) + 1)
     require(len(data) == patch["size"] and hashlib.sha256(data).hexdigest() == patch["sha256"]["hex"], "Patch digest or size mismatch")
-    name = "prepare-d3dmetal-runtime"
     if patch["archive"] == "zip":
-        with zipfile.ZipFile(io.BytesIO(data)) as archive: helper = archive.read(name)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()}
     else:
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            member = next((m for m in archive.getmembers() if m.name.removeprefix("./") == name and m.isfile()), None)
-            require(member is not None, "Patch archive has no helper")
-            helper = archive.extractfile(member).read()
+            files = {m.name.removeprefix("./"): archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
+    helper = files.get("prepare-d3dmetal-runtime")
+    require(helper is not None and files.get("libD3DMetalSidecar.dylib"), "Patch archive is incomplete")
     require(hashlib.sha256(helper).hexdigest() == patch["helperSha256"]["hex"], "Patch helper digest mismatch")
 
 def verify_assets(catalog, baseline, previous):

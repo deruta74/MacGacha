@@ -173,6 +173,41 @@ import TestSupport
         #expect(snapshot.catalog.needsAppUpdate.bundles == [.d3dmetal])
     }
 
+    @Test func aFailedFirstWriteKeepsTheProofForTheRetry() async throws {
+        let temp = try TempDir(), f = try WireCatalog(), key = Curve25519.Signing.PrivateKey(), root = temp.url
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let body = try Data(contentsOf: WireCatalog.published), pinned = try SafeIdentifier("dxmt-wine11.22mg1.2-dxmt0.80")
+        let old = RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(root: root, path: RuntimeCatalogStore.legacyPath), signatureVerifier: verifier)
+        _ = try await old.accept(metadata: body, signature: key.signature(for: body))
+        _ = try await old.selectBundle(id: pinned, pinned: true, installedBundleIDs: [pinned])
+        // A read-only folder makes the write fail before publication.
+        let target = root.appendingPathComponent("runtime-catalog-state-v2.json")
+        let service = RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(root: root), signatureVerifier: verifier)
+        #expect(try await service.snapshot().selections.bundles[.dxmt]?.id == pinned)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        await #expect(throws: RuntimeCatalogPublicationFailure.self) { try await service.persistSelection() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        _ = try await service.persistSelection()
+        #expect(FileManager.default.fileExists(atPath: target.path))
+        let reopened = RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(root: root), signatureVerifier: verifier)
+        #expect(try await reopened.snapshot().selections.bundles[.dxmt] == .init(id: pinned, pinned: true))
+    }
+
+    @Test func aFamilyAddedByThisAppStartsWithItsOwnVersion() throws {
+        let f = try WireCatalog()
+        var manifest = f.object["manifest"] as! [String: Any]
+        manifest["components"] = f.entries("components").filter { $0["kind"] as? String != "genshinFps" }
+        f.object["manifest"] = manifest
+        f.object["clientContract"] = RuntimeCatalog.clientContract
+        f.object["helperBindings"] = (f.object["helperBindings"] as! [[String: Any]]).filter { !($0["componentID"] as! String).hasPrefix("genshin") }
+        var recommended = f.object["recommendedHelpers"] as! [String: Any]
+        recommended["genshinFps"] = nil; f.object["recommendedHelpers"] = recommended
+        let catalog = try f.read()
+        let snapshot = try f.contract.restoring(RuntimeCatalogStoredState(catalog: catalog, selections: f.recommended(catalog), signedMetadata: nil))
+        #expect(snapshot.selections.helpers[.genshinFps]?.id == f.contract.baseline.recommendedHelpers[.genshinFps])
+        #expect(snapshot.catalog.recommendedBundles == catalog.recommendedBundles)
+    }
+
     @Test func aVersionTheAppShipsCanBePublishedLaterWithAnotherProfile() async throws {
         let f = try WireCatalog()
         let old = try #require(f.baseline.bundles.first { $0.backend == .dxmt })

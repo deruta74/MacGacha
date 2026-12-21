@@ -260,11 +260,14 @@ class CatalogPublicationTests(unittest.TestCase):
             module.verify_assets(candidate, self.catalog["manifest"], None)
 
     def test_patch_helper_digest_must_match_the_archive(self):
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-            info = tarfile.TarInfo("prepare-d3dmetal-runtime"); info.size = 6
-            archive.addfile(info, io.BytesIO(b"helper"))
-        data = buffer.getvalue()
+        def packed(*names):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                for name in names:
+                    info = tarfile.TarInfo(name); info.size = 6
+                    archive.addfile(info, io.BytesIO(b"helper"))
+            return buffer.getvalue()
+        data = packed("prepare-d3dmetal-runtime", "libD3DMetalSidecar.dylib")
         digest = lambda value: {"algorithm": "sha256", "hex": hashlib.sha256(value).hexdigest()}
         class Response(io.BytesIO):
             status = 200
@@ -274,6 +277,16 @@ class CatalogPublicationTests(unittest.TestCase):
         module.verify_patch_helper(entry, Opener())
         for change in [{"helperSha256": digest(b"earlier")}, {"sha256": digest(b"x")}, {"size": len(data) - 1}]:
             with self.assertRaises(ValueError): module.verify_patch_helper({**entry, **change}, Opener())
+        data = packed("prepare-d3dmetal-runtime")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            module.verify_patch_helper({**entry, "size": len(data), "sha256": digest(data)}, Opener())
+
+    def test_identities_cannot_differ_only_by_case(self):
+        catalog = copy.deepcopy(self.catalog)
+        component = copy.deepcopy(next(c for c in catalog["manifest"]["components"] if c["id"] == "wine-11.22-macgacha-1.4"))
+        component["version"] = component["version"].upper(); component["id"] = "wine-" + component["version"]
+        catalog["manifest"]["components"].append(component)
+        with self.assertRaisesRegex(ValueError, "only by case"): module.validate(catalog, self.baseline)
 
     def tolerant(self):
         catalog = copy.deepcopy(self.catalog)

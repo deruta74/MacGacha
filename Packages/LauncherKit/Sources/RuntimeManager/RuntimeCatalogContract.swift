@@ -115,7 +115,10 @@ struct RuntimeCatalogContract: Sendable {
     func restoring(_ state: RuntimeCatalogStoredState) throws -> RuntimeCatalogSnapshot {
         guard let stored = state.catalog else { throw catalogError("Stored catalog is unreadable") }
         let tolerant = stored.clientContract == RuntimeCatalog.tolerantContract
-        try validate(stored)
+        // An earlier catalog can predate a family this app added. It starts with the app's own version.
+        let bundleChoices = stored.recommendedBundles.merging(baseline.recommendedBundles) { published, _ in published }
+        let helperChoices = stored.recommendedHelpers.merging(baseline.recommendedHelpers) { published, _ in published }
+        if bundleChoices.count == stored.recommendedBundles.count, helperChoices.count == stored.recommendedHelpers.count { try validate(stored) }
         let components = try merge(stored.manifest.components, baseline.manifest.components, id: { $0.id })
         let bundles = try merge(stored.manifest.bundles, baseline.manifest.bundles, id: { $0.id })
         // A later app can bundle an already-known remote release. bundled()
@@ -134,11 +137,13 @@ struct RuntimeCatalogContract: Sendable {
         }
         var catalog = RuntimeCatalog(revision: stored.revision, clientContract: stored.clientContract,
             manifest: try RuntimeManifest(components: components, bundles: bundles), bundleBindings: bindings,
-            helperBindings: helpers, recommendedBundles: stored.recommendedBundles,
-            recommendedHelpers: stored.recommendedHelpers)
+            helperBindings: helpers, recommendedBundles: bundleChoices, recommendedHelpers: helperChoices)
         catalog.needsAppUpdate = stored.needsAppUpdate
         try validate(catalog)
-        let selections = tolerant ? repairing(state.selections, in: catalog) : state.selections
+        var selections = state.selections
+        for (backend, id) in catalog.recommendedBundles where selections.bundles[backend] == nil { selections.bundles[backend] = .init(id: id) }
+        for (kind, id) in catalog.recommendedHelpers where selections.helpers[kind] == nil { selections.helpers[kind] = .init(id: id) }
+        if tolerant { selections = repairing(selections, in: catalog) }
         return try RuntimeCatalogSnapshot(catalog: catalog, selections: selections, contract: self)
     }
 

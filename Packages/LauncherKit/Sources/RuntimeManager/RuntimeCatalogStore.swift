@@ -299,13 +299,15 @@ public actor RuntimeCatalogService {
         let contract = self.contract
         let verifier = signatureVerifier
         let fallback = recoveryFallback
+        // The fallback can hold versions only its signed catalog describes.
+        let fallbackProof = signedMetadata
         let worker = Task.detached {
             try await BlockingIO.run {
                 if let state = try store.load() { return (try Self.restore(state, contract: contract, verifier: verifier), true, state.signedMetadata) }
                 // A first write that failed before publication may still have
                 // no state file; only that previously observed absence permits
                 // keeping its bundled initial snapshot.
-                if let fallback { return (fallback, false, nil as RuntimeSignedCatalog?) }
+                if let fallback { return (fallback, false, fallbackProof) }
                 throw catalogError("Published state is unavailable")
             }
         }
