@@ -37,6 +37,7 @@ public actor LaunchManager {
     private let displayProbe: any DisplayProbe
     private let keepsFileIdentity: @Sendable (URL) throws -> Bool
     private let operatingSystemVersion: OperatingSystemVersion
+    private let environment: LaunchEnvironment?
     private let proxyFactory: ProxyFactory
     private let inspectHostsFile: @Sendable (GameFamily) async -> HostsFileRedirects?
     private let baseEnvironment: [String: String]
@@ -50,7 +51,8 @@ public actor LaunchManager {
     private var reservedGame: String?
     private var recovering = false
     private var guardRecoveries: Set<String> = []
-    private var retries: [UUID: (game: String, configuration: LaunchConfiguration)] = [:]
+    private var freezeWrites: [String: Task<Void, any Error>] = [:]
+    private var retries: [UUID: (game: String, baseline: SuccessfulLaunch)] = [:]
     private var supervision: [String: Task<Void, Never>] = [:]
 
     private final class Context {
@@ -102,7 +104,9 @@ public actor LaunchManager {
         preparation: any LaunchPreparing, spawner: any ProcessSpawner, inspector: any ProcessInspector,
         runner: any ProcessRunner, clock: any Clock<Duration>, log: EventLog? = nil, displayProbe: any DisplayProbe = SystemDisplayProbe(), gameMode: (any GameModeProviding)? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        environment: LaunchEnvironment? = nil) {
+        self.environment = environment
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = Self.currentPlayTimeInstant
@@ -136,7 +140,9 @@ public actor LaunchManager {
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         now: @escaping @Sendable () -> Date = Date.init,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        environment: LaunchEnvironment? = nil) {
+        self.environment = environment
         self.keepsFileIdentity = keepsFileIdentity
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
@@ -189,19 +195,71 @@ public actor LaunchManager {
         return (boot, Double(instant.tv_sec) + Double(instant.tv_nsec) / 1e9)
     }
 
-    public func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil) -> AsyncStream<LaunchEvent> {
-        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil)
+    public func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil,
+        profile: LaunchProfileChoice = .current) -> AsyncStream<LaunchEvent> {
+        launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: nil, profile: profile)
     }
 
     public func retryLastSuccessful(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String? = nil, retryID: UUID) throws -> AsyncStream<LaunchEvent> {
         guard let retry = retries.removeValue(forKey: retryID), retry.game == game.id,
-            retry.configuration.gameBuild == gameBuild, retry.configuration.gameBuildID == gameBuildID else { throw LaunchConfigurationError.previousUnavailable }
-        return launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: retry.configuration)
+            retry.baseline.configuration.gameBuild == gameBuild, retry.baseline.configuration.gameBuildID == gameBuildID else { throw LaunchConfigurationError.previousUnavailable }
+        return launch(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: retry.baseline, profile: .current)
     }
 
     public func successfulLaunches() async throws -> [String: SuccessfulLaunch] {
         let paths = paths
         return try await BlockingIO.run { try LaunchHistoryStore(paths: paths).load() }
+    }
+
+    public func launchHistory() async throws -> LaunchHistorySnapshot {
+        let paths = paths
+        var history = try await BlockingIO.run { try LaunchHistoryStore(paths: paths).snapshot() }
+        // Never present an unfinalized marker as live without the exact owner.
+        for (game, recent) in history.recent where recent.endedAt == nil {
+            if contexts[game]?.session.sessionID != recent.sessionID { history.recent[game] = nil }
+        }
+        for (game, context) in contexts where !context.hasEnded {
+            let session = context.session
+            guard session.reachedRunning == true, let configuration = session.configuration else {
+                history.recent[game] = nil
+                continue
+            }
+            let last = history.recent[game]
+            history.recent[game] = RecentLaunch(sessionID: session.sessionID, configuration: configuration,
+                endedAt: nil, freezeStage: last?.sessionID == session.sessionID ? last?.freezeStage : nil)
+        }
+        return history
+    }
+
+    public func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
+        guard GameDefinition.find(game) != nil else { throw LauncherError.busy("Unknown launch edition") }
+        let context = contexts[game]
+        if let context {
+            guard context.session.sessionID == sessionID, context.session.reachedRunning == true else {
+                throw LauncherError.busy("Launch session changed")
+            }
+        } else if reservedGame == game || unresolvedStartup.contains(game) {
+            throw LauncherError.busy("Launch session unavailable")
+        }
+        let paths = paths, owner = context?.lock, live = context?.session.configuration
+        let earlier = freezeWrites[game]
+        let write = Task {
+            _ = await earlier?.result
+            try await BlockingIO.run {
+                let lock = try owner ?? SessionLock.acquire(paths: paths, game: game)
+                defer { withExtendedLifetime(lock) {} }
+                if owner == nil, try LaunchJournal(paths: paths).read(game: game) != nil {
+                    throw LauncherError.busy("Launch recovery is required")
+                }
+                try LaunchHistoryStore(paths: paths).markFreeze(game: game, sessionID: sessionID, stage: stage, live: live)
+                // After the report: verified end writes its proof first and checks for a report second.
+                try RuntimeAutomaticUpdateStore(paths: paths).revokeQualification(sessionID: sessionID)
+            }
+        }
+        freezeWrites[game] = write
+        defer { if freezeWrites[game] == write { freezeWrites[game] = nil } }
+        try await write.value
+        retries = retries.filter { $0.value.game != game || $0.value.baseline.sessionID != sessionID }
     }
 
     /// Also serves failures before the app reaches the core launch boundary.
@@ -216,12 +274,12 @@ public actor LaunchManager {
             (try? await runtimes.selection(for: previous.configuration)) != nil {
             let id = UUID(); retryID = id
             retries = retries.filter { $0.value.game != game }
-            retries[id] = (game, previous.configuration)
+            retries[id] = (game, previous)
         }
         return LaunchDiagnosis(reason: reason, previous: previous, attempted: attempted, retryID: retryID)
     }
 
-    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?) -> AsyncStream<LaunchEvent> {
+    private func launch(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: SuccessfulLaunch?, profile: LaunchProfileChoice) -> AsyncStream<LaunchEvent> {
         let pair = AsyncStream<LaunchEvent>.makeStream()
         // Reserve synchronously, before an actor reentrancy point or any I/O.
         if let busy = reservedGame ?? contexts.keys.sorted().first ?? supervision.keys.sorted().first ?? unresolvedStartup.sorted().first {
@@ -241,7 +299,7 @@ public actor LaunchManager {
         retries = retries.filter { $0.value.game != game.id }
         reservedGame = game.id
         // This owner task is deliberately unrelated to stream termination.
-        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous, events: pair.continuation) }
+        supervision[game.id] = Task { await self.start(game: game, installRoot: installRoot, gameBuild: gameBuild, gameBuildID: gameBuildID, previous: previous, profile: profile, events: pair.continuation) }
         return pair.stream
     }
 
@@ -281,8 +339,11 @@ public actor LaunchManager {
         note(context, "game window ready")
     }
 
-    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous: LaunchConfiguration?, events: AsyncStream<LaunchEvent>.Continuation) async {
+    private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous baseline: SuccessfulLaunch?, profile requestedProfile: LaunchProfileChoice, events: AsyncStream<LaunchEvent>.Continuation) async {
+        let previous = baseline?.configuration
         defer { finishedSupervision(game: game.id) }
+        // A report briefly holds the session lock. Wait for it instead of failing as busy.
+        _ = await freezeWrites[game.id]?.result
         var stage = LaunchStage.preflight
         var attempted: LaunchConfiguration?
         var hostsFileRedirects: HostsFileRedirects?
@@ -292,17 +353,26 @@ public actor LaunchManager {
             events.yield(.stage(stage))
             guard let recipe else { throw LauncherError.io("Unknown launch game") }
             let paths = paths, journalFileOps = journalFileOps
-            let (settings, globalSettings, riskRefused) = try await BlockingIO.run {
+            let input = try await BlockingIO.run { () throws -> (LaunchSettings, GlobalLaunchSettings, Bool)? in
                 let saved = try LaunchSettingsStore(paths: paths).load(game.id)
                 var settings = previous?.settings ?? saved
-                // Retrying a graphics configuration must never switch accounts.
-                settings.profileSlot = saved.profileSlot
+                let selected = try saved.requireProfile()
+                // Another launcher may have changed the selection during the download.
+                switch requestedProfile {
+                case .afterUpdate(let expected) where expected != selected: return nil
+                case .shortcut(let slot): settings.profileSlot = slot.rawValue
+                case .current, .afterUpdate: settings.profileSlot = selected.rawValue
+                }
                 var global = try GlobalLaunchSettingsStore(paths: paths).load()
                 if let mode = previous?.gameModeEnabled { global.gameModeEnabled = mode }
                 let refused = GenshinFps.applies(to: game.id) && settings.unlockFPS && !global.genshinFpsRiskAcknowledged
                 // Hand-edited or imported settings cannot bypass the one-time warning.
                 if refused { settings.unlockFPS = false }
                 return (settings, global, refused)
+            }
+            guard let (settings, globalSettings, riskRefused) = input else {
+                events.finish()
+                return
             }
             let profile = try settings.requireProfile()
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
@@ -339,7 +409,7 @@ public actor LaunchManager {
             }
             let requiredComponents = LaunchResolver.requiredComponents(recipe: recipe, settings: settings, runtimeBundleID: selection.runtimeProfileID,
                 operatingSystemVersion: operatingSystemVersion)
-            attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection, recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents)
+            attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection, recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents, environment: environment)
             guard !selection.componentIDs.isEmpty else { throw LauncherError.io("The runtime bundle has no pinnable components") }
             let compatibilityIDs = try requiredComponents.map { kind in
                 guard let id = selection.compatibilityComponentIDs[kind] else { throw LauncherError.io("Required compatibility component has no pin identity") }
@@ -370,6 +440,10 @@ public actor LaunchManager {
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
                 let lock = try SessionLock.acquire(paths: paths, game: game.id)
+                // A late freeze report can withdraw a baseline after diagnosis.
+                if let baseline, try LaunchHistoryStore(paths: paths).load()[game.id] != baseline {
+                    throw LaunchConfigurationError.previousUnavailable
+                }
                 let pin = try RuntimePin.pin(paths: paths, componentIDs: ids)
                 return (lock, pin)
             }
@@ -421,7 +495,7 @@ public actor LaunchManager {
                 bootSessionUUID: bootSessionUUID, sessionStartTime: sessionStartTime)
             attempted = LaunchConfiguration(gameBuild: gameBuild, gameBuildID: gameBuildID, selection: selection,
                 recipeVersion: recipe.recipeVersion, settings: settings, requiredComponents: requiredComponents,
-                gameModeEnabled: globalSettings.gameModeEnabled && helper != nil)
+                gameModeEnabled: globalSettings.gameModeEnabled && helper != nil, environment: environment)
             session.configuration = attempted
             session.historyRetry = previous != nil
             let context = Context(session: session, lock: lock, pin: pin, hostsFileRedirects: hostsFileRedirects)
@@ -531,7 +605,8 @@ public actor LaunchManager {
                     // A successful spawn is irreversible: retain ownership and
                     // defer its failure report until verified end and restore.
                     context.deferredFailure = Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
-                        unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+                        unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects,
+                        sessionID: context.session.sessionID)
                     await pending(context, reason: "Process state could not be confirmed")
                     await watch(game: game.id, executable: executable)
                 } else {
@@ -926,12 +1001,25 @@ public actor LaunchManager {
             qualification.cancel(); await qualification.value; context.qualificationTask = nil
         }
         let normal = ["normal", "while MacGacha was closed"].contains(context.endOutcome) && context.deferredFailure == nil
-        if context.session.qualifiesSuccessfulLaunch(normal: normal) {
+        if context.session.verifiedEndedAt == nil {
+            await checkpointPlayTimeEnd(context)
+            try await persist(context.session)
+        }
+        var frozen = true
+        do {
+            let paths = paths, session = context.session, log = eventLog
+            frozen = try await BlockingIO.run { try LaunchHistoryStore(paths: paths, log: log).recordAndCheckFreeze(session, normal: normal) }
+        } catch { event("Launch history recording unavailable", game: context.session.game, level: .warning) }
+        if !frozen, context.session.qualifiesSuccessfulLaunch(normal: normal) {
             let paths = paths, session = context.session
             do {
                 try await BlockingIO.run {
                     try RuntimeAutomaticUpdateStore(paths: paths).recordVerifiedSession(bundleID: session.bundleID,
                         componentIDs: session.componentIDs, confirmedRunningSeconds: session.confirmedRunningSeconds ?? 0, sessionID: session.sessionID)
+                    // The user may have reported a freeze since the check above.
+                    if try LaunchHistoryStore(paths: paths).isFrozen(game: session.game, sessionID: session.sessionID) {
+                        try RuntimeAutomaticUpdateStore(paths: paths).revokeQualification(sessionID: session.sessionID)
+                    }
                 }
             } catch {
                 // Cleanup proof is optional. Failure keeps the previous runtime,
@@ -939,14 +1027,6 @@ public actor LaunchManager {
                 event("Automatic cleanup proof unavailable", game: session.game, level: .warning)
             }
         }
-        if context.session.verifiedEndedAt == nil {
-            await checkpointPlayTimeEnd(context)
-            try await persist(context.session)
-        }
-        do {
-            let paths = paths, session = context.session, log = eventLog
-            try await BlockingIO.run { try LaunchHistoryStore(paths: paths, log: log).recordVerifiedSession(session, normal: normal) }
-        } catch { event("Launch history recording unavailable", game: context.session.game, level: .warning) }
         // This checkpoint remains in the journal until accounting and file recovery
         // both finish. A crash cannot replace the interval with a later detection.
         do { try await recordPlayTime(context.session) }
@@ -1069,7 +1149,8 @@ public actor LaunchManager {
         }
         context.continuation?.yield(.stage(.report))
         context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
-            unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects)))
+            unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects,
+            sessionID: context.session.sessionID)))
         context.continuation?.finish(); context.continuation = nil
     }
     /// Preflight redirects can explain a startup network failure once the driver log confirms it.
@@ -1095,9 +1176,9 @@ public actor LaunchManager {
         note(context, "failed \(stage.rawValue) case=\(fields["case", default: "io"])" + (fields["reason"].map { " reason=\($0)" } ?? ""))
     }
     private static func failure(_ error: any Error, stage: LaunchStage, log: URL?, unverified: Bool, cause: LaunchFailureCause? = nil, diagnosis: LaunchDiagnosis? = nil,
-        hostsFileRedirects: HostsFileRedirects? = nil) -> LaunchFailure {
+        hostsFileRedirects: HostsFileRedirects? = nil, sessionID: UUID? = nil) -> LaunchFailure {
         LaunchFailure(stage: stage, message: String(localized: "Launch failed during \(stage.rawValue)."), logURL: log,
-            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects)
+            unverifiedBuild: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects, sessionID: sessionID)
     }
     private static func name(_ game: String) -> String {
         guard let definition = GameDefinition.find(game) else { return "A game" }

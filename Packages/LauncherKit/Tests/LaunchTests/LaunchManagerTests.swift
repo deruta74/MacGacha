@@ -448,7 +448,12 @@ import TestSupport
         await events.waitForRunning(); try await f.end(manager); await consumer.value
         let result = await events.values
         #expect(result.contains { if case .ended(normal: false) = $0 { true } else { false } })
-        #expect(result.contains { if case .failed(let failure) = $0 { failure.stage == .watch } else { false } })
+        let recent = try #require(try await manager.launchHistory().recent[f.game.id])
+        #expect(result.contains {
+            if case .failed(let failure) = $0 { failure.stage == .watch && failure.sessionID == recent.sessionID } else { false }
+        })
+        try await manager.markFreeze(game: f.game.id, sessionID: recent.sessionID, stage: .login)
+        #expect(try await manager.launchHistory().recent[f.game.id]?.freezeStage == .login)
         #expect(!result.contains { if case .ready = $0 { true } else { false } })
     }
 

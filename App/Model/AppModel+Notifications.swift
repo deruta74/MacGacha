@@ -17,6 +17,9 @@ import LauncherCore
     }
 
     func configureNotifications() {
+        notifications.onPlay = { [weak self] id, identifier in
+            self?.playFromUpdateNotification(gameID: id, notificationID: identifier)
+        }
         notifications.onResponse = { [weak self] id in
             guard let self, let game = GameDefinition.find(id) else { return }
             self.rememberHonkaiServer(for: id)
@@ -36,8 +39,13 @@ import LauncherCore
         }
     }
 
-    func notify(_ kind: GameNotificationKind, gameID: String, version: String? = nil) {
-        guard notificationsEnabled, !notificationIsFrontmost(),
+    private func canDeliverNotification(_ playID: UUID?) -> Bool {
+        if let playID, updatePlay?.id != playID || updatePlay?.isReady != true { return false }
+        return notificationsEnabled && (!notificationIsFrontmost() || (playID != nil && !isUserSessionUnlocked()))
+    }
+
+    func notify(_ kind: GameNotificationKind, gameID: String, version: String? = nil, playID: UUID? = nil) {
+        guard canDeliverNotification(playID),
             let game = LauncherGame.all.first(where: { $0.id == gameID }) else { return }
         let marker: GameNotificationHistory.Marker?
         if kind.isAvailability {
@@ -55,7 +63,7 @@ import LauncherCore
                 }
             }
             await previous?.value
-            guard let self, !Task.isCancelled, self.notificationsEnabled, !self.notificationIsFrontmost(),
+            guard let self, !Task.isCancelled, self.canDeliverNotification(playID),
                 marker.map(self.isCurrentAvailability) ?? true else { return }
             if let marker {
                 do {
@@ -63,7 +71,7 @@ import LauncherCore
                 } catch { return }
             }
             await self.refreshNotificationAuthorization()
-            guard self.notificationsEnabled, !self.notificationIsFrontmost(),
+            guard self.canDeliverNotification(playID),
                 marker.map(self.isCurrentAvailability) ?? true else { return }
             if self.notificationAuthorization == .notDetermined {
                 do {
@@ -71,18 +79,19 @@ import LauncherCore
                 } catch { return }
             }
             guard !Task.isCancelled, self.notificationAuthorization == .allowed,
-                self.notificationsEnabled, !self.notificationIsFrontmost(),
+                self.canDeliverNotification(playID),
                 marker.map(self.isCurrentAvailability) ?? true else { return }
             do {
                 if let marker {
                     guard try await history.claim(marker) else { return }
-                    guard !Task.isCancelled, self.notificationsEnabled, !self.notificationIsFrontmost(),
+                    guard !Task.isCancelled, self.canDeliverNotification(playID),
                         self.isCurrentAvailability(marker) else {
                         try await history.release(marker)
                         return
                     }
                 }
-                let notification = GameNotification(id: UUID().uuidString, gameID: gameID, kind: kind, title: kind.title, body: self.editionDisplayName(game))
+                let notification = GameNotification(id: (playID ?? UUID()).uuidString, gameID: gameID, kind: kind,
+                    title: kind.title, body: self.editionDisplayName(game), offersPlay: playID != nil)
                 do { try await self.notifications.deliver(notification) }
                 catch {
                     if let marker { try await history.release(marker) }
@@ -92,6 +101,7 @@ import LauncherCore
     }
 
     func drainForApplicationQuit() -> Task<Void, Never>? {
+        updatePlay = nil
         let queue = stopUpdateQueueForQuit()
         guard queue != nil || notificationTask != nil else { return nil }
         return Task {

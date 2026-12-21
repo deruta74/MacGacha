@@ -545,7 +545,7 @@ private final class PreDownloadModelLaunchServices: LaunchServices, Sendable {
     private let launches = Mutex(0)
     var count: Int { launches.withLock { $0 } }
     func reattach() async throws -> [String: LaunchSession] { [:] }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice = .current) async throws -> AsyncStream<LaunchEvent> {
         launches.withLock { $0 += 1 }
         return AsyncStream { $0.finish() }
     }

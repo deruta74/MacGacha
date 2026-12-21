@@ -371,6 +371,7 @@ struct AppModelNotificationTests {
 
 @MainActor final class TestGameNotificationCenter: GameNotificationCenter {
     var onResponse: (@MainActor @Sendable (String) -> Void)?
+    var onPlay: (@MainActor @Sendable (String, String) -> Void)?
     var authorization: GameNotificationAuthorization = .notDetermined
     var grant = true
     var requests = 0

@@ -74,6 +74,8 @@ Every feature in detail, what was tested by hand and what comes next: [Roadmap](
 
 Found a bug or have an idea? [Open an issue](https://github.com/deruta74/MacGacha/issues/new/choose) and fill in the form. It asks what you did and what happened, your Mac model, macOS version, the game and its graphics backend. For problems with installing or launching, attach a diagnostics bundle: **Diagnostics** in the sidebar → **Export Diagnostic Bundle…**. It removes paths and tokens.
 
+**Report a Bug…** in **Launch Details** or **Diagnostics** lets you review and copy a draft or open a prefilled GitHub form. Opening the form sends the displayed text fields to GitHub. Select the suggested options, add your steps and submit the report yourself.
+
 ## Is it safe?
 
 Use at your own risk. Using a third-party launcher may conflict with HoYoverse's Terms of Service. Under Wine, the games' anti-cheat stops them from starting, so MacGacha uses community workarounds: [jadeite](https://codeberg.org/mkrsym1/jadeite) for Star Rail, which also blocks one game server through a local proxy while the game runs, and a Steam launcher shim for the other games. These workarounds may also conflict with the Terms of Service, and a ban is possible, even if unlikely. If you're worried, try it first with a new free-to-play account.

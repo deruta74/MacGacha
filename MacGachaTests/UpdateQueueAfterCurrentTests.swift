@@ -886,6 +886,32 @@ import Testing
         #expect(model.drainForApplicationQuit() == nil)
     }
 
+    @Test func failedQueueWriteDisarmsPlayBeforeManualRetry() async throws {
+        let fake = QueueGameServices(), id = "genshin"
+        var queue = UpdateQueue()
+        queue.entries = [.init(id: id, paused: true, source: try await fake.record(id), ownershipID: UUID())]
+        let store = RemovalFaultQueueStore(initial: queue, edition: id)
+        let model = helpers.fixture(fake, store: store)
+        defer { store.releaseRemovalWrite() }
+        await model.start()
+        model.debugLaunchRuntimesReady = true
+        model.setGameState(id, GameState(status: .updateAvailable(from: "1.0", to: "2.0")))
+        model.setPlayAfterUpdate(true, for: id)
+        try #require(model.updatePlay?.phase == .armed)
+        model.updateGame(id)
+        try await helpers.eventually { store.removalWriteStarted }
+        store.releaseRemovalWrite()
+        await model.flushUpdateQueueWrites()
+        #expect(model.queueRemovalFailure(for: id) != nil)
+        #expect(model.updatePlay == nil)
+        #expect(await fake.calls.isEmpty)
+        model.updateGame(id)
+        await model.flushUpdateQueueWrites()
+        try await helpers.eventually { await fake.calls == ["update:genshin"] }
+        #expect(model.updatePlay == nil)
+        await complete(id, model: model, fake: fake)
+    }
+
     @Test func manualUpdateWaitsForTheQueuedRemovalToCommit() async throws {
         let fake = QueueGameServices()
         let id = "genshin"

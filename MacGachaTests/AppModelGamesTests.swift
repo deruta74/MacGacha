@@ -16,6 +16,193 @@ import Launch
 
 @Suite(.serialized) @MainActor
 struct AppModelGamesTests {
+    @Test(.timeLimit(.minutes(1)), arguments: ["success", "off", "cancelPlay", "pause", "quiet", "failure", "changed",
+        "differentBuild", "differentFolder", "setup", "queue", "otherPlay"])
+    func playAfterUpdateIsBoundToOneExplicitSuccessfulUpdate(scenario: String) async throws {
+        let id = "genshin", launches = LocationLaunchSpy()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let drain = GameReadGate()
+        drain.release()
+        let (model, fake, _) = try gameFixture(fake: FakeGameServices(idleDrain: drain), launches: launches,
+            foreground: { true }, home: root)
+        defer { fake.finish(); try? FileManager.default.removeItem(at: root) }
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        fake.setStatus(.installed(tag: "1.0"), for: "zzz")
+        model.debugLaunchRuntimesReady = true
+        await model.start()
+        if scenario != "off" {
+            model.setPlayAfterUpdate(true, for: id)
+            #expect(model.updatePlay?.gameID == id)
+        }
+        if scenario == "queue" {
+            model.updateQueue.entries = [.init(id: id, source: model.gameRecord(id), automatic: true)]
+            model.beginQueuedGame(id)
+        } else { model.updateGame(id) }
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        if scenario == "cancelPlay" {
+            model.setPlayAfterUpdate(false, for: id)
+            #expect(model.gameOperation?.id == id && !update.isCancelled)
+        } else if scenario == "changed" {
+            // Changing away and back also revokes the one-shot request.
+            var settings = model.launchSettings(for: id)
+            settings.profileSlot = 2
+            try model.saveLaunchSettings(settings, for: id)
+            #expect(model.updatePlay == nil)
+            settings.profileSlot = 1
+            try model.saveLaunchSettings(settings, for: id)
+            await model.settingsWriteTask?.value
+        } else if scenario == "otherPlay" {
+            model.play("zzz")
+            #expect(model.updatePlay == nil)
+            await model.launchTasks["zzz"]?.value
+        } else if scenario == "differentFolder" {
+            fake.setLocation(URL(fileURLWithPath: "/inert/another"), for: id)
+        } else if scenario == "setup" { model.debugLaunchRuntimesReady = false }
+        fake.setStatus(.installed(tag: scenario == "differentBuild" ? "3.0" : "2.0"), for: id)
+        switch scenario {
+        case "pause": model.pauseGame(id)
+        case "quiet": break
+        case "failure": fake.fail(.transport("injected"))
+        default: fake.emit(.phase(.completed))
+        }
+        fake.finish()
+        await update.value
+        await model.launchTasks[id]?.value
+        #expect(model.updatePlay == nil)
+        #expect(launches.count == (["success", "otherPlay"].contains(scenario) ? 1 : 0))
+        if scenario == "success" {
+            #expect(launches.lastRecord?.installed?.tag == "2.0")
+            #expect(drain.entered)
+            #expect(launches.lastProfile == .afterUpdate(.primary))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["background", "locked", "denied", "stale", "cancelled", "revoked", "region", "anotherUpdate", "newRelease"])
+    func backgroundUpdateRequiresOneCurrentAuthenticatedPlayAction(scenario: String) async throws {
+        let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
+        let session = UpdatePlaySession()
+        let (model, fake, _) = try gameFixture(launches: launches, notifications: center,
+            foreground: { session.foreground }, unlocked: { session.unlocked })
+        defer { fake.finish() }
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        model.debugLaunchRuntimesReady = true
+        center.authorization = scenario == "denied" ? .denied : .allowed
+        fake.setStatus(.updateAvailable(from: "1.0", to: "3.0"), for: "zzz")
+        await model.start()
+        model.setPlayAfterUpdate(true, for: id)
+        model.updateGame(id)
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        session.foreground = scenario == "locked"; session.unlocked = scenario != "locked"
+        if scenario == "region" {
+            model.regionLoadingEnabled = false
+            model.region = .mainlandChina
+        }
+        fake.setStatus(.installed(tag: "2.0"), for: id)
+        fake.emit(.phase(.completed)); fake.finish()
+        await update.value
+        await model.notificationTask?.value
+        #expect(launches.count == 0 && model.launchSlotOwner == nil)
+        #expect(model.updatePlay?.isReady == true)
+        if scenario == "denied" {
+            #expect(center.delivered.isEmpty)
+            return
+        }
+        let alert = try #require(center.delivered.last)
+        #expect(alert.kind == .updateFinished && alert.offersPlay)
+        #expect(!alert.body.contains("Profile"))
+        session.foreground = true; session.unlocked = true
+        if scenario == "newRelease" {
+            model.setGameState(id, GameState(status: .updateAvailable(from: "2.0", to: "3.0")))
+            #expect(model.updatePlay == nil)
+            #expect(model.canOfferPlayAfterUpdate(id))
+            center.onPlay?(id, alert.id)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "anotherUpdate" {
+            #expect(model.canOfferPlayAfterUpdate("zzz"))
+            model.setPlayAfterUpdate(true, for: "zzz")
+            center.onPlay?(id, alert.id)
+            #expect(model.updatePlay?.gameID == "zzz")
+            #expect(model.updatePlay?.phase == .armed)
+            #expect(launches.count == 0)
+            return
+        }
+        if scenario == "region" {
+            #expect(model.region == .mainlandChina)
+            let ready = try #require(model.updatePlay)
+            model.revealUpdatedGame(ready)
+            #expect(model.region == .global)
+            #expect(model.updatePlay == ready && launches.count == 0)
+            model.region = .mainlandChina
+            center.onPlay?(id, alert.id)
+            await model.launchTasks[id]?.value
+            #expect(model.region == .global)
+            #expect(launches.count == 1)
+            return
+        }
+        if scenario == "revoked" {
+            model.markGameRecordUnread(id)
+            #expect(model.updatePlay == nil)
+            return
+        }
+        center.onResponse?(id)
+        #expect(model.launchSlotOwner == nil)
+        center.onPlay?(id, UUID().uuidString)
+        #expect(model.launchSlotOwner == nil)
+        if scenario == "cancelled" { model.setPlayAfterUpdate(false, for: id) }
+        if scenario == "stale" { fake.setStatus(.installed(tag: "3.0"), for: id) }
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        #expect(launches.count == (["stale", "cancelled"].contains(scenario) ? 0 : 1))
+        #expect(model.updatePlay == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func leavingDuringUpdatePlayPreflightKeepsTheReadyGame() async throws {
+        let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
+        let session = UpdatePlaySession(), reserved = LaunchReservationProbe()
+        let (model, fake, _) = try gameFixture(launches: launches, notifications: center,
+            foreground: {
+                // The player leaves once Play has reserved the launch.
+                if reserved.model?.launchSlotOwner != nil { session.foreground = false }
+                return session.foreground
+            }, unlocked: { session.unlocked })
+        defer { fake.finish() }
+        reserved.model = model
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        model.debugLaunchRuntimesReady = true
+        center.authorization = .allowed
+        await model.start()
+        model.setPlayAfterUpdate(true, for: id)
+        model.updateGame(id)
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        fake.setStatus(.installed(tag: "2.0"), for: id)
+        fake.emit(.phase(.completed)); fake.finish()
+        await update.value
+        await model.launchTasks[id]?.value
+        await model.notificationTask?.value
+        #expect(launches.count == 0 && model.launchSlotOwner == nil)
+        let ready = try #require(model.updatePlay)
+        #expect(ready.isReady)
+        let alert = try #require(center.delivered.last)
+        #expect(alert.offersPlay && alert.id == ready.id.uuidString)
+        reserved.model = nil
+        session.foreground = true
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        #expect(launches.count == 1)
+        #expect(model.updatePlay == nil)
+    }
+
     @Test(arguments: [false, true])
     func unreadableInstalledRecordDoesNotOfferPlayOrLaunchDetails(failDuringRefresh: Bool) async throws {
         let id = "genshin", launches = LocationLaunchSpy()
@@ -1955,11 +2142,17 @@ struct GameMoveSuggestionTests {
 }
 
 private let gameLocation = URL(fileURLWithPath: "/inert/Games/Genshin")
-@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(), hidden: Bool = false, defaults: UserDefaults? = nil, home: URL? = nil, probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices, GameTestClock) {
+@MainActor private final class UpdatePlaySession {
+    var foreground = true
+    var unlocked = true
+}
+
+@MainActor private func gameFixture(fake: FakeGameServices = FakeGameServices(), purgeable: any PurgeableSpaceProbe = GamePurgeableProbe(bytes: nil), volumeEvents: any VolumeEventSource = TestVolumeEventSource(), launches: any LaunchServices = PreviewLaunchServices(), notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
+    foreground: @escaping @MainActor () -> Bool = { false }, unlocked: @escaping @MainActor () -> Bool = { true }, hidden: Bool = false, defaults: UserDefaults? = nil, home: URL? = nil, probe: any GameLocationProbing = SystemGameLocationProbe()) throws -> (AppModel, FakeGameServices, GameTestClock) {
     let clock = GameTestClock()
     let model = AppModel(paths: AppPaths(root: home?.appendingPathComponent("AppSupport") ?? URL(fileURLWithPath: "/inert/AppSupport")),
         manifest: try RuntimeManifest(components: []), services: PreviewRuntimeServices(), defaults: defaults, home: home ?? FileManager.default.homeDirectoryForCurrentUser, moveDestinationProbe: probe,
-        gameServices: fake, volumeEvents: volumeEvents, purgeable: purgeable, launchServices: launches, notifications: notifications, notificationIsFrontmost: { false }, now: { clock.time },
+        gameServices: fake, volumeEvents: volumeEvents, purgeable: purgeable, launchServices: launches, notifications: notifications, notificationIsFrontmost: foreground, isUserSessionUnlocked: unlocked, now: { clock.time },
         launchArguments: hidden ? [GameShortcut.launchArgument] : [])
     return (model, fake, clock)
 }
@@ -2277,6 +2470,8 @@ private struct GameAllocationFailureOps: FileOps {
 
 private final class LocationLaunchSpy: LaunchServices, Sendable {
     private let launches = Mutex<[GameRecord]>([])
+    private let selected = Mutex<LaunchProfileChoice?>(nil)
+    var lastProfile: LaunchProfileChoice? { selected.withLock { $0 } }
     private let events: @Sendable () -> [LaunchEvent]
     private let startupError: LauncherError?
     init(startupError: LauncherError? = nil, events: @escaping @Sendable () -> [LaunchEvent] = { [] }) {
@@ -2288,7 +2483,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
         if let startupError { throw startupError }
         return [:]
     }
-    func launch(game: GameDefinition, record: GameRecord) async throws -> AsyncStream<LaunchEvent> {
+    func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice = .current) async throws -> AsyncStream<LaunchEvent> {
+        selected.withLock { $0 = profile }
         launches.withLock { $0.append(record) }
         let events = events()
         return AsyncStream { continuation in events.forEach { continuation.yield($0) }; continuation.finish() }
@@ -2305,4 +2501,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
 @MainActor private final class RecordingDockIndicator: DockStartingIndicating {
     var states: [Bool] = []
     func setStarting(_ starting: Bool) { states.append(starting) }
+}
+
+@MainActor private final class LaunchReservationProbe {
+    weak var model: AppModel?
 }

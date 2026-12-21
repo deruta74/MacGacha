@@ -318,7 +318,8 @@ import Launch
 private actor MenuResetGate: WinePrefixResetting {
     private let arrivals = AsyncStream<Void>.makeStream()
     private var resume: CheckedContinuation<Void, Never>?
-    func reset(game: String) async throws {
+    func preview(game: String) async throws -> WinePrefixResetPreview { throw LauncherError.cancelled }
+    func reset(game: String, preview: WinePrefixResetPreview? = nil) async throws {
         await withCheckedContinuation { resume = $0; arrivals.continuation.yield(()) }
         throw LauncherError.io("Injected reset failure")
     }

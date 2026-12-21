@@ -16,13 +16,29 @@ struct LaunchConfigurationDisplay: Equatable {
     let runtime: String
     let components: String
     let backend: String
+    let macOS: String
+    let macGacha: String
 }
 
 enum LaunchDiagnosticText {
     static func configurationDisplay(_ configuration: LaunchConfiguration, manifest: RuntimeManifest?) -> LaunchConfigurationDisplay {
         LaunchConfigurationDisplay(gameBuild: configuration.gameBuild, runtime: runtimeName(configuration, manifest: manifest),
-            components: ListFormatter.localizedString(byJoining: configuration.componentIDs.map { componentName($0, manifest: manifest) }),
-            backend: backendName(configuration.settings.backend))
+            components: ListFormatter.localizedString(byJoining: (configuration.componentIDs + configuration.compatibilityComponentIDs.values.sorted()
+                .filter { !configuration.componentIDs.contains($0) }).map { componentName($0, manifest: manifest) }),
+            backend: backendName(configuration.settings.backend),
+            macOS: osVersion(configuration), macGacha: appVersion(configuration))
+    }
+
+    private static func osVersion(_ value: LaunchConfiguration) -> String {
+        guard let environment = value.environment else { return String(localized: "Unknown") }
+        guard let build = environment.macOSBuild else { return environment.macOSVersion }
+        return String(localized: "\(environment.macOSVersion) (\(build))")
+    }
+
+    private static func appVersion(_ value: LaunchConfiguration) -> String {
+        guard let environment = value.environment, let version = environment.appVersion else { return String(localized: "Unknown") }
+        if environment.legacy { return String(localized: "\(version) (legacy)", comment: "Version number of the legacy MacGacha download") }
+        return version
     }
 
     static func changedValues(previous: LaunchConfiguration, attempted: LaunchConfiguration, manifest: RuntimeManifest? = nil) -> [LaunchChangedValue] {
@@ -36,6 +52,8 @@ enum LaunchDiagnosticText {
                 componentName($0.value, manifest: manifest)
             }.joined(separator: "\n")
         }
+        add("macOS", String(localized: "macOS"), osVersion(previous), osVersion(attempted))
+        add("macGacha", String(localized: "MacGacha"), appVersion(previous), appVersion(attempted))
         let differentBuildID = previous.gameBuildID != attempted.gameBuildID
         let sameTag = previous.gameBuild == attempted.gameBuild
         if !sameTag || differentBuildID {

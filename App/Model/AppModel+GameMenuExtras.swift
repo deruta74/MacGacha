@@ -5,6 +5,7 @@ import Foundation
 import GameLibrary
 import Launch
 import LauncherCore
+import RuntimeManager
 
 /// Confirmation presentation belongs to the settings view. The action rechecks
 /// every guard after confirmation and retains its reservation until I/O joins.
@@ -69,7 +70,7 @@ struct DockGame: Identifiable, Equatable {
     var gameDataCopyNoOlderPrefix: String { String(localized: "No older Wine prefix of this game was found.") }
     var screenshotsHelp: String { String(localized: "Screenshots you take in game appear here") }
     var prefixResetConfirmation: String {
-        String(localized: "The Wine prefix will be recreated the next time you play. In-prefix settings, including Star Rail’s saved frame rate, will be reset. Game files, saved logins in the game folder and launcher settings are kept.")
+        String(localized: "This resets all Wine profiles for this edition of the game and deletes all settings and data in their prefixes. Game files, saved logins in the game folder and launcher settings are kept.")
     }
 
     func prefixResetBlocker(for id: String) -> PrefixResetBlocker? {
@@ -86,9 +87,14 @@ struct DockGame: Identifiable, Equatable {
         return nil
     }
 
-    func resetWinePrefix(_ id: String) async throws {
+    func winePrefixResetPreview(_ id: String) async throws -> WinePrefixResetPreview {
+        if let blocker = prefixResetBlocker(for: id) { throw LauncherError.busy(blocker.reason) }
+        return try await prefixResetter.preview(game: id)
+    }
+
+    func resetWinePrefix(_ id: String, preview: WinePrefixResetPreview? = nil) async throws {
         try await withPrefixReservation(id) {
-            try await prefixResetter.reset(game: id)
+            try await prefixResetter.reset(game: id, preview: preview)
         }
     }
 
@@ -129,7 +135,11 @@ struct DockGame: Identifiable, Equatable {
     }
 
     func canPlayFromDock(_ id: String) -> Bool {
-        guard visibleGames.contains(where: { $0.id == id }), installedRecordForPlay(id) != nil,
+        visibleGames.contains(where: { $0.id == id }) && canPlayInstalledGame(id)
+    }
+
+    func canPlayInstalledGame(_ id: String) -> Bool {
+        guard installedRecordForPlay(id) != nil,
             (!isStarting || localLaunchReady), launchStartupError == nil,
             prefixResetGame == nil, !gameMoveRecoveryReservation, languageRestart == nil, !updater.isInstallingUpdate,
             !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,

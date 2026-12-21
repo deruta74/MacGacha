@@ -77,6 +77,8 @@ Retrouvez toutes les fonctionnalités, les résultats des tests manuels et les p
 
 Vous avez trouvé un bug ou avez une idée ? [Ouvrez un ticket](https://github.com/deruta74/MacGacha/issues/new/choose) et remplissez le formulaire. Il demande vos actions et leur résultat, le modèle de Mac, la version de macOS, le jeu et son moteur graphique. Pour un problème d’installation ou de lancement, joignez un paquet de diagnostic : **Diagnostics** dans la barre latérale → **Exporter le paquet de diagnostic…**. Les chemins et les jetons en sont retirés.
 
+Dans **Détails du lancement** ou **Diagnostics**, **Signaler un bug…** permet de relire et de copier un brouillon ou d’ouvrir le formulaire GitHub prérempli. À l’ouverture, le contenu des champs de texte affichés est transmis à GitHub. Sélectionnez les options proposées, ajoutez vos étapes et envoyez vous-même le rapport.
+
 ## Est-ce sûr ?
 
 Utilisez ce logiciel à vos propres risques. L’utilisation d’un lanceur tiers peut contrevenir aux conditions d’utilisation de HoYoverse. Sous Wine, l’anti-triche des jeux les empêche de démarrer. MacGacha utilise donc des contournements issus de la communauté. Pour Star Rail, il utilise [jadeite](https://codeberg.org/mkrsym1/jadeite) et bloque également un serveur du jeu via un proxy local pendant la partie. Les autres jeux utilisent un module de substitution du lanceur Steam. Ces contournements peuvent également contrevenir aux conditions d’utilisation. Un bannissement est possible, même s’il est peu probable. Si cela vous inquiète, essayez d’abord avec un nouveau compte gratuit.

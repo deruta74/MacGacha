@@ -36,6 +36,7 @@ struct LaunchFailureInfo: Sendable, Equatable {
     var cause: LaunchFailureCause? = nil
     var diagnosis: LaunchDiagnosis? = nil
     var hostsFileRedirects: HostsFileRedirects? = nil
+    var sessionID: UUID? = nil
 
     static var locationUnavailableLine: String {
         String(localized: "Install location unavailable — connect the drive it's on")

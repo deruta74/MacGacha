@@ -49,6 +49,7 @@ struct DiagnosticsView: View {
                     Task { await model.refreshLogs() }
                 }
                 .help("Reload recent events")
+                LaunchIssueButton(context: nil)
                 if model.isExporting {
                     ProgressView().controlSize(.small)
                 }

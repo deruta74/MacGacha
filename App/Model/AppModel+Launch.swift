@@ -28,6 +28,10 @@ import RuntimeManager
         guard GameDefinition.all.contains(where: { $0.id == id }) else { throw LauncherError.io("Invalid launch settings") }
         if GenshinFps.applies(to: id), settings.unlockFPS, !genshinFpsRiskAcknowledged { throw LauncherError.genshinFpsRiskNotAcknowledged }
         try settings.validate(for: id)
+        if settings.profileSlot != launchSettings(for: id).profileSlot {
+            setPlayAfterUpdate(false, for: id)
+            profileLabels.used.insert(id)
+        }
         let revision = UUID(), preferences = launchPreferences
         launchSettingsRevision = revision; launchSettingsRevisions[id] = revision; launchSettingsCache[id] = settings
         refreshDependencyConsentGames()
@@ -110,9 +114,11 @@ import RuntimeManager
                 self.recoveryNotices = try await services.notices()
                 try await self.flushLaunchSettings()
                 let revisions = self.launchSettingsRevisions
+                let paths = self.paths
                 let settings = try await BlockingIO.run {
-                    (try preferences.loadGames(), try preferences.loadGlobal())
+                    (try preferences.loadGames(), try preferences.loadGlobal(), WineProfileLabels.existingProfiles(paths))
                 }
+                self.profileLabels.used.formUnion(settings.2)
                 for (id, value) in settings.0 where revisions[id] == self.launchSettingsRevisions[id] {
                     self.launchSettingsCache[id] = value; self.durableLaunchSettings[id] = value
                 }
@@ -132,7 +138,42 @@ import RuntimeManager
     static let selectedGameKey = "selectedGame"
 
     func refreshLaunchHistory() async {
-        if let history = try? await launchServices.successfulLaunches() { successfulLaunches = history }
+        let revision = UUID()
+        launchHistoryRevision = revision
+        guard let history = try? await launchServices.launchHistory(), launchHistoryRevision == revision else { return }
+        successfulLaunches = history.successful
+        recentLaunches = history.recent
+    }
+
+    func reportableLaunch(_ id: String) -> RecentLaunch? {
+        guard let recent = recentLaunches[id] else { return nil }
+        switch launchStates[id] {
+        case .ready, .running: return recent.endedAt == nil ? recent : nil
+        case nil: return recent.endedAt == nil ? nil : recent
+        case .failed(let failure):
+            // A forced quit before the first window can be both a freeze and a launch failure.
+            return recent.endedAt != nil && failure.sessionID == recent.sessionID ? recent : nil
+        case .starting, .recoveryNeeded: return nil
+        }
+    }
+
+    func markFreeze(_ id: String, sessionID: UUID, stage: FreezeStage) async throws {
+        guard reportableLaunch(id)?.sessionID == sessionID else { throw LauncherError.busy("Launch session changed") }
+        try await launchServices.markFreeze(game: id, sessionID: sessionID, stage: stage)
+        await refreshLaunchHistory()
+    }
+
+    func launchIssueContext(_ id: String) -> LaunchIssueContext? {
+        guard let game = GameDefinition.find(id) else { return nil }
+        let recent = reportableLaunch(id), baseline = successfulLaunches[id]
+        if case .failed(let failure) = launchStates[id], recent?.freezeStage == nil {
+            return LaunchIssueContext(game: game, configuration: failure.diagnosis?.attempted ?? recent?.configuration,
+                gameVersion: gameRecord(id)?.installed?.tag, previous: failure.diagnosis?.previous?.configuration,
+                problem: .failure(failure.stage, failure.diagnosis?.reason ?? .unknown))
+        }
+        return LaunchIssueContext(game: game, configuration: recent?.configuration, gameVersion: gameRecord(id)?.installed?.tag,
+            previous: baseline?.sessionID == recent?.sessionID ? nil : baseline?.configuration,
+            problem: recent?.freezeStage.map(LaunchIssueContext.Problem.freeze))
     }
 
     func hostsFileRedirects(for gameID: String) -> HostsFileRedirects? { launchHostsFileRedirects[gameID] }
@@ -140,7 +181,7 @@ import RuntimeManager
     func hasLaunchDetails(_ id: String) -> Bool {
         if launchHostsFileRedirects[id] != nil { return true }
         if case .failed(let failure) = launchStates[id], failure.diagnosis != nil { return true }
-        return successfulLaunches[id] != nil
+        return reportableLaunch(id) != nil || successfulLaunches[id] != nil
     }
 
     func launchChangedValues(previous: LaunchConfiguration, attempted: LaunchConfiguration) -> [LaunchChangedValue] {
@@ -164,8 +205,8 @@ import RuntimeManager
         play(id, retryID: retryID)
     }
 
-    func play(_ id: String, onInstallationChanged: (@MainActor () -> Void)? = nil) {
-        play(id, retryID: nil, onInstallationChanged: onInstallationChanged)
+    func play(_ id: String, profile: AccountProfile? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+        play(id, retryID: nil, profile: profile, onInstallationChanged: onInstallationChanged)
     }
 
     func installedRecordForPlay(_ id: String) -> GameRecord? {
@@ -195,7 +236,12 @@ import RuntimeManager
         return nil
     }
 
-    private func play(_ id: String, retryID: UUID?, onInstallationChanged: (@MainActor () -> Void)? = nil) {
+    func playUpdatedGame(_ request: UpdatePlayRequest) {
+        play(request.gameID, retryID: nil, updateRequest: request)
+    }
+
+    private func play(_ id: String, retryID: UUID?, profile: AccountProfile? = nil,
+        updateRequest: UpdatePlayRequest? = nil, onInstallationChanged: (@MainActor () -> Void)? = nil) {
         guard installedRecordForPlay(id) != nil else { return }
         guard canBeginGameOrRuntimeOperation() else { return }
         guard !runtimeCatalogUnavailable, runtimeCatalogMutationID == nil, launchSlotOwner == nil, launchTasks.isEmpty,
@@ -209,12 +255,15 @@ import RuntimeManager
         let sandboxTask = automaticSandbox == nil ? nil : gameTask
         // Reserve before any await, and assume potentially live before spawning.
         // A post-spawn journal write may suspend before the .watch event arrives.
+        updatePlay = nil
         launchSlotOwner = id; liveLaunchGames.insert(id)
         automaticSandboxYieldingToPlay = automaticSandbox?.generation
         sandboxTask?.cancel()
         // A game started from the Dock menu or a shortcut is the one the launcher opens on next.
         rememberHonkaiServer(for: id)
         defaults?.set(id, forKey: Self.selectedGameKey)
+        launchHistoryRevision = UUID()
+        recentLaunches[id] = nil
         launchLogURLs[id] = nil; launchFailures[id] = nil; launchNotes[id] = nil
         launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
@@ -260,10 +309,24 @@ import RuntimeManager
                     _ = await self.refreshLaunchSession(id)
                     return
                 }
+                if let request = updateRequest {
+                    // The installed build, profile or console can change during Play preflight.
+                    guard request.matches(record, profile: self.launchSettings(for: id).accountProfile),
+                        self.isUserSessionUnlocked(), self.notificationIsFrontmost(),
+                        !self.updateQueueShuttingDown, self.languageRestart == nil else {
+                        _ = await self.refreshLaunchSession(id)
+                        self.restoreUpdatePlay(request)
+                        return
+                    }
+                }
+                let choice: LaunchProfileChoice
+                if let request = updateRequest { choice = .afterUpdate(request.profile) }
+                else if let profile { choice = .shortcut(profile) }
+                else { choice = .current }
                 let events = if let retryID {
                     try await services.retryLastSuccessful(game: game, record: record, retryID: retryID)
                 } else {
-                    try await services.launch(game: game, record: record)
+                    try await services.launch(game: game, record: record, profile: choice)
                 }
                 for await event in events {
                     if Task.isCancelled { return } // Detaches the observer; core supervision survives.
@@ -316,6 +379,7 @@ import RuntimeManager
             if launchStates[id] != .ready { launchStates[id] = .running }
             await captureLog(id)
             observeGameWindow(id)
+            await refreshLaunchHistory()
         case .ready: launchStates[id] = .ready; launchWindows.ready(gameID: id)
         case .ended:
             recordVerifiedEnd(id)
@@ -344,7 +408,8 @@ import RuntimeManager
             recordLaunchFailure(LaunchFailureInfo(stage: failure.stage,
                 message: LaunchFailureInfo.safeMessage(for: failure),
                 hasLog: sessionLogsEnabled && launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
-                cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects), id: id)
+                cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects,
+                sessionID: failure.sessionID), id: id)
             _ = await refreshLaunchSession(id)
         }
     }
