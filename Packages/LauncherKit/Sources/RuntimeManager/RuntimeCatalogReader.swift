@@ -64,10 +64,12 @@ struct RuntimeCatalogReader: Sendable {
             // A helper must work with every recommended bundle that uses its kind.
             let choice = ranked.first { id in
                 guard components.contains(where: { $0.id == id && $0.kind == kind }) else { return false }
-                let known = (helpers + baseline.helperBindings).filter { $0.componentID == id }.flatMap(\.profileIDs)
-                return profiles.allSatisfy { !contract.supportsHelper(kind: kind, profile: $0) || known.contains($0) }
+                return contract.helper(id, kind: kind, serves: profiles, bindings: helpers)
             }
-            recommendedHelpers[kind] = choice ?? fallback
+            // An older bundle can need an older helper than any listed one.
+            recommendedHelpers[kind] = choice ?? ([fallback] + components.filter { $0.kind == kind }.map(\.id)
+                + baseline.manifest.components.filter { $0.kind == kind }.map(\.id))
+                .first { contract.helper($0, kind: kind, serves: profiles, bindings: helpers) } ?? fallback
             if let first = ranked.first, first != choice { update.helpers.insert(kind) }
         }
 

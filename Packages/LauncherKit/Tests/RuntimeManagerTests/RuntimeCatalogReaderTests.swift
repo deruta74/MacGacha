@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 import LauncherCore
 import TestSupport
@@ -110,6 +112,9 @@ import TestSupport
         let before = try Data(contentsOf: legacy)
 
         let next = f.addD3DMetal()
+        // The new file is created even while the catalog is out of reach.
+        _ = try await RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(root: temp.url)).persistSelection()
+        #expect(FileManager.default.fileExists(atPath: temp.url.appendingPathComponent("runtime-catalog-state-v2.json").path))
         let service = RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(root: temp.url))
         let snapshot = try await service.accept(metadata: f.data())
         #expect(snapshot.catalog.revision == 9)
@@ -132,6 +137,90 @@ import TestSupport
         #expect(snapshot.selections.bundles[.dxmt] == .init(id: pinned, pinned: true))
     }
 
+    @Test func replacingASkippedHelperKeepsPinnedBundles() throws {
+        let f = try WireCatalog(), catalog = try f.read()
+        let metal = try SafeIdentifier("d3dmetal-wine11.20mg1.0-gptk4.0b3"), dxmt = try SafeIdentifier("dxmt-wine11.22mg1.2-dxmt0.80")
+        var selections = f.recommended(catalog)
+        selections.bundles = [.d3dmetal: .init(id: metal, pinned: true), .dxmt: .init(id: dxmt, pinned: true)]
+        selections.helpers[.surroundAudio] = .init(id: try SafeIdentifier("surround-audio-wine-11.20-99"), pinned: true)
+        let snapshot = try f.contract.restoring(RuntimeCatalogStoredState(catalog: catalog, selections: selections, signedMetadata: nil))
+        #expect(snapshot.selections.bundles == selections.bundles)
+        #expect(snapshot.selections.helpers[.surroundAudio]?.id.rawValue.hasPrefix("surround-audio-wine-11.20-") == true)
+        #expect(snapshot.selections.helpers[.surroundAudio]?.pinned == false)
+    }
+
+    @Test func stateFromANewerAppKeepsTheChoicesThisOneKnows() async throws {
+        let f = try WireCatalog(), key = Curve25519.Signing.PrivateKey(), bytes = Mutex<Data?>(nil)
+        _ = f.addD3DMetal()
+        f.edit("components", last: true) { $0["sourceMode"] = "futureMode" }
+        let pinned = try SafeIdentifier("dxmt-wine11.22mg1.2-dxmt0.80"), body = try f.data()
+        var selections = try f.recommended(f.read())
+        selections.bundles[.dxmt] = .init(id: pinned, pinned: true)
+        let proof = RuntimeSignedCatalog(body: body, signature: try key.signature(for: body))
+        let state = try RuntimeCatalogStoredState(catalog: f.read(), selections: selections, signedMetadata: proof)
+        var object = try #require(JSONSerialization.jsonObject(with: catalogBytes(state)) as? [String: Any])
+        object["catalog"] = f.object
+        var stored = try #require(object["selections"] as? [String: Any])
+        stored["helpers"] = try #require(stored["helpers"] as? [Any]) + ["futureHelper", ["id": "future-1", "pinned": true]]
+        object["selections"] = stored
+        let written = try JSONSerialization.data(withJSONObject: object)
+        bytes.withLock { $0 = written }
+        let service = RuntimeCatalogService(baseline: f.baseline, store: RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } }),
+            signatureVerifier: RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation]))
+        let snapshot = try await service.snapshot()
+        #expect(snapshot.catalog.revision == 9)
+        #expect(snapshot.selections.bundles[.dxmt] == .init(id: pinned, pinned: true))
+        #expect(snapshot.catalog.needsAppUpdate.bundles == [.d3dmetal])
+    }
+
+    @Test func aVersionTheAppShipsCanBePublishedLaterWithAnotherProfile() async throws {
+        let f = try WireCatalog()
+        let old = try #require(f.baseline.bundles.first { $0.backend == .dxmt })
+        let shipped = try RuntimeBundle(id: SafeIdentifier("dxmt-shipped"), displayName: old.displayName, backend: .dxmt,
+            components: old.components, environment: old.environment)
+        let baseline = try RuntimeManifest(components: f.baseline.components, bundles: f.baseline.bundles + [shipped])
+        let bytes = Mutex<Data?>(nil)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } })
+        _ = try await RuntimeCatalogService(baseline: f.baseline, store: store).accept(metadata: f.data())
+        let upgraded = RuntimeCatalogService(baseline: baseline, store: store)
+        #expect(try await upgraded.snapshot().profile(for: shipped.id) == shipped.id)
+        f.object["revision"] = 10
+        let entry = try #require(JSONSerialization.jsonObject(with: catalogBytes(shipped)) as? [String: Any])
+        f.setEntries("bundles", f.entries("bundles") + [entry])
+        f.object["bundleBindings"] = (f.object["bundleBindings"] as! [Any]) + [["bundleID": "dxmt-shipped", "profileID": old.id.rawValue]]
+        #expect(try await upgraded.accept(metadata: f.data()).profile(for: shipped.id) == old.id)
+        let reopened = RuntimeCatalogService(baseline: baseline, store: store)
+        #expect(try await reopened.snapshot().catalog.revision == 10)
+        // Once published, the binding is final.
+        f.object["revision"] = 11
+        f.setProfile("dxmt-wine11.20mg1.0-dxmt0.80", for: "dxmt-shipped")
+        await #expect(throws: (any Error).self) { try await reopened.accept(metadata: f.data()) }
+    }
+
+    @Test func anOlderFallbackBundleBringsAHelperThatFits() throws {
+        let f = try WireCatalog(), older = "d3dmetal-wine11.20mg1.0-gptk4.0b3"
+        f.recommendBundle("d3dmetal", ["d3dmetal-future", older])
+        f.recommendHelper("surroundAudio", ["surround-audio-wine-11.22-2", "surround-audio-wine-11.20-future"])
+        let catalog = try f.read()
+        try f.contract.validate(catalog)
+        #expect(catalog.recommendedBundles[.d3dmetal]?.rawValue == older)
+        #expect(catalog.recommendedHelpers[.surroundAudio]?.rawValue.hasPrefix("surround-audio-wine-11.20-") == true)
+    }
+
+    @Test func bundlesFromANewerAppAreNoticedBeforeComponentsAreRemoved() async throws {
+        let temp = try TempDir(), f = try WireCatalog(), root = temp.url, paths = AppPaths(root: temp.url)
+        try await BlockingIO.run {
+            let fs = try ContainedFileSystem(root: root)
+            #expect(try !RuntimeBundleManager.hasUnlistedBundles(paths: paths, manifest: f.baseline))
+            for name in [f.baseline.bundles[0].id.rawValue, ".removing-1"] {
+                try fs.writeAtomically(Data(), to: SafeRelativePath("Runtimes/bundles/\(name)/.macgacha-bundle.json"))
+            }
+            #expect(try !RuntimeBundleManager.hasUnlistedBundles(paths: paths, manifest: f.baseline))
+            try fs.writeAtomically(Data(), to: SafeRelativePath("Runtimes/bundles/dxmt-future/.macgacha-bundle.json"))
+            #expect(try RuntimeBundleManager.hasUnlistedBundles(paths: paths, manifest: f.baseline))
+        }
+    }
+
     /// The catalog repository runs this from the source of every supported app
     /// version, so a publication shows who gets it before users do.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_CATALOG"] != nil))
@@ -150,7 +239,7 @@ import TestSupport
 }
 
 /// The repository's published catalog, rewritten to the entry-by-entry contract.
-private final class WireCatalog {
+private final class WireCatalog: @unchecked Sendable {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     static let published = root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json")

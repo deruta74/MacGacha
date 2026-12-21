@@ -16,15 +16,19 @@ public struct RuntimeCatalogStore: Sendable {
     public static let stateLimit = 4 << 20
     private let reader: @Sendable () throws -> Data?
     private let writer: @Sendable (Data) throws -> Void
+    private let legacyReader: @Sendable () throws -> Data?
 
     /// Apps up to 0.5.1 fail closed on a catalog contract they do not know. They keep
-    /// their own state file, which is read once for its choices and never written here.
+    /// their own state file, which supplies the first choices and is never written here.
     public static let legacyPath = try! SafeRelativePath("runtime-catalog-state.json")
     public init(root: URL, path: SafeRelativePath = try! SafeRelativePath("runtime-catalog-state-v2.json")) {
         reader = {
             let fs = try ContainedFileSystem(root: root)
             return try RuntimeJSONFile.read(path, in: fs, limit: Self.stateLimit)
-                ?? RuntimeJSONFile.read(Self.legacyPath, in: fs, limit: Self.stateLimit)
+        }
+        legacyReader = {
+            guard path != Self.legacyPath else { return nil }
+            return try RuntimeJSONFile.read(Self.legacyPath, in: ContainedFileSystem(root: root), limit: Self.stateLimit)
         }
         writer = { bytes in
             guard bytes.count <= Self.stateLimit else { throw catalogError("State exceeds size limit") }
@@ -33,10 +37,13 @@ public struct RuntimeCatalogStore: Sendable {
         }
     }
     public init(read: @escaping @Sendable () throws -> Data?, write: @escaping @Sendable (Data) throws -> Void) {
-        reader = read; writer = write
+        reader = read; writer = write; legacyReader = { nil }
     }
-    func load() throws -> RuntimeCatalogStoredState? {
-        guard let bytes = try reader() else { return nil }
+    func load() throws -> RuntimeCatalogStoredState? { try decode(reader()) }
+    /// Not this app's own state yet: callers must still persist it.
+    func loadLegacy() throws -> RuntimeCatalogStoredState? { try decode(legacyReader()) }
+    private func decode(_ bytes: Data?) throws -> RuntimeCatalogStoredState? {
+        guard let bytes else { return nil }
         guard bytes.count <= Self.stateLimit else { throw catalogError("State exceeds size limit") }
         let state = try JSONDecoder().decode(RuntimeCatalogStoredState.self, from: bytes)
         guard state.schemaVersion == 1 else { throw catalogError("Unsupported state schema") }
@@ -51,15 +58,30 @@ public struct RuntimeCatalogStore: Sendable {
 
 struct RuntimeCatalogStoredState: Codable, Sendable {
     let schemaVersion: Int
-    let catalog: RuntimeCatalog
+    /// Nil when a newer app stored an entry this one cannot decode. The signed bytes are read again instead.
+    let catalog: RuntimeCatalog?
     let selections: RuntimeCatalogSelections
     let signedMetadata: RuntimeSignedCatalog?
     init(_ snapshot: RuntimeCatalogSnapshot, signedMetadata: RuntimeSignedCatalog? = nil) {
-        schemaVersion = 1; catalog = snapshot.catalog; selections = snapshot.selections
-        self.signedMetadata = signedMetadata
+        self.init(catalog: snapshot.catalog, selections: snapshot.selections, signedMetadata: signedMetadata)
     }
     init(catalog: RuntimeCatalog, selections: RuntimeCatalogSelections, signedMetadata: RuntimeSignedCatalog?) {
         schemaVersion = 1; self.catalog = catalog; self.selections = selections; self.signedMetadata = signedMetadata
+    }
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        selections = try c.decode(RuntimeCatalogSelections.self, forKey: .selections)
+        signedMetadata = try c.decodeIfPresent(RuntimeSignedCatalog.self, forKey: .signedMetadata)
+        do { catalog = try c.decode(RuntimeCatalog.self, forKey: .catalog) }
+        catch {
+            guard signedMetadata != nil else { throw error }
+            catalog = nil
+        }
+    }
+    var revision: UInt64? {
+        struct Header: Decodable { let revision: UInt64 }
+        return catalog?.revision ?? signedMetadata.flatMap { try? JSONDecoder().decode(Header.self, from: $0.body).revision }
     }
 }
 
@@ -119,8 +141,8 @@ public actor RuntimeCatalogService {
             // A freshly authenticated revision can recover a cache signed by a
             // retired key. Keep only preferences validated against that revision.
             guard signatureVerifier != nil, let signature, let store,
-                let rejected = try await BlockingIO.run({ try store.load() }),
-                update.revision > rejected.catalog.revision || (update.revision == rejected.catalog.revision && rejected.signedMetadata?.body == metadata) else {
+                let rejected = try await BlockingIO.run({ try store.load() ?? store.loadLegacy() }), let rejectedRevision = rejected.revision,
+                update.revision > rejectedRevision || (update.revision == rejectedRevision && rejected.signedMetadata?.body == metadata) else {
                 throw RuntimeCatalogSignatureError.rejected
             }
             let proof = RuntimeSignedCatalog(body: metadata, signature: signature)
@@ -200,13 +222,16 @@ public actor RuntimeCatalogService {
         try Task.checkCancellation()
         try contract.validate(contract.baseline)
         if let store {
-            let state: RuntimeCatalogStoredState?
+            let state: RuntimeCatalogStoredState?, own: Bool
             do {
-                state = try await BlockingIO.run { try store.load() }
+                (state, own) = try await BlockingIO.run {
+                    if let state = try store.load() { return (state, true) }
+                    return (try store.loadLegacy(), false)
+                }
             } catch {
                 if error is CancellationError || (error as? LauncherError) == .cancelled || Task.isCancelled { throw error }
                 // Only unreadable/malformed startup bytes can use defaults.
-                state = nil
+                state = nil; own = false
             }
             try Task.checkCancellation()
             if let state {
@@ -214,7 +239,7 @@ public actor RuntimeCatalogService {
                 // Fail closed rather than replacing its valid history/pins.
                 let restored = try Self.restore(state, contract: contract, verifier: signatureVerifier)
                 try Task.checkCancellation()
-                hasPersistedState = true
+                hasPersistedState = own
                 signedMetadata = state.signedMetadata
                 current = restored; return restored
             }

@@ -6,8 +6,11 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import io
 import re
 import subprocess
+import tarfile
+import zipfile
 import time
 import urllib.parse
 import urllib.request
@@ -194,6 +197,23 @@ def verify_consent_asset(component):
     require(asset is not None and asset.get("state") == "uploaded" and asset.get("size") == component["size"]
             and asset.get("digest") == "sha256:" + component["sha256"]["hex"], "Consent asset digest or size unavailable/mismatched")
 
+def verify_patch_helper(patch, opener):
+    """The patch archive holds no Apple files, so it can be read here. A wrong helper digest would fail every install."""
+    request = urllib.request.Request(patch["url"], headers={"User-Agent": "MacGacha-Catalog-Validator", "Accept-Encoding": "identity"})
+    with opener.open(request, timeout=30) as response:
+        require(response.status == 200, "Patch request failed")
+        data = response.read(min(patch["size"], 64 << 20) + 1)
+    require(len(data) == patch["size"] and hashlib.sha256(data).hexdigest() == patch["sha256"]["hex"], "Patch digest or size mismatch")
+    name = "prepare-d3dmetal-runtime"
+    if patch["archive"] == "zip":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive: helper = archive.read(name)
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            member = next((m for m in archive.getmembers() if m.name.removeprefix("./") == name and m.isfile()), None)
+            require(member is not None, "Patch archive has no helper")
+            helper = archive.extractfile(member).read()
+    require(hashlib.sha256(helper).hexdigest() == patch["helperSha256"]["hex"], "Patch helper digest mismatch")
+
 def verify_assets(catalog, baseline, previous):
     known = {c["id"]: c for c in (previous["manifest"] if previous else baseline)["components"]}
     opener = urllib.request.build_opener(HTTPSRedirect())
@@ -201,7 +221,9 @@ def verify_assets(catalog, baseline, previous):
         if component["sourceMode"] not in {"download", "patchedDownload"} or known.get(component["id"]) == component: continue
         if component.get("consent"):
             verify_consent_asset(component)
-            if component.get("patch"): verify_consent_asset(component["patch"])
+            if component.get("patch"):
+                verify_consent_asset(component["patch"])
+                verify_patch_helper(component["patch"], opener)
             print("Verified release descriptor", component["id"])
             continue
         digest, count, deadline = hashlib.sha256(), 0, time.monotonic() + 1200

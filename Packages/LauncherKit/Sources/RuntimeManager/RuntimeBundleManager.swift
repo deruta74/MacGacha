@@ -464,7 +464,8 @@ public struct RuntimeBundleManager: Sendable {
                 try fs.moveItem(at: path, to: hidden); try fs.removeItem(at: hidden)
             }
             let shared = Set(manifest.bundles.filter { $0.id != bundle.id }.flatMap(\.components))
-            for c in components where !shared.contains(c.id) {
+            let unlisted = try Self.hasUnlistedBundles(paths: store.paths, manifest: manifest)
+            for c in components where !unlisted && !shared.contains(c.id) {
                 if let installed = try componentRecord(c) { try store.removeUnderLease(installed, componentLease: pins) }
             }
         }
@@ -523,6 +524,19 @@ public struct RuntimeBundleManager: Sendable {
         guard try fs.itemType(at: path) == .regularFile else { return nil }
         return InstalledRuntimeBundle(id: bundle.id, root: root, wineBinary: binary.resolved(against: root), digest: runtimeDigest,
             source: source, importedFramework: importedFramework)
+    }
+
+    /// A bundle from a newer app can share components with the listed ones, and this app
+    /// cannot tell which. Removal then keeps components. Blocking API.
+    public static func hasUnlistedBundles(paths: AppPaths, manifest: RuntimeManifest) throws -> Bool {
+        let fs = try ContainedFileSystem(root: paths.root)
+        let parent = try SafeRelativePath("\(RuntimeJSONFile.relativePath(paths.runtimes, root: paths.root))/bundles")
+        guard try fs.itemType(at: parent) == .directory else { return false }
+        let listed = Set(manifest.bundles.map(\.id.rawValue))
+        return try fs.contentsOfDirectory(at: parent).contains { path in
+            guard let name = path.components.last, !name.hasPrefix("."), !listed.contains(name) else { return false }
+            return try fs.itemType(at: SafeRelativePath("\(path)/.macgacha-bundle.json"), allowingLeafSymlink: true) != nil
+        }
     }
 
     private func bundleParent() throws -> SafeRelativePath {

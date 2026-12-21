@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 import unittest
@@ -257,6 +258,22 @@ class CatalogPublicationTests(unittest.TestCase):
                     module.verify_assets(candidate, self.catalog["manifest"], None)
         with patch.object(module.urllib.request, "build_opener", return_value=Opener(b"abc")):
             module.verify_assets(candidate, self.catalog["manifest"], None)
+
+    def test_patch_helper_digest_must_match_the_archive(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            info = tarfile.TarInfo("prepare-d3dmetal-runtime"); info.size = 6
+            archive.addfile(info, io.BytesIO(b"helper"))
+        data = buffer.getvalue()
+        digest = lambda value: {"algorithm": "sha256", "hex": hashlib.sha256(value).hexdigest()}
+        class Response(io.BytesIO):
+            status = 200
+        class Opener:
+            def open(self, request, timeout): return Response(data)
+        entry = {"url": "https://fixtures.invalid/patch.tar.gz", "size": len(data), "archive": "tar.gz", "sha256": digest(data), "helperSha256": digest(b"helper")}
+        module.verify_patch_helper(entry, Opener())
+        for change in [{"helperSha256": digest(b"earlier")}, {"sha256": digest(b"x")}, {"size": len(data) - 1}]:
+            with self.assertRaises(ValueError): module.verify_patch_helper({**entry, **change}, Opener())
 
     def tolerant(self):
         catalog = copy.deepcopy(self.catalog)

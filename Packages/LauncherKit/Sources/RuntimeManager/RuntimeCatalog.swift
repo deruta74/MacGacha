@@ -124,6 +124,22 @@ public struct RuntimeCatalogSelections: Codable, Sendable, Equatable {
     public init(bundles: [RuntimeBackend: RuntimeCatalogSelection], helpers: [ComponentKind: RuntimeCatalogSelection]) {
         self.bundles = bundles; self.helpers = helpers
     }
+
+    private enum CodingKeys: CodingKey { case bundles, helpers }
+    /// Choices for a family only a newer app knows are dropped. The others keep their pins.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func known<Key: RawRepresentable & Hashable>(_ key: CodingKeys) throws -> [Key: RuntimeCatalogSelection] where Key.RawValue == String {
+            // Dictionaries with enum keys are stored as alternating keys and values.
+            var pairs = try c.nestedUnkeyedContainer(forKey: key), result: [Key: RuntimeCatalogSelection] = [:]
+            while !pairs.isAtEnd {
+                let name = try pairs.decode(String.self), selection = try pairs.decode(RuntimeCatalogSelection.self)
+                if let family = Key(rawValue: name) { result[family] = selection }
+            }
+            return result
+        }
+        self.init(bundles: try known(.bundles), helpers: try known(.helpers))
+    }
 }
 
 public struct RuntimeCatalogSnapshot: Sendable {
