@@ -844,6 +844,9 @@ struct GameMenu: View {
                     .disabled(folder == nil)
                     .help(folder == nil ? model.screenshotsHelp : "")
                 }
+                if isInstalled {
+                    Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
+                }
             }
             // Less frequent actions stay one level down, so the menu itself stays short.
             if isInstalled {
