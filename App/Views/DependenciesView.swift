@@ -242,7 +242,8 @@ private struct DependencyCard: View {
                     Button("Import…") { model.importGPTK(row.id) }
                         .help("Import D3DMetal from Apple's Game Porting Toolkit")
                 }
-                SetUpButton(row: row, prominent: true)
+                // Setting up the version in use is not a choice to stay on it.
+                SetUpButton(row: row, prominent: true, pinned: model.runtimeIsPinned(row.id))
             case .updateAvailable(let current, let newer):
                 Button("Update") { model.useRuntimeVersion(newer.id) }
                     .buttonStyle(.borderedProminent)

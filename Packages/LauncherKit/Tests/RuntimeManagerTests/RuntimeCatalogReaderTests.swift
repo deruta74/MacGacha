@@ -256,6 +256,22 @@ import TestSupport
         }
     }
 
+    @Test func aFirstInstallTakesTheRecommendedVersionAndStaysAutomatic() async throws {
+        let f = try WireCatalog(), service = RuntimeCatalogService(baseline: f.baseline)
+        let before = try await service.accept(metadata: f.data())
+        let shipped = try #require(before.selections.bundles[.d3dmetal]?.id)
+        #expect(shipped != before.catalog.recommendedBundles[.d3dmetal])
+        #expect(before.followingRecommendedVersions(installedBundleIDs: Set(before.selections.bundles.values.map(\.id)),
+            installedComponentIDs: Set(before.selections.helpers.values.map(\.id))) == nil)
+        let pinned = try before.selectingBundle(id: shipped, pinned: true)
+        #expect(pinned.followingRecommendedVersions(installedBundleIDs: [], installedComponentIDs: [])?.selections.bundles[.d3dmetal]
+            == .init(id: shipped, pinned: true))
+        let after = try await service.followRecommendedVersions(installedBundleIDs: [], installedComponentIDs: [])
+        #expect(after.selections.bundles.mapValues(\.id) == after.catalog.recommendedBundles)
+        #expect(after.selections.bundles.values.allSatisfy { !$0.pinned })
+        #expect(after.followingRecommendedVersions(installedBundleIDs: [], installedComponentIDs: []) == nil)
+    }
+
     /// The catalog repository runs this from the source of every supported app
     /// version, so a publication shows who gets it before users do.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_CATALOG"] != nil))

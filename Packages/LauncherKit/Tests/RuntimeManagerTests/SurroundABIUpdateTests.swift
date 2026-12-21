@@ -80,35 +80,40 @@ import LauncherCore
         return service
     }
 
+    /// The bundles these cases select count as installed, so only helpers move.
+    private var kept: Set<SafeIdentifier> {
+        Set(["d3dmetal-wine11.22mg1.0-gptk4.0b3", "dxmt-wine11.22mg1.0-dxmt0.80", old.rawValue].map { try! SafeIdentifier($0) })
+    }
+
     @Test func absentUnpinnedSurroundFollowsRecommendedRevision() async throws {
         let service = try await repositoryService()
         let accepted = try await service.snapshot()
         let recommended = try #require(accepted.catalog.recommendedHelpers[.surroundAudio])
         #expect(recommended != newHelper)
         #expect(accepted.selectedHelper(for: .surroundAudio)?.id == newHelper)
-        let followed = try await service.followRecommendedHelpers(installedComponentIDs: [])
+        let followed = try await service.followRecommendedVersions(installedBundleIDs: kept, installedComponentIDs: [])
         #expect(followed.selectedHelper(for: .surroundAudio)?.id == recommended)
         #expect(followed.selections.helpers[.surroundAudio]?.pinned == false)
         #expect(followed.selectedBundle(for: .d3dmetal)?.id == accepted.selectedBundle(for: .d3dmetal)?.id)
         // Durable: a second pass changes nothing.
-        #expect(followed.followingRecommendedHelpers(installedComponentIDs: []) == nil)
+        #expect(followed.followingRecommendedVersions(installedBundleIDs: kept, installedComponentIDs: []) == nil)
     }
 
     @Test func installedOrPinnedSurroundKeepsItsSelection() async throws {
         let service = try await repositoryService()
-        let installed = try await service.followRecommendedHelpers(installedComponentIDs: [newHelper])
+        let installed = try await service.followRecommendedVersions(installedBundleIDs: kept, installedComponentIDs: [newHelper])
         #expect(installed.selectedHelper(for: .surroundAudio)?.id == newHelper)
         let accepted = try await service.snapshot()
         var selections = accepted.selections
         selections.helpers[.surroundAudio] = .init(id: newHelper, pinned: true)
         let pinned = try accepted.replacingSelections(selections)
-        #expect(pinned.followingRecommendedHelpers(installedComponentIDs: []) == nil)
+        #expect(pinned.followingRecommendedVersions(installedBundleIDs: kept, installedComponentIDs: []) == nil)
     }
 
     @Test func absentSurroundOnLegacyBundleKeepsCompatibleHelper() async throws {
         let service = try await repositoryService()
         let legacy = try await service.snapshot().selectingBundle(id: old, pinned: false)
         #expect(legacy.selectedHelper(for: .surroundAudio)?.id == oldHelper)
-        #expect(legacy.followingRecommendedHelpers(installedComponentIDs: []) == nil)
+        #expect(legacy.followingRecommendedVersions(installedBundleIDs: kept, installedComponentIDs: []) == nil)
     }
 }
