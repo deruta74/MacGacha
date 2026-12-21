@@ -86,6 +86,16 @@ struct UpdatePlayRequest: Equatable {
         return request.id
     }
 
+    /// The player left or locked the Mac during Play preflight. Offer the same update
+    /// again in the launcher and in a notification.
+    func restoreUpdatePlay(_ request: UpdatePlayRequest) {
+        guard updatePlay == nil, request.isReady, launchSlotOwner == nil, !updateQueueShuttingDown, languageRestart == nil,
+            !notificationIsFrontmost() || !isUserSessionUnlocked(),
+            request.matches(installedRecordForPlay(request.gameID), profile: launchSettings(for: request.gameID).accountProfile) else { return }
+        updatePlay = request
+        notify(.updateFinished, gameID: request.gameID, playID: request.id)
+    }
+
     /// Selecting a ready card, like tapping the notification body, never starts the game.
     func revealUpdatedGame(_ request: UpdatePlayRequest) {
         guard updatePlay == request, request.isReady, let game = GameDefinition.find(request.gameID) else { return }

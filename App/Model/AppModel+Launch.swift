@@ -315,6 +315,7 @@ import RuntimeManager
                         self.isUserSessionUnlocked(), self.notificationIsFrontmost(),
                         !self.updateQueueShuttingDown, self.languageRestart == nil else {
                         _ = await self.refreshLaunchSession(id)
+                        self.restoreUpdatePlay(request)
                         return
                     }
                 }

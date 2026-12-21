@@ -164,6 +164,45 @@ struct AppModelGamesTests {
         #expect(model.updatePlay == nil)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func leavingDuringUpdatePlayPreflightKeepsTheReadyGame() async throws {
+        let id = "genshin", launches = LocationLaunchSpy(), center = TestGameNotificationCenter()
+        let session = UpdatePlaySession(), reserved = LaunchReservationProbe()
+        let (model, fake, _) = try gameFixture(launches: launches, notifications: center,
+            foreground: {
+                // The player leaves once Play has reserved the launch.
+                if reserved.model?.launchSlotOwner != nil { session.foreground = false }
+                return session.foreground
+            }, unlocked: { session.unlocked })
+        defer { fake.finish() }
+        reserved.model = model
+        fake.setStatus(.updateAvailable(from: "1.0", to: "2.0"), for: id)
+        model.debugLaunchRuntimesReady = true
+        center.authorization = .allowed
+        await model.start()
+        model.setPlayAfterUpdate(true, for: id)
+        model.updateGame(id)
+        let update = try #require(model.gameTask)
+        var opened = fake.opened.stream.makeAsyncIterator()
+        _ = await opened.next()
+        fake.setStatus(.installed(tag: "2.0"), for: id)
+        fake.emit(.phase(.completed)); fake.finish()
+        await update.value
+        await model.launchTasks[id]?.value
+        await model.notificationTask?.value
+        #expect(launches.count == 0 && model.launchSlotOwner == nil)
+        let ready = try #require(model.updatePlay)
+        #expect(ready.isReady)
+        let alert = try #require(center.delivered.last)
+        #expect(alert.offersPlay && alert.id == ready.id.uuidString)
+        reserved.model = nil
+        session.foreground = true
+        center.onPlay?(id, alert.id)
+        await model.launchTasks[id]?.value
+        #expect(launches.count == 1)
+        #expect(model.updatePlay == nil)
+    }
+
     @Test(arguments: [false, true])
     func unreadableInstalledRecordDoesNotOfferPlayOrLaunchDetails(failDuringRefresh: Bool) async throws {
         let id = "genshin", launches = LocationLaunchSpy()
@@ -2462,4 +2501,8 @@ private final class LocationLaunchSpy: LaunchServices, Sendable {
 @MainActor private final class RecordingDockIndicator: DockStartingIndicating {
     var states: [Bool] = []
     func setStarting(_ starting: Bool) { states.append(starting) }
+}
+
+@MainActor private final class LaunchReservationProbe {
+    weak var model: AppModel?
 }
