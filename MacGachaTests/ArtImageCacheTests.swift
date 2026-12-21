@@ -18,7 +18,9 @@ import Testing
         if width > 16384 { #expect(cache.failed.contains(url)) }
         else {
             let image = try #require(cache.image(url))
-            #expect(image.representations.first?.pixelsWide == min(width, 2560))
+            // A representation reports pixels at the main display's scale, the bitmap its own.
+            let bitmap = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            #expect(bitmap.width == min(width, 2560))
         }
     }
 }
