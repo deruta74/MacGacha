@@ -45,22 +45,25 @@ def main():
     versions = parser.add_mutually_exclusive_group()
     versions.add_argument('--wine-1122', action='store_true')
     versions.add_argument('--wine-1122-rev2', action='store_true')
+    versions.add_argument('--wine-1122-rev3', action='store_true')
     parser.add_argument('--sanitize', action='store_true', help="Run with ASan and UBSan")
     args = parser.parse_args()
     patch_dir = inputs
     source = "test-spatial.c"
     headers = ["macgacha-surround.h", "macgacha-spatial.h"]
-    if args.wine_1122 or args.wine_1122_rev2:
-        revision = "-rev2" if args.wine_1122_rev2 else ""
+    if args.wine_1122 or args.wine_1122_rev2 or args.wine_1122_rev3:
+        revision = "-rev3" if args.wine_1122_rev3 else "-rev2" if args.wine_1122_rev2 else ""
         build = (repository / f"scripts/build-surround-audio-1122{revision}.sh").read_text()
         if 'compat/wine/source-runtime-11.22.lock.json' in build or '"$repo_root/compat/wine"' in build:
             raise ValueError("Surround 11.22 must not read the live Wine inputs")
         subprocess.run([sys.executable, "-I", str(repository / f"scripts/check-surround-audio-1122{revision}.py"),
                         "--check-inputs"], check=True, timeout=60)
         patch_dir = inputs / f"wine-11.22{revision}"
-        if args.wine_1122_rev2:
+        if args.wine_1122_rev2 or args.wine_1122_rev3:
             inputs, source = patch_dir, "test-follow.c"
             headers.extend(["macgacha-follow.h", "macgacha-buffer.h", "macgacha-stream.h"])
+        if args.wine_1122_rev3:
+            headers.extend(["macgacha-av.h", "macgacha-system.h"])
     run_harness(inputs, (patch_dir / "winecoreaudio-surround.patch").read_text(), source, headers, args.sanitize)
 
 

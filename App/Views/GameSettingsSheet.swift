@@ -261,10 +261,41 @@ struct GameSettingsSheet: View {
                     case .audio:
                         Section {
                             Toggle("Surround sound", isOn: settings.surroundSound)
+                            if offersSystemSpatial {
+                                Toggle("Use macOS Spatial Audio", isOn: settings.surroundSystemSpatial)
+                            }
                         } footer: {
-                            Text("The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings.")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings.")
+                                if offersSystemSpatial {
+                                    Text("With macOS Spatial Audio, macOS renders the sound and tracks your head, and Control Center shows its usual Spatial Audio choices for the game. On AirPods the sound arrives a little later.")
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                        if offersSystemSpatial, settings.wrappedValue.surroundSystemSpatial {
+                            Section {
+                                Toggle("Lower latency (beta)", isOn: settings.surroundLowLatency)
+                                if settings.wrappedValue.surroundLowLatency {
+                                    SurroundLeadControl(title: "While playing", value: settings.surroundFocusedLeadMs,
+                                        range: AppModel.surroundFocusedLeadRange,
+                                        automatic: "Automatic: \(SurroundLeadControl.formatted(150)) in full screen with Game Mode on", defaultValue: 150)
+                                    SurroundLeadControl(title: "In the background", value: settings.surroundUnfocusedLeadMs,
+                                        range: AppModel.surroundUnfocusedLeadRange,
+                                        automatic: "Automatic: the headphones' own delay plus 50 ms", defaultValue: 210)
+                                }
+                            } footer: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("In full screen with Game Mode on, MacGacha keeps less sound queued, because Game Mode shortens the AirPods delay. A value you set yourself also applies in a window. If the sound crackles or stops, raise it.")
+                                    if settings.wrappedValue.surroundLowLatency {
+                                        Link("Values differ between headphones. Tell us what works for yours",
+                                            destination: SurroundLeadControl.reportURL)
+                                    }
+                                }
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            }
                         }
                     case .advanced:
                         Section {
@@ -450,12 +481,66 @@ struct GameSettingsSheet: View {
         )
     }
 
+    /// The system path needs Surround on and a Surround revision that has it.
+    private var offersSystemSpatial: Bool {
+        settings.wrappedValue.surroundSound && model.offersSurroundSystemSpatial(for: game.id)
+    }
+
     private var patchesFooter: String {
         String(localized: """
             Workarounds \(game.name) needs to start on a Mac, such as a small helper that starts the game. \
             They don't change the game's files. With patches off, the game usually doesn't start.
             """, comment: "The argument is the game's name")
     }
+}
+
+/// A queued-audio delay in milliseconds: a slider for rough changes and a field for exact ones.
+/// Nil means the module's own value; with `automatic` set, the switch returns to it.
+private struct SurroundLeadControl: View {
+    static let reportURL = URL(string: "https://github.com/deruta74/MacGacha/issues/new?template=surround-latency.yml")!
+    // Unit symbols come from the system, so "ms" follows the interface language.
+    // MeasurementFormatter's unit names read "msec" or "millisecs" in English, so take the
+    // abbreviation the number formatter itself uses ("0 ms", "0 мс") and drop the number.
+    private static let unit: String = Measurement(value: 0, unit: UnitDuration.milliseconds)
+        .formatted(.measurement(width: .abbreviated))
+        .replacingOccurrences(of: 0.formatted(), with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    static func formatted(_ milliseconds: Int) -> String {
+        Measurement(value: Double(milliseconds), unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated))
+    }
+
+    let title: LocalizedStringKey
+    @Binding var value: Int?
+    let range: ClosedRange<Int>
+    let automatic: LocalizedStringKey
+    let defaultValue: Int
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { value == nil }, set: { value = $0 ? nil : defaultValue })) {
+            Text(title)
+            Text(automatic)
+        }
+        // The switch above already names the row.
+        if value != nil { editor }
+    }
+
+    private var editor: some View {
+        HStack(spacing: 8) {
+            // Snaps to 10 ms without tick marks, which crowd a range this wide.
+            Slider(value: Binding(get: { Double(current) }, set: { value = Int(($0 / 10).rounded()) * 10 }),
+                in: Double(range.lowerBound)...Double(range.upperBound))
+                .frame(minWidth: 140)
+            TextField(title, value: Binding(get: { current }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
+                format: .number)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 56)
+            Text(verbatim: Self.unit).foregroundStyle(.secondary)
+        }
+    }
+
+    private var current: Int { value ?? defaultValue }
 }
 
 #Preview {

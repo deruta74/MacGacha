@@ -53,7 +53,7 @@ struct RuntimeInstallContext: Sendable {
         // A concurrent refresh could apply its older result over this one.
         guard let catalogAccess, let current = runtimeCatalog, canChangeRuntimeCatalog,
             withinRefresh || !runtimeCatalogRefreshing else { return }
-        let installedIDs = Set(installed.compactMap { try? SafeIdentifier("\($0.kind.idPrefix)-\($0.version)") })
+        let installedIDs = current.catalog.manifest.installedComponentIDs(in: installed)
         guard current.followingRecommendedHelpers(installedComponentIDs: installedIDs) != nil else { return }
         let id = "follow-recommended-helpers"
         runtimeCatalogMutationID = id; catalogSelectionGeneration = UUID()

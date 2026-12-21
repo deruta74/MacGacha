@@ -11,11 +11,15 @@ public struct LaunchRuntimeSelection: Sendable {
     public let componentIDs: [String]
     public let componentRoots: [ComponentKind: URL]
     public let compatibilityComponentIDs: [ComponentKind: String]
+    let supportsSystemSpatial: Bool
     public init(bundle: InstalledRuntimeBundle, componentIDs: [String], componentRoots: [ComponentKind: URL],
-        compatibilityComponentIDs: [ComponentKind: String] = [:], runtimeProfileID: String? = nil) {
+        compatibilityComponentIDs: [ComponentKind: String] = [:], runtimeProfileID: String? = nil,
+        surroundComponent: RuntimeComponent? = nil) {
         self.bundle = bundle; self.runtimeProfileID = runtimeProfileID ?? bundle.id.rawValue
         self.componentIDs = componentIDs; self.componentRoots = componentRoots
         self.compatibilityComponentIDs = compatibilityComponentIDs
+        supportsSystemSpatial = surroundComponent?.supportsSystemSpatial == true &&
+            surroundComponent?.id.rawValue == compatibilityComponentIDs[.surroundAudio]
     }
 }
 
@@ -104,14 +108,15 @@ public struct LiveLaunchRuntimes: LaunchRuntimeProviding {
                     guard current.helper(kind: component.kind, for: definition.id)?.id == component.id else { continue }
                 } else if ![ComponentKind.jadeite, .steamShim].contains(component.kind) &&
                     ![Crypt32Fix.componentID, SurroundAudio.recommendedComponentID(for: definition.id.rawValue), GenshinFps.componentID].contains(component.id.rawValue) { continue }
-                if records.contains(where: { $0.kind == component.kind && $0.version == component.version.rawValue }) {
+                if records.contains(where: component.matchesInstallation) {
                     roots[component.kind] = store.installURL(for: component); ids[component.kind] = component.id.rawValue
                 }
             }
             return (roots, ids)
         }
         return LaunchRuntimeSelection(bundle: bundle, componentIDs: definition.components.map(\.rawValue),
-            componentRoots: roots, compatibilityComponentIDs: ids, runtimeProfileID: current?.profile(for: definition.id)?.rawValue)
+            componentRoots: roots, compatibilityComponentIDs: ids, runtimeProfileID: current?.profile(for: definition.id)?.rawValue,
+            surroundComponent: manifest.components.first { $0.id.rawValue == ids[.surroundAudio] })
     }
 }
 
