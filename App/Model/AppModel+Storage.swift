@@ -70,6 +70,7 @@ import Launch
             do {
                 try Task.checkCancellation()
             } catch { failure = failure ?? LauncherError.cancelled; break }
+            var cancelled = false
             do {
                 if let id = candidate.runtimeID {
                     let isBundle = effectiveRuntimeManifest?.bundles.contains { $0.id.rawValue == id } == true
@@ -90,22 +91,26 @@ import Launch
                 freed += candidate.bytes
             } catch {
                 failure = failure ?? error
-                if launcherError(error) == .cancelled { break }
+                cancelled = launcherError(error) == .cancelled
             }
             // Deletion can fail or be cancelled after removing a subset of a cache.
             // Release stale provider URLs even in that case, then reconcile totals.
             if let inactive = candidate.region {
-                await artServices[inactive]?.invalidateStorageCache()
-                await eventsServices[inactive]?.invalidateStorageCache()
+                await Task {
+                    await self.artServices[inactive]?.invalidateStorageCache()
+                    await self.eventsServices[inactive]?.invalidateStorageCache()
+                }.value
                 applyArt([:], in: inactive, honkaiDescriptions: [:]); applyEvents([:], in: inactive)
                 artHydrationTasks[inactive] = nil
             }
+            if cancelled { break }
         }
         if freed > 0 {
             let log = EventLog(directory: paths.logs)
             log.post(.info, "storage", "Storage cleanup completed", metadata: ["bytes": String(freed)])
         }
-        do { try await refreshStorage() }
+        // Join reconciliation even when the initiating task has been cancelled.
+        do { _ = try await Task { try await self.refreshStorage() }.value }
         catch { if failure == nil { throw error } }
         if let failure { throw failure }
     }
