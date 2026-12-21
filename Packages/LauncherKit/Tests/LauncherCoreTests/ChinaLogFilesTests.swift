@@ -25,4 +25,19 @@ import TestSupport
             #expect(Set(logs.compactMap { LaunchLogFiles.parseName($0.lastPathComponent)?.game }) == Set(GameDefinition.all.map(\.id)))
         }
     }
+
+    @Test func latestSessionLogBelongsToTheExactEdition() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+            for name in ["genshin-20261024-120000.log", "genshin-20261025-090000.log",
+                         "genshin-cn-20261026-080000.log", "genshin-20261025-090000.log.macgacha-owner.json"] {
+                try fs.writeAtomically(Data("session".utf8), to: SafeRelativePath("Logs/\(name)"))
+            }
+            let logs = temp.url.appendingPathComponent("Logs")
+            #expect(try LaunchLogFiles.latestSessionLogURL(for: "genshin", in: logs)?.lastPathComponent == "genshin-20261025-090000.log")
+            #expect(try LaunchLogFiles.latestSessionLogURL(for: "genshin-cn", in: logs)?.lastPathComponent == "genshin-cn-20261026-080000.log")
+            #expect(try LaunchLogFiles.latestSessionLogURL(for: "starrail", in: logs) == nil)
+            #expect(try LaunchLogFiles.latestSessionLogURL(for: "genshin", in: temp.url.appendingPathComponent("Missing")) == nil)
+        }
+    }
 }
