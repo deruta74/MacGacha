@@ -17,10 +17,14 @@ public struct RuntimeCatalogStore: Sendable {
     private let reader: @Sendable () throws -> Data?
     private let writer: @Sendable (Data) throws -> Void
 
-    public init(root: URL, path: SafeRelativePath = try! SafeRelativePath("runtime-catalog-state.json")) {
+    /// Apps up to 0.5.1 fail closed on a catalog contract they do not know. They keep
+    /// their own state file, which is read once for its choices and never written here.
+    public static let legacyPath = try! SafeRelativePath("runtime-catalog-state.json")
+    public init(root: URL, path: SafeRelativePath = try! SafeRelativePath("runtime-catalog-state-v2.json")) {
         reader = {
             let fs = try ContainedFileSystem(root: root)
             return try RuntimeJSONFile.read(path, in: fs, limit: Self.stateLimit)
+                ?? RuntimeJSONFile.read(Self.legacyPath, in: fs, limit: Self.stateLimit)
         }
         writer = { bytes in
             guard bytes.count <= Self.stateLimit else { throw catalogError("State exceeds size limit") }
@@ -106,7 +110,7 @@ public actor RuntimeCatalogService {
     @discardableResult public func accept(metadata: Data, signature: Data? = nil) async throws -> RuntimeCatalogSnapshot {
         guard metadata.count <= RuntimeCatalog.metadataLimit else { throw catalogError("Metadata exceeds size limit") }
         try signatureVerifier?.verify(body: metadata, signature: signature)
-        let update = try JSONDecoder().decode(RuntimeCatalog.self, from: metadata)
+        let update = try RuntimeCatalogReader(contract: contract).read(metadata)
         await acquire(); defer { release() }
         try Task.checkCancellation()
         let previous: RuntimeCatalogSnapshot
@@ -301,7 +305,7 @@ public actor RuntimeCatalogService {
             return try RuntimeCatalogSnapshot(catalog: contract.baseline, selections: state.selections, contract: contract)
         }
         try verifier.verify(body: proof.body, signature: proof.signature)
-        let catalog = try JSONDecoder().decode(RuntimeCatalog.self, from: proof.body)
+        let catalog = try RuntimeCatalogReader(contract: contract).read(proof.body)
         return try contract.restoring(RuntimeCatalogStoredState(catalog: catalog, selections: state.selections, signedMetadata: proof))
     }
 

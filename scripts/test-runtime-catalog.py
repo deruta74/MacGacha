@@ -258,4 +258,31 @@ class CatalogPublicationTests(unittest.TestCase):
         with patch.object(module.urllib.request, "build_opener", return_value=Opener(b"abc")):
             module.verify_assets(candidate, self.catalog["manifest"], None)
 
+    def tolerant(self):
+        catalog = copy.deepcopy(self.catalog)
+        catalog["clientContract"], catalog["revision"] = module.TOLERANT, self.catalog["revision"] + 1
+        return catalog
+
+    def test_tolerant_contract_ranks_recommendations_and_accepts_new_helpers(self):
+        baseline = json.loads((ROOT / "App/Resources/runtime-manifest.json").read_text())
+        catalog = self.tolerant()
+        newest = catalog["recommendedBundles"]["dxmt"]
+        older = next(b["id"] for b in catalog["manifest"]["bundles"] if b["backend"] == "dxmt" and b["id"] != newest)
+        catalog["recommendedBundles"]["dxmt"] = [newest, older]
+        old = next(c for c in catalog["manifest"]["components"] if c.get("patch"))
+        component = copy.deepcopy(old)
+        component["version"] += ".next"; component["id"] += ".next"; component["requires"] = ["patch-arguments-2"]
+        component["patch"]["helperSha256"]["hex"] = "b" * 64
+        catalog["manifest"]["components"].append(component)
+        module.validate(catalog, baseline, self.catalog)
+        strict = copy.deepcopy(catalog); strict["clientContract"] = module.STRICT
+        with self.assertRaises(ValueError): module.validate(strict, baseline, self.catalog)
+        with self.assertRaises(ValueError): module.validate({**strict, "revision": 99}, baseline, catalog)
+        for value in [[], [newest, newest], [newest, "dxmt-unknown"], [1]]:
+            broken = copy.deepcopy(catalog); broken["recommendedBundles"]["dxmt"] = value
+            with self.assertRaises(ValueError): module.validate(broken, baseline, self.catalog)
+        for value in [[], ["Bad Name"], "text", ["a", "a"]]:
+            broken = copy.deepcopy(catalog); broken["manifest"]["components"][-1]["requires"] = value
+            with self.assertRaises(ValueError): module.validate(broken, baseline, self.catalog)
+
 if __name__ == "__main__": unittest.main()

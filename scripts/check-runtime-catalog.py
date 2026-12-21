@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 
 LIMIT = 1 << 20
+STRICT, TOLERANT = "macgacha-runtime-v1", "macgacha-runtime-v2"
 WINE_1120_PROFILES = {"d3dmetal-wine11.20-gptk4.0b3", "d3dmetal-wine11.20mg1.0-gptk4.0b3"}
 WINE_1122_SURROUND_PROFILES = {"d3dmetal-wine11.22mg1.0-gptk4.0b3"}
 HELPERS = {"jadeite", "steamShim", "crypt32Fix", "surroundAudio", "genshinFps"}
@@ -65,8 +66,18 @@ def compatible_layout(component, compiled):
             and component.get("wineBinary") == compiled.get("wineBinary")
             and component.get("overlay", []) == compiled.get("overlay", []))
 
+def ranked(value, tolerant):
+    """Recommendations from newest to oldest. Only the tolerant contract may list several."""
+    values = value if tolerant and isinstance(value, list) else [value]
+    require(0 < len(values) <= 8 and all(isinstance(v, str) for v in values) and len(set(values)) == len(values), "Invalid recommendation list")
+    return values
+
 def validate(catalog, baseline, previous=None, resume_identical=False):
-    require(catalog["schemaVersion"] == 1 and catalog["clientContract"] == "macgacha-runtime-v1", "Unsupported catalog contract")
+    """`baseline` is the manifest of the newest app. Older apps pass over entries they do not support."""
+    contract = catalog["clientContract"]
+    require(catalog["schemaVersion"] == 1 and contract in {STRICT, TOLERANT}, "Unsupported catalog contract")
+    tolerant = contract == TOLERANT
+    require(not (previous and previous["clientContract"] == TOLERANT and not tolerant), "Catalog contract regressed")
     require(type(catalog["revision"]) is int and 0 < catalog["revision"] < 2**64, "Invalid revision")
     require(len(json.dumps(catalog).encode()) <= LIMIT, "Catalog exceeds 1 MiB")
     manifest = catalog["manifest"]
@@ -83,6 +94,10 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
     require(set(catalog["recommendedHelpers"]) == {c["kind"] for c in baseline["components"] if c["kind"] in HELPERS}, "Incomplete helper recommendations")
     require(set(bindings) == set(bundles), "Missing bundle compatibility binding")
     require(set(helpers) == {c["id"] for c in components.values() if c["kind"] in HELPERS}, "Missing helper compatibility binding")
+    for entry in [*components.values(), *bundles.values()]:
+        requires = entry.get("requires", [])
+        require("requires" not in entry or tolerant and requires and isinstance(requires, list) and len(set(requires)) == len(requires)
+                and all(isinstance(r, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", r) for r in requires), "Invalid capability requirement")
     for component in components.values():
         kind, version = component["kind"], component["version"]
         require(any(compatible_layout(component, c) for c in baseline["components"]), "Unsupported component layout")
@@ -107,8 +122,10 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
             require(type(patch["size"]) is int and 0 < patch["size"] <= 16 << 30
                     and type(patch["installedSize"]) is int and 0 <= patch["installedSize"] <= 64 << 30,
                     "Invalid patch archive size")
-            require(patch["helperSha256"] == {"algorithm": "sha256",
-                    "hex": "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9"},
+            helper = patch["helperSha256"]
+            require(helper["algorithm"] == "sha256" and re.fullmatch(r"[0-9a-f]{64}", helper["hex"]) is not None, "Invalid patch helper digest")
+            # Apps up to 0.5.1 read the strict contract and accept only this helper.
+            require(tolerant or helper["hex"] == "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9",
                     "Unsupported D3DMetal patch helper")
     for identity, bundle in bundles.items():
         profile = bindings[identity]["profileID"]
@@ -128,21 +145,24 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
         if components[identity]["kind"] in {"surroundAudio", "crypt32Fix"}:
             profiles = (WINE_1122_SURROUND_PROFILES if identity.startswith("surround-audio-wine-11.22-") else WINE_1120_PROFILES)
             require(set(binding["profileIDs"]) <= profiles, "ABI-specific helper profile changed")
-    for backend, identity in catalog["recommendedBundles"].items():
-        require(identity in bundles and bundles[identity]["backend"] == backend, "Invalid bundle recommendation")
-    for kind, identity in catalog["recommendedHelpers"].items():
-        require(identity in helpers and components[identity]["kind"] == kind, "Invalid helper recommendation")
-    for bundle_id in catalog["recommendedBundles"].values():
+    bundle_choices = {k: ranked(v, tolerant) for k, v in catalog["recommendedBundles"].items()}
+    helper_choices = {k: ranked(v, tolerant) for k, v in catalog["recommendedHelpers"].items()}
+    for backend, identities in bundle_choices.items():
+        require(all(i in bundles and bundles[i]["backend"] == backend for i in identities), "Invalid bundle recommendation")
+    for kind, identities in helper_choices.items():
+        require(all(i in helpers and components[i]["kind"] == kind for i in identities), "Invalid helper recommendation")
+    for bundle_id in (i for identities in bundle_choices.values() for i in identities):
         profile = bindings[bundle_id]["profileID"]
-        for kind, helper_id in catalog["recommendedHelpers"].items():
+        for kind, identities in helper_choices.items():
             applicable = kind not in {"surroundAudio", "crypt32Fix"} or profile in WINE_1120_PROFILES or (
                 kind == "surroundAudio" and profile in WINE_1122_SURROUND_PROFILES)
             # New compiled profiles can extend app-owned helper compatibility
             # without rewriting immutable historical remote bindings.
-            compiled_extension = kind not in {"surroundAudio", "crypt32Fix"} and any(
-                c["id"] == helper_id and c["kind"] == kind for c in baseline["components"])
-            require(not applicable or profile in helpers[helper_id]["profileIDs"] or compiled_extension,
-                    "Incompatible recommended helper")
+            def fits(helper_id):
+                return profile in helpers[helper_id]["profileIDs"] or kind not in {"surroundAudio", "crypt32Fix"} and any(
+                    c["id"] == helper_id and c["kind"] == kind for c in baseline["components"])
+            newest = bundle_id == bundle_choices[bundles[bundle_id]["backend"]][0]
+            require(not applicable or (fits(identities[0]) if newest else any(map(fits, identities))), "Incompatible recommended helper")
     for old in [baseline] + ([previous["manifest"]] if previous else []):
         for field, values in [("components", components), ("bundles", bundles)]:
             for item in old[field]: require(values.get(item["id"]) == item, "Historical identity removed or changed")

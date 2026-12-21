@@ -508,7 +508,7 @@ import TestSupport
         let outside = try TempDir()
         let target = outside.url.appendingPathComponent("private.json")
         try Data("untouched".utf8).write(to: target)
-        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state.json"), withDestinationURL: target)
+        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state-v2.json"), withDestinationURL: target)
         let service = RuntimeCatalogService(baseline: fixture.baseline, store: RuntimeCatalogStore(root: fixture.temp.url))
         #expect(try await service.snapshot().catalog.revision == 0)
         await #expect(throws: (any Error).self) {

@@ -21,10 +21,22 @@ public struct RuntimeCatalogHelperBinding: Codable, Sendable {
     }
 }
 
+/// Dependencies whose newest recommendation needs a newer app.
+public struct RuntimeCatalogAppUpdate: Sendable, Equatable {
+    public var bundles: Set<RuntimeBackend> = []
+    public var helpers: Set<ComponentKind> = []
+    public init(bundles: Set<RuntimeBackend> = [], helpers: Set<ComponentKind> = []) {
+        self.bundles = bundles; self.helpers = helpers
+    }
+}
+
 /// The wire catalog is deliberately data-only. Component IDs, bundle IDs and
 /// compatibility bindings are immutable, including entries absent from a later catalog.
 public struct RuntimeCatalog: Codable, Sendable {
+    /// Read as a whole: one entry this app does not support rejects the catalog.
     public static let clientContract = "macgacha-runtime-v1"
+    /// Read entry by entry, see `RuntimeCatalogReader`.
+    public static let tolerantContract = "macgacha-runtime-v2"
     public static let metadataLimit = 1 << 20
     public let schemaVersion: Int
     public let revision: UInt64
@@ -34,6 +46,8 @@ public struct RuntimeCatalog: Codable, Sendable {
     public let helperBindings: [RuntimeCatalogHelperBinding]
     public let recommendedBundles: [RuntimeBackend: SafeIdentifier]
     public let recommendedHelpers: [ComponentKind: SafeIdentifier]
+    /// Recommendations this app had to pass over. Derived on every read, never stored.
+    public var needsAppUpdate = RuntimeCatalogAppUpdate()
 
     public init(schemaVersion: Int = 1, revision: UInt64, clientContract: String = Self.clientContract,
         manifest: RuntimeManifest, bundleBindings: [RuntimeCatalogBundleBinding],

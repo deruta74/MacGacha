@@ -42,6 +42,12 @@ enum DependencyAutoUpdateState: Equatable, Sendable {
         dependencyAutoUpdates[familyID]
     }
 
+    /// The catalog recommends a version only a newer MacGacha can install.
+    func dependencyNeedsAppUpdate(_ familyID: String) -> Bool {
+        guard let update = runtimeCatalog?.catalog.needsAppUpdate else { return false }
+        return update.bundles.contains { "bundle-" + $0.rawValue == familyID } || update.helpers.contains { "component-" + $0.rawValue == familyID }
+    }
+
     /// Stops a background install. The version games use stays as it is.
     func cancelDependencyAutoUpdate(for familyID: String) {
         dependencyAutoUpdateSuppressed.insert(familyID)
