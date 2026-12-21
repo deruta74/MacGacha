@@ -188,6 +188,8 @@ public struct StorageInventory: StorageServicing {
                 .flatMap { $0.components.map(\.rawValue) })
             let store = RuntimeStore(paths: paths)
             let installed = try store.installed()
+            // Removal keeps components while a bundle from a newer app may share them.
+            let unlisted = try RuntimeBundleManager.hasUnlistedBundles(paths: paths, manifest: manifest)
             // Bundle metadata is inspected by the caller's normal runtime scan.
             // Enumerate their contained directories without contacting a catalog.
             var bundleComponents: Set<SafeIdentifier> = []
@@ -199,14 +201,14 @@ public struct StorageInventory: StorageServicing {
                     bundle.components.allSatisfy({ !protected.contains($0.rawValue) }),
                     removableComponents(bundle.components.map(\.rawValue)) else { continue }
                 let shared = Set(manifest.bundles.filter { $0.id != bundle.id }.flatMap(\.components))
-                let removed = manifest.components.filter { bundle.components.contains($0.id) && !shared.contains($0.id) }
+                let removed = unlisted ? [] : manifest.components.filter { bundle.components.contains($0.id) && !shared.contains($0.id) }
                 var targets = [target] + (try removed.map { try SafeRelativePath("Runtimes/\($0.kind.rawValue)/\($0.version)") })
                 let helper = try SafeRelativePath("Runtimes/GameMode/\(bundle.id)")
                 if try fs.itemType(at: helper, allowingLeafSymlink: true) != nil { targets.append(helper) }
                 if let bytes = try sum(fs, targets), let item = try candidate(.runtimeVersion,
                     targets: targets, bytes: bytes, fs: fs, runtime: bundle.id.rawValue) { candidates.append(item) }
             }
-            for component in installed {
+            for component in unlisted ? [] : installed {
                 let id = "\(component.kind.idPrefix)-\(component.version)"
                 guard item == nil || item?.runtimeID == id, !protected.contains(id), !bundleComponents.contains(try SafeIdentifier(id)), removableComponents([id]) else { continue }
                 let target = try SafeRelativePath("Runtimes/\(component.kind.rawValue)/\(component.version)")

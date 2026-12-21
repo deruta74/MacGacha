@@ -109,7 +109,8 @@ import RuntimeManager
                     let retainedBundleIDs = Set(installedBundles.keys).union(referenced)
                     let componentReferences = Set(manifest.bundles.filter { retainedBundleIDs.contains($0.id.rawValue) }
                         .flatMap { $0.components.map(\.rawValue) }).union(referenced)
-                    for componentID in bundle.components where !componentReferences.contains(componentID.rawValue) {
+                    let unlisted = try await BlockingIO.run { try RuntimeBundleManager.hasUnlistedBundles(paths: paths, manifest: manifest) }
+                    for componentID in bundle.components where !unlisted && !componentReferences.contains(componentID.rawValue) {
                         if let descriptor = manifest.component(id: componentID),
                             let component = installed.first(where: { $0.kind == descriptor.kind && $0.version == descriptor.version.rawValue }) {
                             try await services.remove(component)

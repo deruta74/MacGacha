@@ -10,7 +10,7 @@ struct RuntimeCatalogContract: Sendable {
     init(_ manifest: RuntimeManifest) { baseline = .bundled(manifest) }
 
     func validate(_ catalog: RuntimeCatalog) throws {
-        guard catalog.schemaVersion == 1, catalog.clientContract == RuntimeCatalog.clientContract else {
+        guard catalog.schemaVersion == 1, [RuntimeCatalog.clientContract, RuntimeCatalog.tolerantContract].contains(catalog.clientContract) else {
             throw catalogError("Unsupported contract")
         }
         guard catalog.bundleBindings.count <= 64, catalog.helperBindings.count <= 256,
@@ -22,32 +22,13 @@ struct RuntimeCatalogContract: Sendable {
             throw catalogError("Invalid bindings or recommendations")
         }
         for component in catalog.manifest.components {
-            guard component.url.map({ $0.scheme?.lowercased() == "https" }) ?? true,
-                component.patch.map({ $0.url.scheme?.lowercased() == "https" }) ?? true,
-                component.license.url.scheme?.lowercased() == "https",
-                baseline.manifest.components.contains(where: { compatibleLayout(component, $0) }),
-                component.patch.map({ $0.helperSha256 == D3DMetalLocalPatch.trustedHelper }) ?? true else {
-                throw catalogError("Unsupported component layout or URL")
-            }
+            guard supports(component) else { throw catalogError("Unsupported component layout or URL") }
         }
         for binding in catalog.bundleBindings {
-            guard let profile = baseline.manifest.bundles.first(where: { $0.id == binding.profileID }),
-                let bundle = catalog.manifest.bundles.first(where: { $0.id == binding.bundleID }),
-                bundle.backend == profile.backend, bundle.environment == profile.environment,
-                bundle.components.count == profile.components.count else {
+            guard let bundle = catalog.manifest.bundles.first(where: { $0.id == binding.bundleID }) else {
                 throw catalogError("Unknown or incompatible bundle profile")
             }
-            // A remote ID like cn-dxmt-v1 would alias the CN edition's prefix.
-            guard bundle.id == profile.id || bundle.id.rawValue.hasPrefix(bundle.backend.rawValue + "-") else {
-                throw catalogError("Runtime bundle ID must start with its backend")
-            }
-            for id in bundle.components {
-                guard let component = catalog.manifest.component(id: id),
-                    profile.components.compactMap({ baseline.manifest.component(id: $0) })
-                        .contains(where: { compatibleLayout(component, $0) }) else {
-                    throw catalogError("Incompatible bundle component")
-                }
-            }
+            try validate(bundle, profileID: binding.profileID, components: catalog.manifest.components)
         }
         let helpers = catalog.manifest.components.filter { catalogHelperKinds.contains($0.kind) }
         guard Set(helpers.map(\.id)) == Set(catalog.helperBindings.map(\.componentID)) else {
@@ -58,15 +39,45 @@ struct RuntimeCatalogContract: Sendable {
                 !binding.profileIDs.isEmpty, binding.profileIDs.count <= 64,
                 Set(binding.profileIDs).count == binding.profileIDs.count else { throw catalogError("Invalid helper binding") }
             for profile in binding.profileIDs {
-                guard baseline.helperBindings.contains(where: { known in
-                    baseline.manifest.component(id: known.componentID)?.kind == component.kind && known.profileIDs.contains(profile)
-                }) else { throw catalogError("Unsupported helper compatibility") }
+                guard supportsHelper(kind: component.kind, profile: profile) else { throw catalogError("Unsupported helper compatibility") }
             }
         }
         let recommended = RuntimeCatalogSelections(
             bundles: catalog.recommendedBundles.mapValues { RuntimeCatalogSelection(id: $0) },
             helpers: catalog.recommendedHelpers.mapValues { RuntimeCatalogSelection(id: $0) })
         try validate(recommended, in: catalog)
+    }
+
+    func supports(_ component: RuntimeComponent) -> Bool {
+        component.url.map { $0.scheme?.lowercased() == "https" } ?? true
+            && component.patch.map { $0.url.scheme?.lowercased() == "https" } ?? true
+            && component.license.url.scheme?.lowercased() == "https"
+            && baseline.manifest.components.contains { compatibleLayout(component, $0) }
+    }
+
+    func validate(_ bundle: RuntimeBundle, profileID: SafeIdentifier, components: [RuntimeComponent]) throws {
+        guard let profile = baseline.manifest.bundles.first(where: { $0.id == profileID }),
+            bundle.backend == profile.backend, bundle.environment == profile.environment,
+            bundle.components.count == profile.components.count else {
+            throw catalogError("Unknown or incompatible bundle profile")
+        }
+        // A remote ID like cn-dxmt-v1 would alias the CN edition's prefix.
+        guard bundle.id == profile.id || bundle.id.rawValue.hasPrefix(bundle.backend.rawValue + "-") else {
+            throw catalogError("Runtime bundle ID must start with its backend")
+        }
+        for id in bundle.components {
+            guard let component = components.first(where: { $0.id == id }),
+                profile.components.compactMap({ baseline.manifest.component(id: $0) })
+                    .contains(where: { compatibleLayout(component, $0) }) else {
+                throw catalogError("Incompatible bundle component")
+            }
+        }
+    }
+
+    func supportsHelper(kind: ComponentKind, profile: SafeIdentifier) -> Bool {
+        baseline.helperBindings.contains { known in
+            baseline.manifest.component(id: known.componentID)?.kind == kind && known.profileIDs.contains(profile)
+        }
     }
 
     func validate(_ selections: RuntimeCatalogSelections, in catalog: RuntimeCatalog) throws {
@@ -82,10 +93,7 @@ struct RuntimeCatalogContract: Sendable {
             for (kind, helper) in selections.helpers {
                 // A helper scoped to D3DMetal is irrelevant to DXMT. A helper
                 // required by this profile must support the selected revision.
-                let applicable = baseline.helperBindings.contains { known in
-                    baseline.manifest.component(id: known.componentID)?.kind == kind && known.profileIDs.contains(profile)
-                }
-                if applicable {
+                if supportsHelper(kind: kind, profile: profile) {
                     guard (catalog.helperBindings + baseline.helperBindings).contains(where: {
                         $0.componentID == helper.id && $0.profileIDs.contains(profile)
                     }) else {
@@ -105,29 +113,68 @@ struct RuntimeCatalogContract: Sendable {
     /// immutable remote binding history. App-owned helper/profile extensions
     /// remain separate and are consulted by snapshot compatibility lookups.
     func restoring(_ state: RuntimeCatalogStoredState) throws -> RuntimeCatalogSnapshot {
-        try validate(state.catalog)
-        let components = try merge(state.catalog.manifest.components, baseline.manifest.components, id: { $0.id })
-        let bundles = try merge(state.catalog.manifest.bundles, baseline.manifest.bundles, id: { $0.id })
+        guard let stored = state.catalog else { throw catalogError("Stored catalog is unreadable") }
+        let tolerant = stored.clientContract == RuntimeCatalog.tolerantContract
+        // An earlier catalog can predate a family this app added. It starts with the app's own version.
+        let bundleChoices = stored.recommendedBundles.merging(baseline.recommendedBundles) { published, _ in published }
+        let helperChoices = stored.recommendedHelpers.merging(baseline.recommendedHelpers) { published, _ in published }
+        if bundleChoices.count == stored.recommendedBundles.count, helperChoices.count == stored.recommendedHelpers.count { try validate(stored) }
+        let components = try merge(stored.manifest.components, baseline.manifest.components, id: { $0.id })
+        let bundles = try merge(stored.manifest.bundles, baseline.manifest.bundles, id: { $0.id })
         // A later app can bundle an already-known remote release. bundled()
         // generates a self-profile for it, but the persisted release retains
         // its original supported compiled profile. Strict descriptor merging
         // above proves that this is the identical bundle, not identity reuse.
-        let existingBundleIDs = Set(state.catalog.bundleBindings.map(\.bundleID))
-        let bindings = state.catalog.bundleBindings + baseline.bundleBindings.filter { !existingBundleIDs.contains($0.bundleID) }
-        var helpers = state.catalog.helperBindings
+        let existingBundleIDs = Set(stored.bundleBindings.map(\.bundleID))
+        let bindings = stored.bundleBindings + baseline.bundleBindings.filter { !existingBundleIDs.contains($0.bundleID) }
+        var helpers = stored.helperBindings
         for compiled in baseline.helperBindings {
             if let old = helpers.first(where: { $0.componentID == compiled.componentID }) {
-                guard Set(old.profileIDs).isSubset(of: Set(compiled.profileIDs)) else {
+                guard tolerant || Set(old.profileIDs).isSubset(of: Set(compiled.profileIDs)) else {
                     throw catalogError("Compiled helper compatibility regressed")
                 }
             } else { helpers.append(compiled) }
         }
-        let catalog = RuntimeCatalog(revision: state.catalog.revision,
+        var catalog = RuntimeCatalog(revision: stored.revision, clientContract: stored.clientContract,
             manifest: try RuntimeManifest(components: components, bundles: bundles), bundleBindings: bindings,
-            helperBindings: helpers, recommendedBundles: state.catalog.recommendedBundles,
-            recommendedHelpers: state.catalog.recommendedHelpers)
+            helperBindings: helpers, recommendedBundles: bundleChoices, recommendedHelpers: helperChoices)
+        catalog.needsAppUpdate = stored.needsAppUpdate
         try validate(catalog)
-        return try RuntimeCatalogSnapshot(catalog: catalog, selections: state.selections, contract: self)
+        var selections = state.selections
+        for (backend, id) in catalog.recommendedBundles where selections.bundles[backend] == nil { selections.bundles[backend] = .init(id: id) }
+        for (kind, id) in catalog.recommendedHelpers where selections.helpers[kind] == nil { selections.helpers[kind] = .init(id: id) }
+        if tolerant { selections = repairing(selections, in: catalog) }
+        return try RuntimeCatalogSnapshot(catalog: catalog, selections: selections, contract: self)
+    }
+
+    /// A newer app can leave a selection this one passes over. Losing one choice
+    /// must not make every dependency unavailable or drop the choices that still work.
+    private func repairing(_ selections: RuntimeCatalogSelections, in catalog: RuntimeCatalog) -> RuntimeCatalogSelections {
+        guard (try? validate(selections, in: catalog)) == nil else { return selections }
+        var result = RuntimeCatalogSelections(bundles: [:], helpers: [:])
+        for (backend, id) in catalog.recommendedBundles {
+            let selected = selections.bundles[backend]
+            let known = catalog.manifest.bundles.contains { $0.id == selected?.id && $0.backend == backend }
+            result.bundles[backend] = known ? selected : .init(id: id)
+        }
+        let profiles = result.bundles.values.compactMap { selected in catalog.bundleBindings.first { $0.bundleID == selected.id }?.profileID }
+        for (kind, id) in catalog.recommendedHelpers {
+            let usable = catalog.manifest.components.filter { $0.kind == kind && helper($0.id, kind: kind, serves: profiles, in: catalog) }.map(\.id)
+            if let selected = selections.helpers[kind], usable.contains(selected.id) { result.helpers[kind] = selected }
+            else { result.helpers[kind] = .init(id: usable.contains(id) ? id : usable.first ?? id) }
+        }
+        if (try? validate(result, in: catalog)) != nil { return result }
+        return RuntimeCatalogSelections(bundles: catalog.recommendedBundles.mapValues { .init(id: $0) },
+            helpers: catalog.recommendedHelpers.mapValues { .init(id: $0) })
+    }
+
+    /// Whether a helper supports every one of these profiles that uses its kind.
+    func helper(_ id: SafeIdentifier, kind: ComponentKind, serves profiles: [SafeIdentifier], in catalog: RuntimeCatalog) -> Bool {
+        helper(id, kind: kind, serves: profiles, bindings: catalog.helperBindings)
+    }
+    func helper(_ id: SafeIdentifier, kind: ComponentKind, serves profiles: [SafeIdentifier], bindings: [RuntimeCatalogHelperBinding]) -> Bool {
+        let known = Set((bindings + baseline.helperBindings).filter { $0.componentID == id }.flatMap(\.profileIDs))
+        return profiles.allSatisfy { !supportsHelper(kind: kind, profile: $0) || known.contains($0) }
     }
 
     func merging(_ update: RuntimeCatalog, into history: RuntimeCatalog) throws -> RuntimeCatalog {
@@ -149,8 +196,16 @@ struct RuntimeCatalogContract: Sendable {
                 !update.helperBindings.contains { $0.componentID == old.componentID }
             }
         } else {
-            bindings = try merge(history.bundleBindings, update.bundleBindings, id: { $0.bundleID })
-            helpers = try merge(history.helperBindings, update.helperBindings, id: { $0.componentID })
+            // A binding this app supplied itself was never published. The catalog may
+            // publish the same version later for apps that do not ship it.
+            let own = try Set(baseline.bundleBindings.map { try catalogBytes($0) } + baseline.helperBindings.map { try catalogBytes($0) })
+            let tolerant = update.clientContract == RuntimeCatalog.tolerantContract
+            bindings = try merge(history.bundleBindings.filter { old in
+                try !tolerant || !own.contains(catalogBytes(old)) || !update.bundleBindings.contains { $0.bundleID == old.bundleID }
+            }, update.bundleBindings, id: { $0.bundleID })
+            helpers = try merge(history.helperBindings.filter { old in
+                try !tolerant || !own.contains(catalogBytes(old)) || !update.helperBindings.contains { $0.componentID == old.componentID }
+            }, update.helperBindings, id: { $0.componentID })
         }
         if update.revision == history.revision {
             guard components.count == history.manifest.components.count, bundles.count == history.manifest.bundles.count,
@@ -159,9 +214,10 @@ struct RuntimeCatalogContract: Sendable {
                 throw catalogError("Changed catalog at same revision")
             }
         }
-        let merged = RuntimeCatalog(revision: update.revision,
+        var merged = RuntimeCatalog(revision: update.revision, clientContract: update.clientContract,
             manifest: try RuntimeManifest(components: components, bundles: bundles), bundleBindings: bindings,
             helperBindings: helpers, recommendedBundles: update.recommendedBundles, recommendedHelpers: update.recommendedHelpers)
+        merged.needsAppUpdate = update.needsAppUpdate
         try validate(merged)
         return merged
     }

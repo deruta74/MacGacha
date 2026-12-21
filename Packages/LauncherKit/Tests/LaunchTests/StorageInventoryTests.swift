@@ -306,6 +306,10 @@ struct StorageInventoryTests {
         try await service.validateRuntimeCandidate(item, context: context)
         let newContext = StorageContext(region: .global, selectedRuntimeIDs: ["wine-old"], manifest: context.manifest)
         await #expect(throws: (any Error).self) { try await service.validateRuntimeCandidate(item, context: newContext) }
+        // A bundle this app does not list may use any of them.
+        try fs.writeAtomically(Data(), to: SafeRelativePath("Runtimes/bundles/dxmt-from-a-newer-app/.macgacha-bundle.json"))
+        #expect(try await service.refresh(context).candidates.allSatisfy { $0.kind != .runtimeVersion })
+        await #expect(throws: (any Error).self) { try await service.validateRuntimeCandidate(item, context: context) }
     }
 
     @Test(arguments: [false, true])

@@ -213,6 +213,12 @@ private struct DependencyCard: View {
                 if offersWineChoice { ActiveVersionLine(row: row, wineChoice: true) } else if !showsVersions { ActiveVersionLine(row: row) }
                 if let newer = recommendedOverPin { RecommendedWineNote(newer: newer) }
                 if let autoUpdate { AutoUpdateNote(state: autoUpdate, group: group, wineChoice: offersWineChoice) }
+                if model.dependencyNeedsAppUpdate(group.id) {
+                    Label("A newer version needs a MacGacha update.", systemImage: "arrow.up.circle")
+                        .labelStyle(TintedIconLabelStyle(tint: .secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .detailStyle()
+                }
             }
         case .damaged:
             Text("A copy on disk is damaged. Remove it, then set it up again.").detailStyle()

@@ -27,20 +27,20 @@ import TestSupport
         #expect(RuntimeCatalogFetcher.allows(RuntimeCatalogFetcher.primaryURL))
         #expect(RuntimeCatalogFetcher.allows(RuntimeCatalogFetcher.primarySignatureURL))
         for name in ["runtime-catalog.json", "runtime-catalog.json.sig"] {
-            #expect(RuntimeCatalogFetcher.allows(URL(string: "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v1/\(name)")!))
+            #expect(RuntimeCatalogFetcher.allows(URL(string: "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v2/\(name)")!))
         }
-        for value in ["http://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json",
+        for value in ["http://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v2/runtime-catalog.json",
             "https://github.com/other/repository/releases/download/catalog.json",
-            "https://github.com/MacGacha/Wine/releases/download/runtime-catalog-v1/runtime-catalog.json",
-            "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v2/runtime-catalog.json",
+            "https://github.com/MacGacha/Wine/releases/download/runtime-catalog-v2/runtime-catalog.json",
+            "https://github.com/MacGacha/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json",
             "https://github.com.evil.example/asset", "https://user@release-assets.githubusercontent.com/asset",
             "https://release-assets.githubusercontent.com:8443/asset",
-            "http://macgacha.lo7ted.com/runtime-catalog/v1/runtime-catalog.json",
-            "https://macgacha.lo7ted.com/runtime-catalog/v1/r6/runtime-catalog.json",
-            "https://macgacha.lo7ted.com:8443/runtime-catalog/v1/runtime-catalog.json",
-            "https://macgacha.lo7ted.com.evil.example/runtime-catalog/v1/runtime-catalog.json",
-            "https://macgacha.lo7ted.com/runtime-catalog/v1/runtime-catalog.json?x=1",
-            "https://user@macgacha.lo7ted.com/runtime-catalog/v1/runtime-catalog.json"] {
+            "http://macgacha.lo7ted.com/runtime-catalog/v2/runtime-catalog.json",
+            "https://macgacha.lo7ted.com/runtime-catalog/v2/r6/runtime-catalog.json",
+            "https://macgacha.lo7ted.com:8443/runtime-catalog/v2/runtime-catalog.json",
+            "https://macgacha.lo7ted.com.evil.example/runtime-catalog/v2/runtime-catalog.json",
+            "https://macgacha.lo7ted.com/runtime-catalog/v2/runtime-catalog.json?x=1",
+            "https://user@macgacha.lo7ted.com/runtime-catalog/v2/runtime-catalog.json"] {
             #expect(!RuntimeCatalogFetcher.allows(URL(string: value)!))
         }
     }

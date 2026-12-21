@@ -6,13 +6,17 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import io
 import re
 import subprocess
+import tarfile
+import zipfile
 import time
 import urllib.parse
 import urllib.request
 
 LIMIT = 1 << 20
+STRICT, TOLERANT = "macgacha-runtime-v1", "macgacha-runtime-v2"
 WINE_1120_PROFILES = {"d3dmetal-wine11.20-gptk4.0b3", "d3dmetal-wine11.20mg1.0-gptk4.0b3"}
 WINE_1122_SURROUND_PROFILES = {"d3dmetal-wine11.22mg1.0-gptk4.0b3"}
 HELPERS = {"jadeite", "steamShim", "crypt32Fix", "surroundAudio", "genshinFps"}
@@ -65,8 +69,18 @@ def compatible_layout(component, compiled):
             and component.get("wineBinary") == compiled.get("wineBinary")
             and component.get("overlay", []) == compiled.get("overlay", []))
 
+def ranked(value, tolerant):
+    """Recommendations from newest to oldest. Only the tolerant contract may list several."""
+    values = value if tolerant and isinstance(value, list) else [value]
+    require(0 < len(values) <= 8 and all(isinstance(v, str) for v in values) and len(set(values)) == len(values), "Invalid recommendation list")
+    return values
+
 def validate(catalog, baseline, previous=None, resume_identical=False):
-    require(catalog["schemaVersion"] == 1 and catalog["clientContract"] == "macgacha-runtime-v1", "Unsupported catalog contract")
+    """`baseline` is the manifest of the newest app. Older apps pass over entries they do not support."""
+    contract = catalog["clientContract"]
+    require(catalog["schemaVersion"] == 1 and contract in {STRICT, TOLERANT}, "Unsupported catalog contract")
+    tolerant = contract == TOLERANT
+    require(not (previous and previous["clientContract"] == TOLERANT and not tolerant), "Catalog contract regressed")
     require(type(catalog["revision"]) is int and 0 < catalog["revision"] < 2**64, "Invalid revision")
     require(len(json.dumps(catalog).encode()) <= LIMIT, "Catalog exceeds 1 MiB")
     manifest = catalog["manifest"]
@@ -75,6 +89,9 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
     bundles = indexed(manifest["bundles"], "id")
     for identity, bundle in bundles.items():
         require(identity.startswith(bundle["backend"] + "-"), "Bundle ID must start with its backend")
+    # The app installs into case-insensitive folders and rejects the whole catalog on a collision.
+    require(len({(c["kind"], c["version"].lower()) for c in components.values()}) == len(components)
+            and len({i.lower() for i in bundles}) == len(bundles), "Identities differ only by case")
     require(len(components) <= 256 and len(bundles) <= 64, "Catalog count exceeds limit")
     bindings = indexed(catalog["bundleBindings"], "bundleID")
     helpers = indexed(catalog["helperBindings"], "componentID")
@@ -83,6 +100,10 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
     require(set(catalog["recommendedHelpers"]) == {c["kind"] for c in baseline["components"] if c["kind"] in HELPERS}, "Incomplete helper recommendations")
     require(set(bindings) == set(bundles), "Missing bundle compatibility binding")
     require(set(helpers) == {c["id"] for c in components.values() if c["kind"] in HELPERS}, "Missing helper compatibility binding")
+    for entry in [*components.values(), *bundles.values()]:
+        requires = entry.get("requires", [])
+        require("requires" not in entry or tolerant and requires and isinstance(requires, list) and len(set(requires)) == len(requires)
+                and all(isinstance(r, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", r) for r in requires), "Invalid capability requirement")
     for component in components.values():
         kind, version = component["kind"], component["version"]
         require(any(compatible_layout(component, c) for c in baseline["components"]), "Unsupported component layout")
@@ -107,8 +128,10 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
             require(type(patch["size"]) is int and 0 < patch["size"] <= 16 << 30
                     and type(patch["installedSize"]) is int and 0 <= patch["installedSize"] <= 64 << 30,
                     "Invalid patch archive size")
-            require(patch["helperSha256"] == {"algorithm": "sha256",
-                    "hex": "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9"},
+            helper = patch["helperSha256"]
+            require(helper["algorithm"] == "sha256" and re.fullmatch(r"[0-9a-f]{64}", helper["hex"]) is not None, "Invalid patch helper digest")
+            # Apps up to 0.5.1 read the strict contract and accept only this helper.
+            require(tolerant or helper["hex"] == "efe97f47e0fa110d27402a5d064beed024df872979fc2ddcce4a4237e91477e9",
                     "Unsupported D3DMetal patch helper")
     for identity, bundle in bundles.items():
         profile = bindings[identity]["profileID"]
@@ -128,21 +151,24 @@ def validate(catalog, baseline, previous=None, resume_identical=False):
         if components[identity]["kind"] in {"surroundAudio", "crypt32Fix"}:
             profiles = (WINE_1122_SURROUND_PROFILES if identity.startswith("surround-audio-wine-11.22-") else WINE_1120_PROFILES)
             require(set(binding["profileIDs"]) <= profiles, "ABI-specific helper profile changed")
-    for backend, identity in catalog["recommendedBundles"].items():
-        require(identity in bundles and bundles[identity]["backend"] == backend, "Invalid bundle recommendation")
-    for kind, identity in catalog["recommendedHelpers"].items():
-        require(identity in helpers and components[identity]["kind"] == kind, "Invalid helper recommendation")
-    for bundle_id in catalog["recommendedBundles"].values():
+    bundle_choices = {k: ranked(v, tolerant) for k, v in catalog["recommendedBundles"].items()}
+    helper_choices = {k: ranked(v, tolerant) for k, v in catalog["recommendedHelpers"].items()}
+    for backend, identities in bundle_choices.items():
+        require(all(i in bundles and bundles[i]["backend"] == backend for i in identities), "Invalid bundle recommendation")
+    for kind, identities in helper_choices.items():
+        require(all(i in helpers and components[i]["kind"] == kind for i in identities), "Invalid helper recommendation")
+    for bundle_id in (i for identities in bundle_choices.values() for i in identities):
         profile = bindings[bundle_id]["profileID"]
-        for kind, helper_id in catalog["recommendedHelpers"].items():
+        for kind, identities in helper_choices.items():
             applicable = kind not in {"surroundAudio", "crypt32Fix"} or profile in WINE_1120_PROFILES or (
                 kind == "surroundAudio" and profile in WINE_1122_SURROUND_PROFILES)
             # New compiled profiles can extend app-owned helper compatibility
             # without rewriting immutable historical remote bindings.
-            compiled_extension = kind not in {"surroundAudio", "crypt32Fix"} and any(
-                c["id"] == helper_id and c["kind"] == kind for c in baseline["components"])
-            require(not applicable or profile in helpers[helper_id]["profileIDs"] or compiled_extension,
-                    "Incompatible recommended helper")
+            def fits(helper_id):
+                return profile in helpers[helper_id]["profileIDs"] or kind not in {"surroundAudio", "crypt32Fix"} and any(
+                    c["id"] == helper_id and c["kind"] == kind for c in baseline["components"])
+            newest = bundle_id == bundle_choices[bundles[bundle_id]["backend"]][0]
+            require(not applicable or (fits(identities[0]) if newest else any(map(fits, identities))), "Incompatible recommended helper")
     for old in [baseline] + ([previous["manifest"]] if previous else []):
         for field, values in [("components", components), ("bundles", bundles)]:
             for item in old[field]: require(values.get(item["id"]) == item, "Historical identity removed or changed")
@@ -174,6 +200,23 @@ def verify_consent_asset(component):
     require(asset is not None and asset.get("state") == "uploaded" and asset.get("size") == component["size"]
             and asset.get("digest") == "sha256:" + component["sha256"]["hex"], "Consent asset digest or size unavailable/mismatched")
 
+def verify_patch_helper(patch, opener):
+    """The patch archive holds no Apple files, so it can be read here. A wrong helper digest would fail every install."""
+    request = urllib.request.Request(patch["url"], headers={"User-Agent": "MacGacha-Catalog-Validator", "Accept-Encoding": "identity"})
+    with opener.open(request, timeout=30) as response:
+        require(response.status == 200, "Patch request failed")
+        data = response.read(min(patch["size"], 64 << 20) + 1)
+    require(len(data) == patch["size"] and hashlib.sha256(data).hexdigest() == patch["sha256"]["hex"], "Patch digest or size mismatch")
+    if patch["archive"] == "zip":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()}
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            files = {m.name.removeprefix("./"): archive.extractfile(m).read() for m in archive.getmembers() if m.isfile()}
+    helper = files.get("prepare-d3dmetal-runtime")
+    require(helper is not None and files.get("libD3DMetalSidecar.dylib"), "Patch archive is incomplete")
+    require(hashlib.sha256(helper).hexdigest() == patch["helperSha256"]["hex"], "Patch helper digest mismatch")
+
 def verify_assets(catalog, baseline, previous):
     known = {c["id"]: c for c in (previous["manifest"] if previous else baseline)["components"]}
     opener = urllib.request.build_opener(HTTPSRedirect())
@@ -181,7 +224,9 @@ def verify_assets(catalog, baseline, previous):
         if component["sourceMode"] not in {"download", "patchedDownload"} or known.get(component["id"]) == component: continue
         if component.get("consent"):
             verify_consent_asset(component)
-            if component.get("patch"): verify_consent_asset(component["patch"])
+            if component.get("patch"):
+                verify_consent_asset(component["patch"])
+                verify_patch_helper(component["patch"], opener)
             print("Verified release descriptor", component["id"])
             continue
         digest, count, deadline = hashlib.sha256(), 0, time.monotonic() + 1200

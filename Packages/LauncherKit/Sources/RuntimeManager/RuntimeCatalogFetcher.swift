@@ -7,16 +7,17 @@ import DownloadEngine
 /// Metadata only. Archive downloads still use the existing verified installer.
 public struct RuntimeCatalogFetcher: Sendable {
     /// Primary source, served from MacGacha/runtime-catalog. The signature makes the host untrusted.
-    public static let primaryURL = URL(string: "https://macgacha.lo7ted.com/runtime-catalog/v1/runtime-catalog.json")!
+    public static let primaryURL = URL(string: "https://macgacha.lo7ted.com/runtime-catalog/v2/runtime-catalog.json")!
     public static let primarySignatureURL = URL(string: primaryURL.absoluteString + ".sig")!
-    /// GitHub release channel, mirrored by the catalog repository for older app versions and used here as the fallback.
-    public static let url = URL(string: "https://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v1/runtime-catalog.json")!
+    /// GitHub release channel, mirrored by the catalog repository and used as the fallback.
+    /// Apps up to 0.5.1 read the separate v1 catalog.
+    public static let url = URL(string: "https://github.com/deruta74/MacGacha/releases/download/runtime-catalog-v2/runtime-catalog.json")!
     public static let byteLimit = 1 << 20
     public static let signatureURL = URL(string: url.absoluteString + ".sig")!
     /// If the repository moves to the MacGacha organization, GitHub redirects the
     /// published URL there. Accept exactly the same channel assets at that path.
     static let redirectPaths: Set<String> = Set(["deruta74/MacGacha", "MacGacha/MacGacha"].flatMap { repository in
-        ["runtime-catalog.json", "runtime-catalog.json.sig"].map { "/\(repository)/releases/download/runtime-catalog-v1/\($0)" }
+        ["runtime-catalog.json", "runtime-catalog.json.sig"].map { "/\(repository)/releases/download/runtime-catalog-v2/\($0)" }
     })
     private let client: any HTTPClient
     private let timeout: Duration

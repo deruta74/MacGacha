@@ -33,16 +33,6 @@ import TestSupport
         #expect(runner.calls == 0)
     }
 
-    @Test func untrustedCatalogDigestNeverRuns() async throws {
-        let root = try TempDir()
-        let f = try PatchFixture(root: root.url)
-        let runner = PatchRunner(.exit(0))
-        await #expect(throws: LauncherError.io("Unsupported D3DMetal patch helper")) {
-            try await f.apply(runner, trusted: D3DMetalLocalPatch.trustedHelper)
-        }
-        #expect(runner.calls == 0)
-    }
-
     @Test func successfulPatchWritesRuntimeMarker() async throws {
         let root = try TempDir()
         let f = try PatchFixture(root: root.url)
@@ -96,9 +86,9 @@ private struct PatchFixture {
         fs = try ContainedFileSystem(root: root)
     }
 
-    func apply(_ runner: PatchRunner, trusted: Digest? = nil, immediateTimeout: Bool = false) async throws {
+    func apply(_ runner: PatchRunner, immediateTimeout: Bool = false) async throws {
         try await D3DMetalLocalPatch.apply(fs: fs, root: root, incoming: incoming, patchFiles: patchFiles,
-            output: SafeRelativePath("prepared"), patch: patch, trusted: trusted ?? digest, runner: runner,
+            output: SafeRelativePath("prepared"), patch: patch, runner: runner,
             timeout: .seconds(600), timeoutWait: { _ in
                 // The hung case returns at once. Other cases park until the group cancels this task.
                 if !immediateTimeout { try await Task.sleep(for: .seconds(86_400)) }
