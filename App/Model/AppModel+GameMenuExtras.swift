@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import AppKit
 import Foundation
 import GameLibrary
 import Launch
@@ -47,6 +48,15 @@ struct DockGame: Identifiable, Equatable {
             guard try fs.itemType(at: path) == .directory else { return nil }
             return path.resolved(against: root)
         } catch { return nil }
+    }
+
+    /// Reveals the edition's newest session log, or the Logs folder when it has none yet.
+    func showSessionLogs(for id: String) {
+        let logs = paths.logs
+        Task {
+            let newest = try? await BlockingIO.run { try LaunchLogFiles.latestSessionLogURL(for: id, in: logs) }
+            NSWorkspace.shared.activateFileViewerSelecting([newest ?? logs])
+        }
     }
 
     var screenshotsMenuTitle: String { String(localized: "Open Screenshots") }

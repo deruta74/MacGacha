@@ -245,7 +245,7 @@ struct AppModelLaunchTests {
         #expect(rows["display"]?.previous == priorDisplay.name)
         #expect(rows["display"]?.attempted == newDisplay.name)
         #expect(model.launchConfigurationDisplay(attempted) == LaunchConfigurationDisplay(gameBuild: "9.1.0",
-            runtime: bundle.displayName, components: "Wine 11.22-macgacha-1.0", backend: "D3DMetal",
+            runtime: bundle.displayName, components: ListFormatter.localizedString(byJoining: ["Wine 11.22-macgacha-1.0", "\(shim) proton-10.0-4"]), backend: "D3DMetal",
             macOS: String(localized: "Unknown"), macGacha: String(localized: "Unknown")))
     }
 

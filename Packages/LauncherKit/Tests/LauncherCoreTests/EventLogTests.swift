@@ -156,3 +156,22 @@ private func eventLogTempDirectory() throws -> URL {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
+
+@Test func separateEventLogsShareRotation() async throws {
+    let directory = try eventLogTempDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let logs = (0..<4).map { _ in EventLog(directory: directory, maxFileBytes: 512, keepFiles: 64) }
+    await withTaskGroup(of: Void.self) { group in
+        for index in 0..<64 { group.addTask { await logs[index % 4].log(.debug, "parallel", "record \(index)") } }
+    }
+    var messages: [String] = []
+    for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        where file.pathExtension == "log" {
+        let data = try Data(contentsOf: file)
+        #expect(data.count <= 512)
+        for line in data.split(separator: 10) {
+            messages.append(try JSONDecoder().decode(EventLog.Record.self, from: line).message)
+        }
+    }
+    #expect(messages.sorted() == (0..<64).map { "record \($0)" }.sorted())
+}

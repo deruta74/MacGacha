@@ -36339,6 +36339,88 @@
         }
       }
     },
+    "Show Session Logs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzungsprotokolle anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar registros de sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les journaux de session"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tampilkan Log Sesi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションログを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 로그 보기"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar registros de sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать журналы сеансов"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงบันทึกเซสชัน"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показати журнали сеансів"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện nhật ký phiên"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示会话日志"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示工作階段日誌"
+          }
+        }
+      }
+    },
     "Show the animated background" : {
       "localizations" : {
         "de" : {
@@ -39378,6 +39460,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前無法取用遊戲或遊戲資料夾。請稍後在遊戲選單中選擇「移動…」再試一次。"
+          }
+        }
+      }
+    },
+    "The game is now in %@. Check the files left in %@ before deleting anything." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Spiel ist jetzt in %1$@. Prüfe die in %2$@ verbliebenen Dateien, bevor du etwas löschst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El juego está ahora en %1$@. Revisa los archivos que quedan en %2$@ antes de borrar nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jeu se trouve maintenant dans %1$@. Vérifiez les fichiers restés dans %2$@ avant toute suppression."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game kini berada di %1$@. Periksa file yang tersisa di %2$@ sebelum menghapus apa pun."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームの移動先は%1$@です。削除する前に、%2$@に残っているファイルを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게임이 %1$@(으)로 이동했습니다. 삭제하기 전에 %2$@에 남아 있는 파일을 확인하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O jogo agora está em %1$@. Confira os arquivos que ficaram em %2$@ antes de excluir qualquer coisa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Теперь игра находится в %1$@. Перед удалением проверьте файлы, оставшиеся в %2$@."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตอนนี้เกมอยู่ที่ %1$@ ตรวจสอบไฟล์ที่เหลือใน %2$@ ก่อนลบสิ่งใด"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тепер гра розташована в %1$@. Перед видаленням перевірте файли, що залишилися в %2$@."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trò chơi hiện nằm trong %1$@. Hãy kiểm tra các tệp còn lại trong %2$@ trước khi xóa bất kỳ thứ gì."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏已移至 %1$@。删除前，请先检查 %2$@ 中剩余的文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲已移至 %1$@。刪除前，請先檢查 %2$@ 中剩餘的檔案。"
           }
         }
       }

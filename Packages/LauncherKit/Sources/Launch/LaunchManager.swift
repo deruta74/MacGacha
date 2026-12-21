@@ -51,6 +51,7 @@ public actor LaunchManager {
     private var reservedGame: String?
     private var recovering = false
     private var guardRecoveries: Set<String> = []
+    private var freezeWrites: [String: Task<Void, any Error>] = [:]
     private var retries: [UUID: (game: String, baseline: SuccessfulLaunch)] = [:]
     private var supervision: [String: Task<Void, Never>] = [:]
 
@@ -241,14 +242,23 @@ public actor LaunchManager {
             throw LauncherError.busy("Launch session unavailable")
         }
         let paths = paths, owner = context?.lock, live = context?.session.configuration
-        try await BlockingIO.run {
-            let lock = try owner ?? SessionLock.acquire(paths: paths, game: game)
-            defer { withExtendedLifetime(lock) {} }
-            if owner == nil, try LaunchJournal(paths: paths).read(game: game) != nil {
-                throw LauncherError.busy("Launch recovery is required")
+        let earlier = freezeWrites[game]
+        let write = Task {
+            _ = await earlier?.result
+            try await BlockingIO.run {
+                let lock = try owner ?? SessionLock.acquire(paths: paths, game: game)
+                defer { withExtendedLifetime(lock) {} }
+                if owner == nil, try LaunchJournal(paths: paths).read(game: game) != nil {
+                    throw LauncherError.busy("Launch recovery is required")
+                }
+                try LaunchHistoryStore(paths: paths).markFreeze(game: game, sessionID: sessionID, stage: stage, live: live)
+                // After the report: verified end writes its proof first and checks for a report second.
+                try RuntimeAutomaticUpdateStore(paths: paths).revokeQualification(sessionID: sessionID)
             }
-            try LaunchHistoryStore(paths: paths).markFreeze(game: game, sessionID: sessionID, stage: stage, live: live)
         }
+        freezeWrites[game] = write
+        defer { if freezeWrites[game] == write { freezeWrites[game] = nil } }
+        try await write.value
         retries = retries.filter { $0.value.game != game || $0.value.baseline.sessionID != sessionID }
     }
 
@@ -332,6 +342,8 @@ public actor LaunchManager {
     private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous baseline: SuccessfulLaunch?, profile requestedProfile: LaunchProfileChoice, events: AsyncStream<LaunchEvent>.Continuation) async {
         let previous = baseline?.configuration
         defer { finishedSupervision(game: game.id) }
+        // A report briefly holds the session lock. Wait for it instead of failing as busy.
+        _ = await freezeWrites[game.id]?.result
         var stage = LaunchStage.preflight
         var attempted: LaunchConfiguration?
         var hostsFileRedirects: HostsFileRedirects?
@@ -1004,6 +1016,10 @@ public actor LaunchManager {
                 try await BlockingIO.run {
                     try RuntimeAutomaticUpdateStore(paths: paths).recordVerifiedSession(bundleID: session.bundleID,
                         componentIDs: session.componentIDs, confirmedRunningSeconds: session.confirmedRunningSeconds ?? 0, sessionID: session.sessionID)
+                    // The user may have reported a freeze since the check above.
+                    if try LaunchHistoryStore(paths: paths).isFrozen(game: session.game, sessionID: session.sessionID) {
+                        try RuntimeAutomaticUpdateStore(paths: paths).revokeQualification(sessionID: session.sessionID)
+                    }
                 }
             } catch {
                 // Cleanup proof is optional. Failure keeps the previous runtime,

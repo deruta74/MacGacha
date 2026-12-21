@@ -91,22 +91,24 @@ public struct StorageInventory: StorageServicing {
     public func validateRuntimeCandidate(_ item: StorageCleanupCandidate, context: StorageContext) async throws {
         try await BlockingIO.run {
             guard item.kind == .runtimeVersion,
-                try scan(context).candidates.contains(where: { $0.kind == item.kind && $0.targets == item.targets && $0.stamps == item.stamps }) else {
+                try scan(context, validating: item).candidates.contains(where: { $0.kind == item.kind && $0.targets == item.targets && $0.stamps == item.stamps }) else {
                 throw LauncherError.busy("Runtime cleanup candidate changed")
             }
         }
     }
 
-    private func scan(_ context: StorageContext, heldGame: String? = nil) throws -> StorageSnapshot {
+    /// Revalidation still reads every installation record for overlap protection.
+    /// Only a full refresh walks unrelated volumes and computes display totals.
+    private func scan(_ context: StorageContext, validating item: StorageCleanupCandidate? = nil, heldGame: String? = nil) throws -> StorageSnapshot {
         try Task.checkCancellation()
         let fs = try ContainedFileSystem(root: paths.root)
-        let prefixes = try children(fs, "Prefixes")
+        let prefixes = item == nil || item?.kind == .orphanedPrefix ? try children(fs, "Prefixes") : []
         guard prefixes.count <= 4096 else { throw LauncherError.io("Storage prefix limit exceeded") }
         var candidates: [StorageCleanupCandidate] = [], editions: [EditionStorage] = []
         var installationRecords: [String: GameRecord] = [:], recordsKnown = true
         let journalsClear = (try? LaunchMutationBarrier.requireNoJournals(paths: paths)) != nil
         var blockedGames: Set<String> = []
-        for game in GameDefinition.all where game.id != heldGame {
+        for game in GameDefinition.all where game.id != heldGame && item == nil {
             if try prefixes.contains(where: { prefixGame($0) == game.id }) || !oldLogs(game.id, fs: fs).isEmpty {
                 do { let lock = try SessionLock.acquire(paths: paths, game: game.id); withExtendedLifetime(lock) {} }
                 catch { if Task.isCancelled { throw error }; blockedGames.insert(game.id) }
@@ -123,21 +125,24 @@ public struct StorageInventory: StorageServicing {
                 editions.append(.init(id: game.id, game: .unavailable, prefixes: .unavailable, preDownload: .unavailable))
                 continue
             }
-            if let record {
-                installationRecords[game.id] = record
+            installationRecords[game.id] = record
+            if let item, item.gameID != game.id { continue }
+            if let record, item == nil || item?.kind == .foreignPreDownload {
                 do {
                     try locationProbe.requireAvailable(at: record.installPath)
                     let install = try ContainedFileSystem(root: record.installPath, expectedRootIdentity: record.installIdentity)
                     guard let pinned = try install.pinRootIfPresent() else { throw LauncherError.installVolumeUnavailable }
                     let foreign = (try? foreignTargets(pinned)) ?? []
-                    gameSize = try measure(pinned, excluding: Set(foreign + [SafeRelativePath(".macgacha-predownload")]))
+                    if item == nil {
+                        gameSize = try measure(pinned, excluding: Set(foreign + [SafeRelativePath(".macgacha-predownload")]))
+                        preDownload = try measure(pinned, at: SafeRelativePath(".macgacha-predownload"))
+                    }
                     if !foreign.isEmpty, journalsClear, !blockedGames.contains(game.id),
                         record.installed != nil, record.pending == nil, !record.uninstalling,
                         let item = try? foreignCandidate(record, game: game.id, fs: pinned, targets: foreign,
                             sessionHeld: heldGame == game.id) {
                         candidates.append(item)
                     }
-                    preDownload = try measure(pinned, at: SafeRelativePath(".macgacha-predownload"))
                 } catch {
                     if Task.isCancelled { throw error }
                     gameSize = .unavailable; preDownload = .unavailable
@@ -145,12 +150,12 @@ public struct StorageInventory: StorageServicing {
             }
             let editionPrefixes = prefixes.filter { prefixGame($0) == game.id }
             let prefixSize: StorageSize
-            do { prefixSize = .available(try fs.allocatedBytes(at: editionPrefixes)) }
+            do { prefixSize = item == nil ? .available(try fs.allocatedBytes(at: editionPrefixes)) : .unavailable }
             catch {
                 if Task.isCancelled || error is CancellationError { throw LauncherError.cancelled }
                 prefixSize = .unavailable
             }
-            for prefix in editionPrefixes {
+            for prefix in editionPrefixes where item == nil || item?.targets == [prefix] {
                 let suffix = String(prefix.components.last!.dropFirst(game.id.count + 1))
                 let profileRuntime = RuntimeBundle.runtimeAfterProfile(in: suffix)
                 // Storage must preserve profiles created by newer builds, even after a downgrade.
@@ -163,9 +168,10 @@ public struct StorageInventory: StorageServicing {
                     let bytes = try sum(fs, [prefix]), let candidate = try candidate(.orphanedPrefix, targets: [prefix], bytes: bytes,
                         fs: fs, game: game.id) { candidates.append(candidate) }
             }
-            if journalsClear, !blockedGames.contains(game.id) {
+            if item == nil || item?.kind == .oldSessionLog, journalsClear, !blockedGames.contains(game.id) {
                 for log in try oldLogs(game.id, fs: fs) {
                     let targets = [try SafeRelativePath("Logs/\(log)"), try SafeRelativePath("Logs/\(log).macgacha-owner.json")]
+                    guard item == nil || item?.targets == targets else { continue }
                     if let bytes = try sum(fs, targets), let candidate = try candidate(.oldSessionLog,
                         targets: targets, bytes: bytes, fs: fs, game: game.id) { candidates.append(candidate) }
                 }
@@ -173,7 +179,7 @@ public struct StorageInventory: StorageServicing {
             editions.append(.init(id: game.id, game: gameSize,
                 prefixes: prefixSize, preDownload: preDownload))
         }
-        if journalsClear, let manifest = context.manifest {
+        if item == nil || item?.kind == .runtimeVersion, journalsClear, let manifest = context.manifest {
             var protected = context.selectedRuntimeIDs.union(context.pinnedRuntimeIDs)
             // Legacy bundles run directly from their component directory. Their
             // selections and rollback pins protect components even without an
@@ -189,7 +195,7 @@ public struct StorageInventory: StorageServicing {
                 let target = try SafeRelativePath("Runtimes/bundles/\(bundle.id)")
                 guard try fs.itemType(at: target, allowingLeafSymlink: true) == .directory else { continue }
                 bundleComponents.formUnion(bundle.components)
-                guard !protected.contains(bundle.id.rawValue),
+                guard item == nil || item?.runtimeID == bundle.id.rawValue, !protected.contains(bundle.id.rawValue),
                     bundle.components.allSatisfy({ !protected.contains($0.rawValue) }),
                     removableComponents(bundle.components.map(\.rawValue)) else { continue }
                 let shared = Set(manifest.bundles.filter { $0.id != bundle.id }.flatMap(\.components))
@@ -202,17 +208,17 @@ public struct StorageInventory: StorageServicing {
             }
             for component in installed {
                 let id = "\(component.kind.idPrefix)-\(component.version)"
-                guard !protected.contains(id), !bundleComponents.contains(try SafeIdentifier(id)), removableComponents([id]) else { continue }
+                guard item == nil || item?.runtimeID == id, !protected.contains(id), !bundleComponents.contains(try SafeIdentifier(id)), removableComponents([id]) else { continue }
                 let target = try SafeRelativePath("Runtimes/\(component.kind.rawValue)/\(component.version)")
                 if let bytes = try sum(fs, [target]), let item = try candidate(.runtimeVersion,
                     targets: [target], bytes: bytes, fs: fs, runtime: id) { candidates.append(item) }
             }
         }
         var art: StorageSize = .available(0), events: StorageSize = .available(0)
-        if let root = context.cacheDirectory {
+        if item == nil || item?.kind == .inactiveRegionCache, let root = context.cacheDirectory {
             let cacheFS = try ContainedFileSystem(root: root)
-            art = try measure(cacheFS, at: SafeRelativePath("GameArt"))
-            events = try measure(cacheFS, at: SafeRelativePath("GameEvents"))
+            art = item == nil ? try measure(cacheFS, at: SafeRelativePath("GameArt")) : .unavailable
+            events = item == nil ? try measure(cacheFS, at: SafeRelativePath("GameEvents")) : .unavailable
             let inactive: Region = context.region == .global ? .mainlandChina : .global
             let targets = try inactiveCacheTargets(cacheFS, region: inactive)
             if let bytes = try sum(cacheFS, targets), bytes > 0,
@@ -240,6 +246,10 @@ public struct StorageInventory: StorageServicing {
                 return false
             }
         } : []
+        if item != nil {
+            return .init(editions: [], runtimes: .unavailable, logs: .unavailable,
+                artCache: .unavailable, eventsCache: .unavailable, candidates: candidates)
+        }
         return .init(editions: editions, runtimes: try measure(fs, at: SafeRelativePath("Runtimes")),
             logs: try measure(fs, at: SafeRelativePath("Logs")), artCache: art, eventsCache: events, candidates: candidates)
     }
@@ -257,7 +267,7 @@ public struct StorageInventory: StorageServicing {
             defer { withExtendedLifetime(lease) {} }
             try LaunchMutationBarrier.requireNoJournals(paths: paths)
             // A fresh scan rechecks records, selection, newest-log retention and region.
-            let current = try scan(context, heldGame: item.gameID)
+            let current = try scan(context, validating: item, heldGame: item.gameID)
             guard current.candidates.contains(where: {
                 $0.kind == item.kind && $0.gameID == item.gameID && $0.installation == item.installation &&
                     $0.targets == item.targets && $0.stamps == item.stamps

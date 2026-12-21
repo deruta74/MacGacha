@@ -86,6 +86,7 @@ public struct GameMover: Sendable {
                 try check(record.installPath, destination)
                 journal.phase = .copying
                 try await save(journal, game: game.id)
+                var verified: [MoveEntry]?
                 if journal.sameVolume {
                     try await checkpoint(.copying)
                     journal.destinationIdentity = record.installIdentity
@@ -105,9 +106,19 @@ public struct GameMover: Sendable {
                     try copy(entries, source: source, target: target, original: record.installPath,
                         destination: destination, progress: progress)
                     progress(.phase(.verifying))
-                    try verify(entries, source: source, target: target, original: record.installPath,
+                    var proof = try verify(entries, source: source, target: target, original: record.installPath,
                         destination: destination, progress: progress)
-                    if let cache { try rebind(cache, to: target) }
+                    if let cache {
+                        try rebind(cache, to: target)
+                        // These two metadata files are deliberately republished for the new root.
+                        for index in proof.indices {
+                            let path = proof[index].path
+                            if path == PreDownloadStore.statePath || path == PreDownloadStore.revisionPath {
+                                proof[index].copy = try target.entryStamp(at: path)
+                            }
+                        }
+                    }
+                    verified = proof
                     // Restore directory times only after their last child write.
                     for entry in entries.reversed() where entry.type == .directory {
                         try source.copyMoveDirectoryAttributes(to: target, at: entry.path)
@@ -127,9 +138,9 @@ public struct GameMover: Sendable {
                 moved.installIdentity = journal.destinationIdentity!
                 try await store.save(moved, for: game.id)
                 // Once switched, cancellation must not interrupt cleanup or release ownership.
-                let committed = journal
+                let committed = journal, proof = verified
                 try await Task.detached {
-                    try await BlockingIO.run { try await finish(committed, game: game.id) }
+                    try await BlockingIO.run { try await finish(committed, game: game.id, verified: proof) }
                 }.value
                 progress(.phase(.completed))
                 log?.post(.info, "game", "Move finished", metadata: ["game": game.id])
@@ -255,7 +266,17 @@ public struct GameMover: Sendable {
                 for path in [try SafeRelativePath(".macgacha-moving-\(id)"), final] {
                     if let fs = try parent.pinDirectoryIfPresent(at: path) {
                         guard try fs.rootIdentity() == identity else { throw LauncherError.io("Move destination changed") }
-                        try fs.removeMoveRoot { try requireVolumes(journal.original.installPath, journal.destination) }
+                        if path == final {
+                            // The published folder can already contain new user files even
+                            // though the durable record still points at the old location.
+                            let original = try ContainedFileSystem(root: current.installPath, fileOps: fileOps,
+                                expectedRootIdentity: current.installIdentity)
+                            if try !retireSource(fs, target: original, journal: journal, verified: nil) {
+                                log?.post(.warning, "game", "Rollback kept changed destination files", metadata: ["game": id])
+                            }
+                        } else {
+                            try fs.removeMoveRoot { try requireVolumes(journal.original.installPath, journal.destination) }
+                        }
                     }
                 }
             } else {
@@ -278,14 +299,15 @@ public struct GameMover: Sendable {
         log?.post(.info, "game", "Move rolled back", metadata: ["game": id])
     }
 
-    private func finish(_ original: MoveJournal, game: String) async throws {
+    private func finish(_ original: MoveJournal, game: String, verified: [MoveEntry]? = nil) async throws {
         var journal = original
         guard try await store.load(game) == journal.movedRecord else {
             throw LauncherError.journalCorrupt("Move record changed")
         }
         try requireVolumes(journal.original.installPath, journal.destination)
         guard let identity = journal.destinationIdentity else { throw LauncherError.journalCorrupt("Missing move identity") }
-        _ = try ContainedFileSystem(root: journal.destination, fileOps: fileOps, expectedRootIdentity: identity).pinRoot()
+        let target = try ContainedFileSystem(root: journal.destination, fileOps: fileOps, expectedRootIdentity: identity)
+        _ = try target.pinRoot()
         try synchronizeMoveParents(journal)
         journal.phase = .switched
         // This journal shares the record's directory. Its durable publication
@@ -297,7 +319,10 @@ public struct GameMover: Sendable {
                 expectedRootIdentity: journal.sourceParentIdentity).pinRoot()
             if let source = try parent.pinDirectoryIfPresent(at: SafeRelativePath(journal.original.installPath.lastPathComponent)) {
                 guard try source.rootIdentity() == journal.original.installIdentity else { throw LauncherError.io("Move source changed") }
-                try source.removeMoveRoot { try requireVolumes(journal.original.installPath, journal.destination) }
+                let removed = try retireSource(source, target: target, journal: journal, verified: verified)
+                if !removed {
+                    log?.post(.warning, "game", "Move kept original files because the copies changed", metadata: ["game": game])
+                }
             }
         }
         // Also persist an old-root deletion whose previous sync failed, even
@@ -367,22 +392,86 @@ private extension GameMover {
         }
     }
 
+    struct MoveEntry: Sendable {
+        let path: SafeRelativePath
+        let directory: Bool
+        let original: ContainedFileSystem.ClaimStamp
+        var copy: ContainedFileSystem.ClaimStamp?
+    }
+
     func verify(_ entries: [ContainedFileSystem.TreeEntry], source: ContainedFileSystem, target: ContainedFileSystem,
-        original: URL, destination: URL, progress: @Sendable (OperationEvent) -> Void) throws {
-        // A fresh snapshot also catches files added or removed during the copy.
+        original: URL, destination: URL, progress: @Sendable (OperationEvent) -> Void) throws -> [MoveEntry] {
         let after = try inspectMoveTree(source)
-        guard entries.map(\.path) == after.map(\.path), entries.map(\.linkTarget) == after.map(\.linkTarget) else {
+        guard entries.count == after.count, zip(entries, after).allSatisfy({
+            $0.path == $1.path && $0.type == $1.type && $0.linkTarget == $1.linkTarget
+        }) else {
             throw LauncherError.io("Move source changed")
         }
-        let files = entries.filter { $0.type == .regularFile }
-        for (index, entry) in files.enumerated() {
-            try check(original, destination)
-            guard try source.size(at: entry.path) == target.size(at: entry.path),
-                try hash(source, entry.path, original: original, destination: destination) == hash(target, entry.path, original: original, destination: destination) else {
-                throw LauncherError.io("Move verification failed")
+        let total = Int64(entries.count { $0.type == .regularFile })
+        var done: Int64 = 0
+        var proof: [MoveEntry] = []
+        // Directory enumeration order can differ. Keep only link targets, not
+        // a second dictionary of every installed file and pre-download object.
+        var links: [Data: String] = [:]
+        if entries.contains(where: { $0.linkTarget != nil }) {
+            for copy in try inspectMoveTree(target) {
+                if let link = copy.linkTarget { links[Data(copy.path.description.utf8)] = link }
             }
-            progress(.progress(downloaded: 0, totalNetwork: 0, staged: Int64(index + 1), totalStaged: Int64(files.count)))
         }
+        for entry in entries {
+            try check(original, destination)
+            let path = entry.path
+            guard let before = try source.entryStamp(at: path), let copy = try target.entryStamp(at: path),
+                before.kind == copy.kind,
+                entry.linkTarget == nil || entry.linkTarget == links[Data(path.description.utf8)]
+            else { throw MoveMismatch.changed }
+            if entry.type == .regularFile {
+                guard before.size == copy.size,
+                    try hash(source, path, original: original, destination: destination) == hash(target, path, original: original, destination: destination),
+                    try source.entryStamp(at: path) == before, try target.entryStamp(at: path) == copy
+                else { throw MoveMismatch.changed }
+                done += 1
+                progress(.progress(downloaded: 0, totalNetwork: 0, staged: done, totalStaged: total))
+            }
+            proof.append(MoveEntry(path: path, directory: entry.type == .directory, original: before, copy: copy))
+        }
+        return proof
+    }
+
+    enum MoveMismatch: Error { case changed }
+
+    /// An interrupted move has no in-memory proof. Recompare every remaining
+    /// source entry against the published copy before allowing any removal.
+    func retireSource(_ source: ContainedFileSystem, target: ContainedFileSystem, journal: MoveJournal,
+        verified: [MoveEntry]?) throws -> Bool {
+        let entries: [MoveEntry]
+        let remaining = try inspectMoveTree(source)
+        if let verified {
+            guard remaining.count == verified.count, zip(remaining, verified).allSatisfy({ $0.path == $1.path }) else { return false }
+            entries = verified
+        } else {
+            do {
+                entries = try verify(remaining, source: source, target: target, original: journal.original.installPath,
+                    destination: journal.destination, progress: { _ in })
+            } catch MoveMismatch.changed { return false }
+        }
+        func matchesCopy(_ item: MoveEntry) throws -> Bool {
+            guard let copy = item.copy, let current = try target.entryStamp(at: item.path) else { return false }
+            return item.directory ? copy.sameObject(as: current) : copy.matches(current)
+        }
+        // Keep the entire original on a known mismatch. Check again at each
+        // unlink, including after a slow volume probe. Never sweep new entries.
+        for item in entries {
+            guard let current = try source.entryStamp(at: item.path), item.original.matches(current),
+                try matchesCopy(item) else { return false }
+        }
+        for item in entries.reversed() {
+            try requireVolumes(journal.original.installPath, journal.destination)
+            guard try source.removeMoveEntry(item.path, matching: item.original, isDirectory: item.directory,
+                checkCopy: { try matchesCopy(item) }) else { return false }
+        }
+        try source.removePinnedRoot(onlyIfEmpty: true) { try requireVolumes(journal.original.installPath, journal.destination) }
+        return true
     }
 
     func hash(_ fs: ContainedFileSystem, _ path: SafeRelativePath, original: URL, destination: URL) throws -> Digest {

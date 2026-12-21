@@ -50,6 +50,16 @@ struct CrashHarness {
                 try await Task.sleep(for: .seconds(30))
                 return
             }
+            if args.count == 2, args[1] == "closed-session-output" {
+                signal(SIGPIPE, SIG_DFL)
+                var byte: UInt8 = 1
+                var endpoint = pollfd(fd: STDOUT_FILENO, events: Int16(POLLIN), revents: 0)
+                guard poll(&endpoint, 1, 5000) > 0 else { _exit(2) }
+                if Darwin.write(STDOUT_FILENO, &byte, 1) < 0 && (errno == EPIPE || errno == ECONNRESET || errno == ENOTCONN) {
+                    _exit(0)
+                }
+                _exit(1)
+            }
             if args.count == 5, args[1] == "move-game" {
                 let root = URL(fileURLWithPath: args[2])
                 let paths = AppPaths(root: root.appendingPathComponent("app"))

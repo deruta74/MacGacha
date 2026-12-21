@@ -23,7 +23,8 @@ struct LaunchConfigurationDisplay: Equatable {
 enum LaunchDiagnosticText {
     static func configurationDisplay(_ configuration: LaunchConfiguration, manifest: RuntimeManifest?) -> LaunchConfigurationDisplay {
         LaunchConfigurationDisplay(gameBuild: configuration.gameBuild, runtime: runtimeName(configuration, manifest: manifest),
-            components: ListFormatter.localizedString(byJoining: configuration.componentIDs.map { componentName($0, manifest: manifest) }),
+            components: ListFormatter.localizedString(byJoining: (configuration.componentIDs + configuration.compatibilityComponentIDs.values.sorted()
+                .filter { !configuration.componentIDs.contains($0) }).map { componentName($0, manifest: manifest) }),
             backend: backendName(configuration.settings.backend),
             macOS: osVersion(configuration), macGacha: appVersion(configuration))
     }

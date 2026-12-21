@@ -35,6 +35,7 @@ final class ManualLogTicker: SessionLogTicker, Sendable {
             repeat { reaped = waitpid(pid, &status, 0) } while reaped < 0 && errno == EINTR
             try #require(reaped == pid); pid = 0
             #expect(status == 0)
+            log.enforceCap()
             #expect(String(decoding: try fs.readFile(at: SafeRelativePath("held.log"), maxBytes: 8192), as: UTF8.self).contains("child-line"))
             let writer = try fs.openForWriting(at: SafeRelativePath("held.log"), truncate: false)
             _ = try writer.seekToEnd()
@@ -99,7 +100,7 @@ final class ManualLogTicker: SessionLogTicker, Sendable {
             for _ in 0..<8 {
                 try #require("write\n".withCString { Darwin.write(input, $0, 6) } == 6)
                 try waitForLogWriterAck(output, child: child)
-                #expect(try fs.size(at: name)! <= 1024 + 4096)
+                #expect(try fs.size(at: name)! <= 1024)
                 ticker.fire()
                 #expect(try fs.size(at: name) == 1024)
                 #expect(SystemProcessInspector().isAlive(child))
@@ -201,5 +202,27 @@ private func waitForLogWriterAck(_ fd: Int32, child: ProcessIdentity) throws {
             return
         }
         guard SystemProcessInspector().isAlive(child) else { throw LauncherError.io("Test writer exited before acknowledgement") }
+    }
+}
+
+extension OwnedSessionLogTests {
+    @Test func closedSessionReceiverDoesNotKillOrBlockChild() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir()
+            let log = try ownedTestLog(AppPaths(root: temp.url), ticker: ManualLogTicker())
+            let output = log.processOutput
+            guard case .session = output else { Issue.record("Missing session receiver"); return }
+            log.finish()
+            // POSIX spawn restores SIGPIPE to default. A closed receiver must
+            // report a failed write without delivering that signal to the game.
+            let harness = Bundle(for: ManualLogTicker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("CrashHarness")
+            let child = try SystemProcessSpawner().spawn(harness,
+                arguments: ["closed-session-output"], environment: [:], currentDirectory: temp.url, output: output)
+            var status: Int32 = 0
+            while waitpid(child.pid, &status, 0) < 0 {
+                if errno != EINTR { throw LauncherError.io("Test wait failed") }
+            }
+            #expect(status == 0)
+        }
     }
 }

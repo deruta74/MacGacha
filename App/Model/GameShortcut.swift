@@ -88,7 +88,7 @@ enum GameShortcut {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fs = try ContainedFileSystem(root: directory)
         let displayName = appName(for: name)
-        let suffix = profile.map { " (Wine \($0.rawValue))" } ?? ""
+        let suffix = profile.map { " (Profile \($0.rawValue))" } ?? ""
         let server = HonkaiImpactServer(rawValue: gameID)
         // Server descriptions and region labels can change with the interface language.
         let baseName: String

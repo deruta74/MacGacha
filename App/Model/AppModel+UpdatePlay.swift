@@ -97,7 +97,7 @@ struct UpdatePlayRequest: Equatable {
         guard let request = updatePlay, request.id.uuidString == notificationID, request.gameID == gameID,
             request.isReady else { return }
         revealUpdatedGame(request)
-        updatePlay = nil
+        // When Play can't start now, the ready card stays in the launcher.
         guard isUserSessionUnlocked(), !updateQueueShuttingDown, canPlayFromDock(gameID),
             request.matches(installedRecordForPlay(gameID), profile: launchSettings(for: gameID).accountProfile) else { return }
         playUpdatedGame(request)

@@ -25,11 +25,10 @@ struct LocalImage: View {
             }
             .clipped()
             .animation(.easeOut(duration: 0.25), value: image != nil)
-            .task(id: url) { image = await Self.load(url) }
-    }
-
-    @concurrent private static func load(_ url: URL) async -> NSImage? {
-        NSImage(contentsOf: url)
+            .task(id: url) {
+                let decoded = await CachedArtDecoder.load(url, edge: 256)
+                if !Task.isCancelled { image = decoded }
+            }
     }
 }
 

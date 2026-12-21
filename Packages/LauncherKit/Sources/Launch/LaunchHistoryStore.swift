@@ -130,6 +130,11 @@ public struct LaunchHistoryStore: Sendable {
         return frozen
     }
 
+    func isFrozen(game: String, sessionID: UUID) throws -> Bool {
+        let last = try loadState(in: ContainedFileSystem(root: paths.root))?.last(game)
+        return last?.sessionID == sessionID && last?.freezeStage != nil
+    }
+
     /// Only the manager may supply a live configuration, under its session lock.
     /// A race with verified end is safe in either order under the history lock.
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage, live: LaunchConfiguration? = nil) throws {

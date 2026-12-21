@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 import LauncherCore
+import RuntimeManager
 import Testing
 @testable import Launch
 
@@ -125,6 +126,22 @@ import Testing
             try await manager.retryLastSuccessful(game: f.game, installRoot: f.installRoot, gameBuild: "4.6.0", retryID: id)
         }
         #expect(f.spawner.calls.isEmpty)
+    }
+
+    @Test func reportAfterAVerifiedEndWithdrawsTheCleanupProof() async throws {
+        let f = try await ManagerFixture.make(initialGame: false)
+        let last = try session(f, at: 500)
+        let store = RuntimeAutomaticUpdateStore(paths: f.paths)
+        try await BlockingIO.run {
+            try LaunchHistoryStore(paths: f.paths).recordVerifiedSession(last, normal: true)
+            try store.retain(familyID: "bundle-dxmt", previousID: "old-wine", replacementID: last.bundleID)
+            try store.recordVerifiedSession(bundleID: last.bundleID, componentIDs: [], confirmedRunningSeconds: 120, sessionID: last.sessionID)
+            #expect(try store.load().replacements.first?.verified == true)
+        }
+        try await f.manager().markFreeze(game: f.game.id, sessionID: last.sessionID, stage: .exit)
+        let kept = try await BlockingIO.run { try store.load().replacements }
+        #expect(kept.map(\.previousID) == ["old-wine"])
+        #expect(kept.first?.verified == false)
     }
 
     private func session(_ f: ManagerFixture, at time: TimeInterval, build: String = "4.6.0", seconds: Double = 120) throws -> LaunchSession {

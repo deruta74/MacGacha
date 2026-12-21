@@ -19,8 +19,9 @@ struct LaunchSystemInfo: Sendable {
         #endif
         let bundle = Bundle.main
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let minimum = bundle.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String
-        return Self(system: .current(appVersion: version), legacy: minimum == "15.4")
+        // The feed identifies the legacy download even if its minimum macOS changes.
+        let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String
+        return Self(system: .current(appVersion: version), legacy: feed?.hasSuffix("/appcast-legacy.xml") == true)
     }
 
     var environment: LaunchEnvironment {

@@ -338,6 +338,7 @@ final class AppModel {
     @ObservationIgnored var storageService: any StorageServicing
     @ObservationIgnored let storageCacheDirectory: URL?
     var dependencyHasRetainedVersions = false
+    @ObservationIgnored var dependencyCleanupProofs: Set<UUID> = []
     @ObservationIgnored var dependencyAutoUpdateTask: Task<Void, Never>?
     @ObservationIgnored var dependencyAutoUpdateGeneration = UUID()
     @ObservationIgnored var dependencyAutoUpdateSuppressed: Set<String> = []
@@ -713,6 +714,7 @@ final class AppModel {
             scheduleDependencyAutoUpdates()
         }
         refreshConnectedDisplays()
+        await captureDependencyCleanupProofs()
         await loadUpdateQueue()
         await ensureGameStartup().value
         await loadLocalGameRecords()
