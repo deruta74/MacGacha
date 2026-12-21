@@ -276,7 +276,8 @@ struct GameFooter: View {
                 if model.gameMovePhase(for: game.id) != nil {
                     return String(localized: "Keep MacGacha open — if you cancel, the game stays where it is")
                 }
-                return String(localized: "Keep MacGacha open — you can pause and resume any time")
+                // The button already shows progress and Pause. Hovering it adds the details.
+                return ""
             }
         }
         switch action {
