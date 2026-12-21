@@ -11,14 +11,16 @@ on:
 permissions:
   contents: read
 jobs:
-  draft:
+  build:
+    outputs:
+      checksum: ${{ steps.seal.outputs.checksum }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
-      contents: write # Only the final draft-release step uses this token.
+      contents: read
       actions: read # Reads the CI result for the released commit.
     env:
-      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
     steps:
       - name: Check the branch and release name
@@ -47,6 +49,8 @@ jobs:
 
       # A draft creates its tag only when published, so check both.
       - name: Check that the release does not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
@@ -60,6 +64,8 @@ jobs:
           fi
 
       - name: Require green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
@@ -123,7 +129,57 @@ jobs:
           sign_update Release "out/MacGacha-$VERSION.dmg" out/appcast.xml
           sign_update ReleaseLegacy "out/MacGacha-$VERSION-legacy.dmg" out/appcast-legacy.xml
 
+      - name: Seal release files from this commit
+        id: seal
+        run: |
+          set -euo pipefail
+          cp "$RELEASE_NOTES" out/notes.md
+          cd out
+          shasum -a 256 notes.md appcast.xml appcast-legacy.xml \
+            "MacGacha-$VERSION.dmg" "MacGacha-$VERSION.dmg.sha256" \
+            "MacGacha-$VERSION-legacy.dmg" "MacGacha-$VERSION-legacy.dmg.sha256" > checksums
+          echo "checksum=$(shasum -a 256 checksums | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload signed release files
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            out/MacGacha-*.dmg
+            out/MacGacha-*.dmg.sha256
+            out/appcast*.xml
+            out/notes.md
+            out/checksums
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: out
+      - name: Verify the exact build output
+        working-directory: out
+        env:
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          [[ "$CHECKSUM" =~ ^[a-f0-9]{64}$ ]]
+          echo "$CHECKSUM  checksums" | shasum -a 256 --check --strict
+          shasum -a 256 --check --strict checksums
       - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_NOTES: out/notes.md
         run: |
           set -euo pipefail
           tag="v$VERSION"
