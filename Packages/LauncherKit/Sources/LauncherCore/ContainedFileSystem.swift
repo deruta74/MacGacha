@@ -1594,12 +1594,6 @@ extension ContainedFileSystem {
             self.fs = fs; self.path = path; self.parent = parent; self.fd = fd; self.identity = identity
         }
         deinit { close(fd); close(parent) }
-        package func duplicateForSpawning() throws -> Int32 {
-            _ = try size()
-            let copy = fcntl(fd, F_DUPFD_CLOEXEC, 3)
-            guard copy >= 0 else { throw LauncherError.io("Cannot duplicate owned output") }
-            return copy
-        }
         package func size() throws -> Int64 {
             var info = stat()
             guard fstat(fd, &info) == 0, identity.matches(info) else { throw LauncherError.io("Owned file identity changed") }
@@ -1620,7 +1614,7 @@ extension ContainedFileSystem {
             guard limit >= marker.count else { throw LauncherError.io("Log cap is too small") }
             guard try size() >= limit else { return }
             // Darwin pwrite honors its offset even with O_APPEND. Never toggle
-            // that flag: the child may share this open description through dup2.
+            // that flag while legacy writers may still be appending.
             // Shrink even if a full volume prevents the marker's COW write.
             guard ftruncate(fd, off_t(limit)) == 0 else { throw LauncherError.fileSystemFailure("Cannot shrink owned log") }
             let written = marker.withUnsafeBytes { bytes in
