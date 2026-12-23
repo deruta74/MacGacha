@@ -225,6 +225,7 @@ final class ManagerFixture: Sendable {
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        freezeRunner: (any ProcessRunner)? = nil,
         didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
@@ -234,7 +235,7 @@ final class ManagerFixture: Sendable {
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
             }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now,
-            recordingDisk: recordingDisk, didPrepareRecording: didPrepareRecording)
+            recordingDisk: recordingDisk, freezeRunner: freezeRunner, didPrepareRecording: didPrepareRecording)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

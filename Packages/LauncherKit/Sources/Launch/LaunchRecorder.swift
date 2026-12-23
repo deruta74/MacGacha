@@ -93,6 +93,7 @@ package final class LaunchRecorder: Sendable {
     private let frame = Mutex(Frame())
     private let childWriter: Mutex<ChildWriterState>
     private let timestampStyle: Date.ISO8601FormatStyle
+    private let freeze: Mutex<(running: Bool, count: Int)>
     private let eventObservation = Mutex<(RecordingEvents, Task<Void, Never>)?>(nil)
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
@@ -178,15 +179,16 @@ package final class LaunchRecorder: Sendable {
         let timeZone = manifest.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return LaunchRecorder(fs: fs, directory: RecordingStore.root.resolved(against: store.paths.root).appendingPathComponent(name), lock: lock, manifest: manifest, plan: nil, socket: nil, wine: nil,
             hud: nil, timeline: timeline, clock: clock, timeZone: timeZone, disk: disk,
-            now: now, limits: Limits(), failure: failure, beforeWrite: {})
+            now: now, limits: Limits(), failure: failure, beforeWrite: {}, freezeCount: (try? FreezeCapture.count(in: fs)) ?? FreezeCapture.maximumCaptures)
     }
 
     private init(fs: ContainedFileSystem, directory: URL, lock: InstallLock, manifest: RecordingManifest, plan: DebugLogPlan?,
         socket: LogOutputSocket?, wine: RecordingLog?, hud: ContainedFileSystem.OwnedRegularFile?,
         timeline: ContainedFileSystem.OwnedRegularFile, clock: any Clock<Duration>, timeZone: TimeZone,
         disk: any DiskSpaceProbe, now: @escaping @Sendable () -> Date, limits: Limits,
-        failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void) {
+        failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void, freezeCount: Int = 0) {
         self.fs = fs
+        freeze = Mutex((false, freezeCount))
         self.directory = directory
         owner = Mutex(lock)
         self.manifest = Mutex(manifest)
@@ -217,6 +219,33 @@ package final class LaunchRecorder: Sendable {
     deinit {
         monitor.withLock { $0?.cancel() }
         eventObservation.withLock { $0?.1.cancel() }
+    }
+
+    var canCaptureFreeze: Bool {
+        isCapturing && freeze.withLock { !$0.running && $0.count < FreezeCapture.maximumCaptures }
+    }
+
+    func captureFreeze(using capture: FreezeCapture, scan: @escaping @Sendable () throws -> ([ProcessIdentity], Set<ProcessIdentity>),
+        isAlive: @escaping @Sendable (ProcessIdentity) -> Bool) async throws -> FreezeCaptureResult {
+        guard let pin = pinForSession(), freeze.withLock({ state in
+            guard !state.running, state.count < FreezeCapture.maximumCaptures else { return false }
+            state.running = true
+            return true
+        }) else { throw FreezeCapture.unavailable }
+        defer {
+            freeze.withLock { $0.running = false }
+            withExtendedLifetime(pin) {}
+        }
+        return try await BlockingIO.run {
+            guard self.isCapturing else { throw FreezeCapture.unavailable }
+            let (processes, games) = try scan()
+            return try await capture.run(in: self.fs, directory: self.directory, at: self.now(),
+                timeZone: self.timestampStyle.timeZone, processes: processes, games: games,
+                isAlive: isAlive, isRecording: { self.isCapturing }, started: {
+                    self.freeze.withLock { $0.count += 1 }
+                    self.append(line: "freeze capture started")
+                }, finished: { self.append(line: "freeze capture ended with \($0) samples") })
+        }
     }
 
     func capturePrefix(_ prefix: URL, paths: AppPaths) {

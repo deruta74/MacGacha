@@ -23,6 +23,7 @@ public actor LaunchManager {
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
     private let recordingEvents: RecordingEventSource
+    private let freezeRunner: any ProcessRunner
     private let recordingDisk: any DiskSpaceProbe
     private let didPrepareRecording: @Sendable (LaunchRecorder?) -> Void
     private let eventLog: EventLog
@@ -119,6 +120,7 @@ public actor LaunchManager {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
+        self.freezeRunner = SystemProcessRunner(stdoutLimit: FreezeCapture.sampleLimit, stderrLimit: 16 << 10)
         self.recordingEvents = SystemRecordingEvents.observe
         self.recordingDisk = SystemDiskSpaceProbe()
         self.didPrepareRecording = { _ in }
@@ -157,9 +159,10 @@ public actor LaunchManager {
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil, recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
-        recordingEvents: @escaping RecordingEventSource = { _ in },
+        freezeRunner: (any ProcessRunner)? = nil, recordingEvents: @escaping RecordingEventSource = { _ in },
         didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) {
         self.environment = environment
+        self.freezeRunner = freezeRunner ?? runner
         self.recordingEvents = recordingEvents
         self.recordingDisk = recordingDisk
         self.didPrepareRecording = didPrepareRecording
@@ -1053,6 +1056,29 @@ public actor LaunchManager {
             if reservedGame == session.game && supervision[session.game] == nil { reservedGame = nil }
         }
         return outcome
+    }
+
+    public func canCaptureFreeze(game: String) -> Bool {
+        guard let context = contexts[game], !context.hasEnded, let recorder = context.recordingAttempt?.activeRecorder,
+            context.session.recording == recorder.name else { return false }
+        return recorder.canCaptureFreeze
+    }
+
+    public func captureFreeze(game: String) async throws -> FreezeCaptureResult {
+        guard canCaptureFreeze(game: game), let context = contexts[game],
+            let recorder = context.recordingAttempt?.activeRecorder, let executable = Self.executable(context.session) else {
+            throw FreezeCapture.unavailable
+        }
+        let session = context.session, inspector = inspector, root = paths.runtimes
+        let name = Self.executableLeaf(executable)
+        defer { if !recorder.isCapturing { scheduleRecordingMaintenance() } }
+        return try await recorder.captureFreeze(using: FreezeCapture(runner: freezeRunner), scan: {
+            let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
+                scope: session.inspectionScope(runtimesRoot: root))
+            let game = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
+            recorder.observeProcesses(processes, games: game)
+            return (processes.map(\.identity), Set(game))
+        }, isAlive: inspector.isAlive)
     }
 
     private func childOutput(_ context: Context) -> ProcessOutput {

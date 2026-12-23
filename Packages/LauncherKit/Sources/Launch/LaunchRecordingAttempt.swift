@@ -95,6 +95,8 @@ final class LaunchRecordingAttempt: Sendable {
         }
     }
 
+    var activeRecorder: LaunchRecorder? { state.withLock { $0.endReason == nil ? $0.recorder : nil } }
+
     var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
 
     func finish(reason: String) {
