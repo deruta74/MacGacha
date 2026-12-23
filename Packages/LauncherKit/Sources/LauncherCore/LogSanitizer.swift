@@ -32,7 +32,12 @@ public struct LogSanitizer: Sendable {
     private static let nslog = try! NSRegularExpression(
         pattern: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:[0-9]{3})?(?:[+-][0-9:]{4,5}|Z)? "#)
     private static let home = try! NSRegularExpression(pattern: #"(?i)(?:/|\\+/)(?:Users|home)(?:/|\\+/)[^/\\\r\n"'<>]+"#)
-    private static let windowsHome = try! NSRegularExpression(pattern: #"(?i)(?:[a-z]:)?\\+Users\\+[^\\/\r\n"'<>]+"#)
+    private static let windowsHome = try! NSRegularExpression(pattern: #"(?i)([a-z]:)?\\+Users\\+[^\\/\r\n"'<>]+"#)
+    private static let formKey = try! NSRegularExpression(
+        pattern: #"(?i)(?<![a-z0-9_.%-])((?:[a-z0-9_.-]|%(?!3d)[0-9a-f]{2})+)[ \t]*(?:=|%3d)[ \t]*"#)
+    private static let traceArgument = try! NSRegularExpression(
+        pattern: #"L?"(?:\\.|[^"\\])*+(?:"|$)|\(nil\)|[^,()\s"]+"#)
+    private static let requestLine = try! NSRegularExpression(pattern: #"^\s*L?"[A-Z]+ \S+ HTTP/[0-9.]+""#)
     private static let ipv4 = try! NSRegularExpression(pattern: #"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])"#)
     private static let ipv6 = try! NSRegularExpression(
         pattern: #"(?i)(?<![0-9a-z.:])(?=[0-9a-f:.]*:[0-9a-f:.]*:)[0-9a-f:.]+(?:%[0-9a-z_.-]+)?(?![0-9a-z.:])"#)
@@ -56,13 +61,24 @@ public struct LogSanitizer: Sendable {
         guard line.utf8.count <= Self.lineLimit else { return "[omitted line of \(line.utf8.count) bytes]" }
         let header = Self.wineHeader(line) ?? line.startIndex
         let prefix = line[..<header]
-        var text = Self.stripURLSecrets(String(line[header...]))
+        var text = String(line[header...])
+        if let policy = line.utf8.withContiguousStorageIfAvailable({ bytes in
+            Self.wineHeader(UnsafeRawBufferPointer(bytes)).flatMap {
+                Self.networkPolicy(UnsafeRawBufferPointer(bytes), header: $0)
+            }
+        }) ?? nil {
+            text = Self.redactNetworkArguments(text, policy: policy)
+        }
+        if text.contains("%") || text.contains("&") || text.hasPrefix("POST body:") {
+            text = Self.redactFormFields(text)
+        }
+        text = Self.stripURLSecrets(text)
         if text.contains("%") { text = Self.stripURLSecrets(Self.decodePercent(text)) }
         if text.contains("/") {
             if text.localizedCaseInsensitiveContains("/Volumes/") { text = Self.replace(Self.volume, in: text, with: "/Volumes/<volume>") }
             text = Self.replace(Self.home, in: text, with: "~")
         }
-        if text.contains("\\") { text = Self.replace(Self.windowsHome, in: text, with: "~") }
+        if text.contains("\\") { text = Self.replace(Self.windowsHome, in: text, with: "$1~") }
         if text.contains("{0.0.") { text = Self.replace(Self.endpoint, in: text, with: "$1<redacted>") }
         if Self.matches(Self.systemProcess, text), text.contains("\"") || text.contains("'") {
             text = Self.replace(Self.quoted, in: text, with: "<redacted>")
@@ -97,6 +113,8 @@ public struct LogSanitizer: Sendable {
         }
         guard text.utf8.count >= 24 else { return prefix + text }
         let cleaned = Self.transform(Self.opaque, in: text, contextual: { value, range in
+            if value == "yaagl-fsr-framegeneration", range.upperBound < text.endIndex,
+                text[range.upperBound] == ":" { return nil }
             if digests.contains(value.lowercased()) || Self.isWord(value.utf8)
                 || (value.hasPrefix("D3D12_") && Self.isWord(value.utf8.dropFirst(6))) { return nil }
             if range.lowerBound > text.startIndex, range.upperBound < text.endIndex,
@@ -118,6 +136,76 @@ public struct LogSanitizer: Sendable {
             if text.contains("/") { text = replace(target, in: text, with: "$1") }
         }
         return text
+    }
+
+    private static func redactFormFields(_ text: String) -> String {
+        var output = ""
+        var cursor = text.startIndex
+        for match in formKey.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let key = Range(match.range(at: 1), in: text), key.lowerBound >= cursor,
+                Redactor.isSensitive(decodePercent(String(text[key]))),
+                let field = Range(match.range, in: text) else { continue }
+            let start = field.upperBound
+            // Find the boundary in the raw input. Neither an encoded space nor
+            // an encoded ampersand can terminate a sensitive form value.
+            let end = text[start...].firstIndex { $0 == "&" || $0.isNewline } ?? text.endIndex
+            let rawField = text[key.lowerBound..<end]
+            let afterAmpersand = key.lowerBound > text.startIndex && text[text.index(before: key.lowerBound)] == "&"
+            let beforeAmpersand = end < text.endIndex && text[end] == "&"
+            guard rawField.contains("%") || afterAmpersand || beforeAmpersand || text.hasPrefix("POST body:") else { continue }
+            // Use a URL-safe placeholder until query stripping is complete,
+            // so a redacted field cannot introduce a false URL delimiter.
+            output += text[cursor..<start] + "REDACTED"
+            cursor = end
+        }
+        if cursor == text.startIndex { return text }
+        return output + text[cursor...]
+    }
+
+    private enum NetworkPolicy {
+        case fromArgument(Int)
+        case request
+        case payload
+    }
+
+    private static func networkPolicy(_ bytes: UnsafeRawBufferPointer, header: WineHeader) -> NetworkPolicy? {
+        let channel = bytes[header.channel]
+        guard channel.elementsEqual("wininet".utf8) || channel.elementsEqual("winhttp".utf8) else { return nil }
+        let function = String(decoding: bytes[header.function], as: UTF8.self).lowercased()
+        let api = function.last.map { $0 == "a" || $0 == "w" ? String(function.dropLast()) : function } ?? function
+        switch api {
+        case "internetsetcookie", "internetsetcookieex", "internetgetcookie", "internetgetcookieex",
+            "httpaddrequestheaders", "winhttpaddrequestheaders", "winhttpaddrequestheadersex":
+            return .fromArgument(1)
+        case "internetsetoption", "internetsetoptionex", "internetqueryoption", "winhttpsetoption", "winhttpqueryoption",
+            "httpqueryinfo", "winhttpqueryheaders", "winhttp_request_put_option", "request_put_option",
+            "winhttp_request_setrequestheader", "request_setrequestheader":
+            return .fromArgument(2)
+        case "httpsendrequest", "httpsendrequestex", "winhttpsendrequest":
+            return .request
+        default:
+            if function.contains("cookie") || function.contains("header") || function.contains("option") || function.contains("queryinfo") {
+                return .payload
+            }
+            return nil
+        }
+    }
+
+    private static func redactNetworkArguments(_ input: String, policy: NetworkPolicy) -> String {
+        let index: Int
+        switch policy {
+        case .payload: return " <redacted>"
+        case .fromArgument(let value): index = value
+        case .request:
+            // Some Wine builds print the HTTP request line as a single string.
+            if matches(requestLine, input) { return input }
+            index = 1
+        }
+        let arguments = traceArgument.matches(in: input, range: NSRange(input.startIndex..., in: input))
+        guard arguments.count > index, let range = Range(arguments[index].range, in: input) else {
+            return input.trimmingCharacters(in: .whitespaces).isEmpty ? input : " <redacted>"
+        }
+        return input[..<range.lowerBound] + "<redacted>" + (input.hasSuffix(")") ? ")" : "")
     }
 
     private static func decodePercent(_ original: String) -> String {
@@ -157,35 +245,47 @@ public struct LogSanitizer: Sendable {
     }
 
     private static func isWord(_ bytes: some Collection<UInt8>) -> Bool {
-        var separator = false
-        var lower = false
-        var camel = false
+        var segments = 0
         var letters = 0
+        var previousLower = false
+        var upperRun = 0
+        var inWord = false
         for byte in bytes {
             switch byte {
             case 65...90:
-                camel = camel || lower
-                lower = false
+                if !inWord || previousLower { segments += 1 }
+                inWord = true
+                upperRun += 1
+                previousLower = false
                 letters += 1
             case 97...122:
-                lower = true
+                if !inWord || upperRun > 1 { segments += 1 }
+                inWord = true
+                upperRun = 0
+                previousLower = true
                 letters += 1
             case 95:
-                if letters > 0 { separator = true }
-                letters = 0
-                lower = false
+                inWord = false
+                upperRun = 0
+                previousLower = false
             default: return false
             }
         }
-        return letters > 0 && (separator || camel)
+        return inWord && segments > 1 && letters >= 3 * segments
+    }
+
+    private struct WineHeader {
+        let body: Int
+        let channel: Range<Int>
+        let function: Range<Int>
     }
 
     private static func wineHeader(_ line: String) -> String.Index? {
         guard let offset = line.utf8.withContiguousStorageIfAvailable({ wineHeader(UnsafeRawBufferPointer($0)) }) ?? nil else { return nil }
-        return line.utf8.index(line.utf8.startIndex, offsetBy: offset)
+        return line.utf8.index(line.utf8.startIndex, offsetBy: offset.body)
     }
 
-    private static func wineHeader(_ bytes: UnsafeRawBufferPointer) -> Int? {
+    private static func wineHeader(_ bytes: UnsafeRawBufferPointer) -> WineHeader? {
         var i = 0
         while i < bytes.count, i < 4, bytes[i] == 32 { i += 1 }
         let timeStart = i
@@ -208,11 +308,12 @@ public struct LogSanitizer: Sendable {
         let channel = i
         while i < bytes.count, i - channel < 128, identifier(bytes[i]) { i += 1 }
         guard i > channel, i < bytes.count, bytes[i] == 58 else { return nil }
+        let channelRange = channel..<i
         i += 1
         let function = i
         while i < bytes.count, i - function < 256, identifier(bytes[i]) || [36, 45, 46, 58, 63, 64].contains(bytes[i]) { i += 1 }
         guard i > function, i == bytes.count || bytes[i] == 32 || bytes[i] == 9 else { return nil }
-        return i
+        return WineHeader(body: i, channel: channelRange, function: function..<i)
     }
 
     private static func identifier(_ byte: UInt8) -> Bool {
@@ -225,10 +326,10 @@ public struct LogSanitizer: Sendable {
     // Reject punctuation that opens an address, quoted string, assignment or
     // path. Check the remaining words for opaque and structured token shapes.
     private static func safeWine(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        guard bytes.count <= lineLimit, let header = wineHeader(bytes) else { return false }
-        var run = header
+        guard bytes.count <= lineLimit, let header = wineHeader(bytes), networkPolicy(bytes, header: header) == nil else { return false }
+        var run = header.body
         var dots = 0
-        var i = header
+        var i = header.body
         while i < bytes.count {
             let byte = bytes[i]
             if byte == 61 {
@@ -286,6 +387,12 @@ public struct LogSanitizer: Sendable {
             dropFirst: dropFirst, includeFinalLine: includeFinalLine)
     }
 
+    package func copyUnityTail(from input: FileHandle, to output: FileHandle, range: Range<Int64>,
+        outputLimit: Int) throws -> CopyResult {
+        try process(from: input, to: output, range: range, outputLimit: outputLimit, dropFirst: true,
+            unityTail: true)
+    }
+
     package func records(from input: FileHandle, size: Int64, deadline: ContinuousClock.Instant,
         retainedBytes: (Int) -> Void = { _ in }, consume: (String) throws -> Void) throws {
         try withoutActuallyEscaping(retainedBytes) { observer in
@@ -295,7 +402,7 @@ public struct LogSanitizer: Sendable {
     }
 
     private func process(from input: FileHandle, to output: FileHandle?, range: Range<Int64>, outputLimit: Int,
-        dropFirst: Bool = false, includeFinalLine: Bool = false, deadline: ContinuousClock.Instant? = nil,
+        dropFirst: Bool = false, includeFinalLine: Bool = false, unityTail: Bool = false, deadline: ContinuousClock.Instant? = nil,
         retainedBytes: ((Int) -> Void)? = nil, consume: (String) throws -> Void = { _ in }) throws -> CopyResult {
         guard range.lowerBound >= 0, outputLimit >= 0 else { throw LauncherError.io("Invalid log selection") }
         var partial = dropFirst
@@ -305,7 +412,8 @@ public struct LogSanitizer: Sendable {
         }
         try input.seek(toOffset: UInt64(range.lowerBound))
         var remaining = range.upperBound - range.lowerBound
-        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: partial, seekingRecord: range.lowerBound > 0 || dropFirst)
+        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: partial,
+            seekingRecord: range.lowerBound > 0 || dropFirst, unityTail: unityTail)
         var line = Data()
         var lineBytes = 0
         while remaining > 0, !stream.exhausted {
@@ -341,6 +449,8 @@ public struct LogSanitizer: Sendable {
         let limit: Int
         var skipFirst: Bool
         var seekingRecord: Bool
+        let unityTail: Bool
+        private var afterBlank = false
         var written = 0
         var exhausted = false
         private var pending: String?
@@ -357,16 +467,23 @@ public struct LogSanitizer: Sendable {
             records.removeAll(keepingCapacity: true)
         }
 
-        init(sanitizer: LogSanitizer, output: FileHandle?, limit: Int, skipFirst: Bool, seekingRecord: Bool = false) {
+        init(sanitizer: LogSanitizer, output: FileHandle?, limit: Int, skipFirst: Bool, seekingRecord: Bool, unityTail: Bool) {
             self.sanitizer = sanitizer
             self.output = output
             self.limit = limit
             self.skipFirst = skipFirst
             self.seekingRecord = seekingRecord
+            self.unityTail = unityTail
         }
 
         mutating func accept(_ data: Data, length: Int) throws {
-            if skipFirst { skipFirst = false; return }
+            if skipFirst {
+                skipFirst = false
+                if unityTail, length <= LogSanitizer.lineLimit, let raw = String(data: data, encoding: .utf8) {
+                    continued = Self.opensValue(raw)
+                }
+                return
+            }
             let raw: String
             if length > LogSanitizer.lineLimit { raw = "[omitted line of \(length) bytes]" }
             else {
@@ -379,6 +496,7 @@ public struct LogSanitizer: Sendable {
                 pending = nil
                 try emit(raw)
                 seekingRecord = true
+                afterBlank = false
                 continued = false
                 mayFold = false
                 compositeDepth = 0
@@ -386,7 +504,20 @@ public struct LogSanitizer: Sendable {
                 return
             }
             if seekingRecord {
-                guard Self.independentRecord(raw) else { return }
+                if unityTail {
+                    let blank = raw.isEmpty || raw == "\r"
+                    let startsParagraph = afterBlank && !continued && Self.hasBody(raw[...])
+                        && !Self.matches(LogSanitizer.bareValue, raw)
+                    afterBlank = blank
+                    if !startsParagraph {
+                        // An empty line does not end a value explicitly opened
+                        // in the skipped part of this paragraph.
+                        if !blank { continued = Self.opensValue(raw) }
+                        return
+                    }
+                } else {
+                    guard Self.independentRecord(raw) else { return }
+                }
                 seekingRecord = false
             }
             // A complete Wine header cannot be part of the preceding opaque word.
@@ -425,8 +556,7 @@ public struct LogSanitizer: Sendable {
                 }
             }
             mayFold = changes
-            continued = ((raw.contains(":") || raw.contains("=")) && Self.matches(LogSanitizer.openValue, raw))
-                || (changes && raw.hasSuffix("\\"))
+            continued = Self.opensValue(raw) || (changes && raw.hasSuffix("\\"))
             pending = safe
         }
 
@@ -459,6 +589,10 @@ public struct LogSanitizer: Sendable {
                 }
             }
             return false
+        }
+
+        private static func opensValue(_ line: String) -> Bool {
+            (line.contains(":") || line.contains("=")) && matches(LogSanitizer.openValue, line)
         }
 
         private static func hasBody(_ text: Substring) -> Bool {

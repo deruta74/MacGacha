@@ -71,6 +71,54 @@ struct LogSanitizerTests {
         #expect(result.contains("/Volumes/<volume>/Games/Game.exe"))
     }
 
+    @Test func removesNetworkTraceArgumentsAndShortSegmentTokens() {
+        let sanitizer = LogSanitizer()
+        let fixtures = [
+            (#"109.900:0010:0012:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"ReadableCookieValue")"#,
+               "ReadableCookieValue"),
+            (#"109.900:0010:0012:trace:wininet:HttpAddRequestHeadersW 0x0, L"X-Custom: privateheader", 12, 0"#, "privateheader"),
+            (#"109.900:0010:0012:trace:winhttp:WinHttpSetOption 0x0, 2, L"proxycredential", 15"#, "proxycredential"),
+            (#"109.900:0010:0012:trace:winhttp:request_SetRequestHeader 0x0, L"X-Trace", L"answersecret""#, "answersecret"),
+            (#"109.900:0010:0012:trace:wininet:set_cookie setting cookie L"custom"=L"storedcookie" for domain L"example.test""#, "storedcookie"),
+            ("value mQfPzHnLvKrWdXsYtCbAeJuG", "mQfPzHnLvKrWdXsYtCbAeJuG"),
+        ]
+        for (line, value) in fixtures {
+            #expect(!sanitizer.sanitize(line).contains(value))
+            #expect(sanitizer.sanitize(line) == sanitizer.sanitizeSlow(line))
+        }
+        for name in ["NtQueryInformationProcess", "SAORS_BeginUpdatingAudioObjects", "EnumProcessModulesEx"] {
+            #expect(sanitizer.sanitize("context \(name)").contains(name))
+        }
+    }
+
+    @Test func findsRawFormFieldsBeforeDecodingValues() {
+        let sanitizer = LogSanitizer()
+        let line = "POST body: account=alice%40example.test&password=Blue%20Maple%212026%26color%3dblue&mode=on&%74%6fken=Last%20Private"
+        let output = sanitizer.sanitize(line)
+        #expect(output.contains("&mode=on&"))
+        for secret in ["alice", "Blue", "Maple", "2026", "color", "Last", "Private"] {
+            #expect(!output.contains(secret))
+        }
+        #expect(!sanitizer.sanitize("password=One%20Two%26Three%3dFour").contains("Two"))
+        let unescaped = sanitizer.sanitize("POST body: password=Blue Maple&mode=on")
+        #expect(!unescaped.contains("Maple"))
+        #expect(unescaped.contains("&mode=on"))
+        let pathValue = sanitizer.sanitize("POST body: password=/Private%20Path?value=secret&mode=on")
+        #expect(!pathValue.contains("Private"))
+        #expect(pathValue.contains("&mode=on"))
+        #expect(sanitizer.sanitize("https://example.test/?password=Blue%20Maple&other=private") == "https://example.test/")
+
+    }
+
+    @Test func preservesQuotedWinePathsAndKnownLogPrefix() {
+        let sanitizer = LogSanitizer()
+        let path = #"L"Z:\\Users\\name\\mgzzz\\Games\\MacGacha\\Zenless Zone Zero\\ZenlessZoneZero.exe""#
+        let expected = #"L"Z:~\\mgzzz\\Games\\MacGacha\\Zenless Zone Zero\\ZenlessZoneZero.exe""#
+        #expect(sanitizer.sanitize(path) == expected)
+        #expect(sanitizer.sanitize("yaagl-fsr-framegeneration: enabled") == "yaagl-fsr-framegeneration: enabled")
+        #expect(!sanitizer.sanitize("yaagl-fsr-framegeneration: token=secretvalue").contains("secretvalue"))
+    }
+
     @Test func selectedTailWaitsForAnIndependentRecord() throws {
         let temp = try TempDir()
         let fs = try ContainedFileSystem(root: temp.url)

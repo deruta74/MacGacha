@@ -215,8 +215,11 @@ public struct RecordingExport: Sendable {
                 let result: LogSanitizer.CopyResult
                 if path == RecordingCollectors.gameLog, size == 32 << 20 {
                     let head = try sanitizer.copy(from: input, to: output, range: 0..<(8 << 20), outputLimit: allowance)
-                    let tail = try sanitizer.copy(from: input, to: output, range: (8 << 20)..<size,
-                        outputLimit: allowance - head.bytes, dropFirst: true)
+                    let tail = try sanitizer.copyUnityTail(from: input, to: output, range: (8 << 20)..<size,
+                        outputLimit: allowance - head.bytes)
+                    if tail.bytes == 0, !tail.exhaustedBudget {
+                        omissions.append("game.log: tail discarded because no complete Unity record was found")
+                    }
                     result = .init(bytes: head.bytes + tail.bytes, exhaustedBudget: head.exhaustedBudget || tail.exhaustedBudget)
                 } else {
                     result = try sanitizer.copy(from: input, to: output, range: 0..<size, outputLimit: allowance,

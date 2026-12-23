@@ -78,14 +78,38 @@ struct FreezeCaptureTests {
         }
     }
 
-    @Test func reattachmentRejectsConcurrentCaptureWithoutDelayingRestore() async throws {
+    @Test func activeFreezeSkipsForeignPrefixCandidates() async throws {
         let f = try await ManagerFixture.make()
+        let paths = f.paths
+        let name = try await BlockingIO.run { try makeRecorder(paths.root, game: f.game.id).name }
+        var snapshot = try await f.saveSnapshot(state: .running, processes: [f.gameProcess.identity])
+        snapshot.recording = name
+        let saved = snapshot
+        try await BlockingIO.run { try LaunchJournal(paths: paths).write(saved) }
         let foreign = InspectedProcess(identity: ProcessIdentity(pid: 7319, startTime: 1),
             executablePath: "/usr/bin/zsh", arguments: [])
         f.inspector.update {
             $0.processes.append(foreign)
             $0.alive.insert(foreign.identity)
         }
+        let prepared = TestEvent()
+        let runner = FakeProcessRunner { _ in
+            ProcessResult(exitCode: 0, stdout: Data("sample".utf8), stderr: Data())
+        }
+        let manager = f.manager(freezeRunner: runner, didPrepareRecording: { _ in prepared.signal() })
+        _ = await manager.reattachStartup()
+        try await prepared.wait()
+        let capture = try await manager.captureFreeze(game: f.game.id)
+        #expect(capture.processes == 1)
+        #expect(await manager.canCaptureFreeze(game: f.game.id))
+        #expect(runner.invocations.map { $0.arguments.first } == [String(f.gameProcess.identity.pid)])
+        try await f.end(manager)
+        await f.waitForRestore(manager)
+        try await f.assertOriginalRestored()
+    }
+
+    @Test func reattachmentRejectsConcurrentCaptureWithoutDelayingRestore() async throws {
+        let f = try await ManagerFixture.make()
         let paths = f.paths
         let name = try await BlockingIO.run { try makeRecorder(paths.root, game: f.game.id).name }
         var snapshot = try await f.saveSnapshot(state: .running, processes: [f.gameProcess.identity])

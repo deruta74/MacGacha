@@ -22,6 +22,28 @@ struct RecordingEventsTests {
         await task.value
     }
 
+    @MainActor @Test func cancellationTearsDownThePowerSourceOnMain() async throws {
+        let registered = TestEvent()
+        let calls = Mutex<[String]>([])
+        let observer = Task {
+            await SystemRecordingEvents.observe({ _ in }, registerPower: { refresh in
+                #expect(pthread_main_np() != 0)
+                calls.withLock { $0.append("registered") }
+                refresh()
+                registered.signal()
+                return {
+                    #expect(pthread_main_np() != 0)
+                    calls.withLock { $0.append("removed") }
+                }
+            })
+        }
+        defer { observer.cancel() }
+        try await registered.wait()
+        observer.cancel()
+        await observer.value
+        #expect(calls.withLock { $0 } == ["registered", "removed"])
+    }
+
     @Test func recordsInitialStateAndChangesOnce() {
         let lines = Mutex<[String]>([])
         let events = RecordingEvents(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { line in lines.withLock { $0.append(line) } }

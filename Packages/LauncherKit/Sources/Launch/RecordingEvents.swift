@@ -75,8 +75,9 @@ final class RecordingEvents: Sendable {
         }
     }
 
-    /// WINEPREFIX is a discovery hint. Only a recorded generation or an
-    /// executable contained by one of the session's roots is eligible.
+    /// A MacGacha runtime process using this prefix shares the game's
+    /// wineserver and is part of the session. Other prefix matches require a
+    /// recorded identity or an executable contained by the installation.
     static func eligible(_ processes: [InspectedProcess], session: LaunchSession, runtimes: URL) -> [InspectedProcess] {
         guard !processes.isEmpty else { return [] }
         let owned = Set(session.processes)
@@ -124,7 +125,14 @@ enum SystemRecordingEvents {
         Task.detached(executorPreference: hardwareQueue, priority: .utility) { await observe() }
     }
 
+    typealias PowerRegistration = @MainActor (@escaping @Sendable () -> Void) -> (@MainActor () -> Void)
+
     @MainActor static func observe(_ emit: @escaping @Sendable (RecordingEvent) -> Void) async {
+        await observe(emit, registerPower: registerPowerNotifications)
+    }
+
+    @MainActor static func observe(_ emit: @escaping @Sendable (RecordingEvent) -> Void,
+        registerPower: PowerRegistration) async {
         let (signals, continuation) = AsyncStream.makeStream(of: Signal.self, bufferingPolicy: .bufferingNewest(64))
         let (hardwareUpdates, requestHardware) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         let workspace = NSWorkspace.shared
@@ -141,10 +149,12 @@ enum SystemRecordingEvents {
         let observers = registrations.map { center, name, signal in
             (center, center.addObserver(forName: name, object: nil, queue: nil) { _ in continuation.yield(signal) })
         }
+        let stopPower = registerPower { requestHardware.yield(()) }
         let hardware = startHardwareObserver {
             await observeHardware(hardwareUpdates, request: requestHardware, emit: emit)
         }
         defer {
+            stopPower()
             for (center, observer) in observers { center.removeObserver(observer) }
             requestHardware.finish()
             hardware.cancel()
@@ -166,12 +176,6 @@ enum SystemRecordingEvents {
     private static func observeHardware(_ updates: AsyncStream<Void>, request: AsyncStream<Void>.Continuation,
         emit: @escaping @Sendable (RecordingEvent) -> Void) async {
         let refresh: @Sendable () -> Void = { request.yield(()) }
-        let powerCallback = Unmanaged.passRetained(PowerCallback(refresh))
-        let powerSource = IOPSNotificationCreateRunLoopSource({ context in
-            if let context { Unmanaged<PowerCallback>.fromOpaque(context).takeUnretainedValue().refresh() }
-        }, powerCallback.toOpaque())?.takeRetainedValue()
-        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
-
         let audioBlock: AudioObjectPropertyListenerBlock = { _, _ in refresh() }
         let system = AudioObjectID(kAudioObjectSystemObject)
         var defaultOutput = address(kAudioHardwarePropertyDefaultOutputDevice)
@@ -183,8 +187,6 @@ enum SystemRecordingEvents {
             if observedDevice != kAudioObjectUnknown {
                 AudioObjectRemovePropertyListenerBlock(observedDevice, &streamConfig, hardwareQueue, audioBlock)
             }
-            if let powerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes) }
-            powerCallback.release()
         }
 
         emit(.displayAsleep(CGDisplayIsAsleep(CGMainDisplayID()) != 0))
@@ -223,6 +225,24 @@ enum SystemRecordingEvents {
                 }
             }
             emit(.audio(audioDescription(device, streamConfig: &streamConfig)))
+        }
+    }
+
+    // Both the callback and its teardown run on the main run loop. The
+    // callback only requests a refresh. IOKit reads run on the utility queue.
+    @MainActor private static func registerPowerNotifications(
+        _ refresh: @escaping @Sendable () -> Void) -> (@MainActor () -> Void) {
+        let callback = Unmanaged.passRetained(PowerCallback(refresh))
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            if let context { Unmanaged<PowerCallback>.fromOpaque(context).takeUnretainedValue().refresh() }
+        }, callback.toOpaque())?.takeRetainedValue() else {
+            callback.release()
+            return {}
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        return {
+            CFRunLoopSourceInvalidate(source)
+            callback.release()
         }
     }
 

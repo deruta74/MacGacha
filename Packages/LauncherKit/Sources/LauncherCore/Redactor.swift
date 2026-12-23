@@ -120,7 +120,7 @@ public enum Redactor {
         legacyKeys.contains(key) || sensitiveFragments.contains { key.contains($0) }
     }
 
-    private static func isSensitive(_ key: String) -> Bool {
+    static func isSensitive(_ key: String) -> Bool {
         let lower = key.lowercased()
         if matchesSensitiveFragment(lower) { return true }
         if lower.contains("-"), matchesSensitiveFragment(lower.replacingOccurrences(of: "-", with: "_")) { return true }

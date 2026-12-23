@@ -790,7 +790,8 @@ func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
     let recording = try root.createExclusiveDirectory(at: SafeRelativePath("Logs/Recordings/\(folder)"))
     let wine = try #require(try recording.createOwnedFile(at: SafeRelativePath("wine.log")))
     let timeline = try #require(try recording.createOwnedFile(at: SafeRelativePath("timeline.log")))
-    try wine.append(Data(("old wine beginning\n" + String(repeating: "line\n", count: 425_000) + "102.000:0010:0012:trace:seh:test wine tail uid=1504875130\n").utf8))
+    let cookie = #"103.000:0010:0012:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"mQfPzHnLvKrWdXsYtCbAeJuG")"#
+    try wine.append(Data(("old wine beginning\n" + String(repeating: "line\n", count: 425_000) + "102.000:0010:0012:trace:seh:test wine tail uid=1504875130\n" + cookie + "\n").utf8))
     try timeline.append(Data("timeline https://example.test/?private=query-secret\n".utf8))
     try recording.writeLaunchAtomically(Data("summary device_id=planted-device\n".utf8), to: SafeRelativePath("summary.txt"))
     let supplied = DiagnosticRecording(game: "zzz", folder: folder, wine: wine.identity, timeline: timeline.identity, digests: [], summarySanitized: true)
@@ -799,7 +800,7 @@ func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
         for (file, value) in [("wine.log", "wine tail"), ("timeline.log", "timeline"), ("summary.txt", "summary")] {
             let text = String(decoding: try fs.readFile(at: SafeRelativePath("recordings/zzz/\(file)"), maxBytes: 2 << 20), as: UTF8.self)
             #expect(text.contains(value))
-            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device"] {
+            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device", "mQfPzHnLvKrWdXsYtCbAeJuG"] {
                 #expect(!text.contains(secret))
             }
         }

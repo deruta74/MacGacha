@@ -41,7 +41,7 @@ struct RecordingMaintenanceTests {
         await running.waitUntilFinished()
     }
 
-    @Test func backfillDefersPayloadWithoutSpaceAndCapsEachPass() async throws {
+    @Test func backfillDefersWithoutSpaceAndAutomaticallyContinuesPastOnePass() async throws {
         let temp = try TempDir()
         let paths = AppPaths(root: temp.url), store = RecordingStore(paths: paths)
         let recorder = try makeRecorder(temp.url, game: "zzz", at: 1_800_000_000)
@@ -61,9 +61,8 @@ struct RecordingMaintenanceTests {
         }
         let ample = RecordingCollectors(paths: paths, runner: runner, crashRoot: nil, disk: CollectorTestDisk(bytes: 5 << 30))
         try await store.maintain(finalize: true, keepingPerGame: 10, running: [], collectors: ample)
-        #expect(runner.invocations.count == 8)
-        try await store.maintain(finalize: true, keepingPerGame: 10, running: [], collectors: ample)
         #expect(runner.invocations.count == 9)
+        #expect(try store.list().allSatisfy { $0.manifest.summarySanitized == true })
     }
 
     @Test func interruptedRecordingQueriesThroughItsOriginalLastActivity() async throws {

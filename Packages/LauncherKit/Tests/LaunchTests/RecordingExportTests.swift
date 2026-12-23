@@ -30,6 +30,41 @@ struct RecordingExportTests {
         #expect(contents.map(\.description) == ["Logs"])
     }
 
+    @Test(arguments: [false, true]) func unityTailWaitsForABlankLineAndReportsMissingContext(hasBoundary: Bool) async throws {
+        let temp = try TempDir()
+        let paths = AppPaths(root: temp.url)
+        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz",
+            at: Date(timeIntervalSince1970: 1_800_000_000), timeZone: .gmt)
+        defer { withExtendedLifetime(lock) {} }
+        let manifest = RecordingManifest(game: "zzz", startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            bootSessionUUID: UUID().uuidString, uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false,
+            endedAt: Date(timeIntervalSince1970: 1_800_000_030), stopReason: "ended")
+        try RecordingStore.write(manifest, fs: folder)
+        let output = try folder.openForWriting(at: RecordingCollectors.gameLog, truncate: true)
+        let padding = Data(String(repeating: String(repeating: "x", count: 65_536) + "\n", count: 16).utf8)
+        let tail = "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
+            + (hasBoundary ? "\n  indented-credential\n\n[Unity] Loaded scene from local assets\n" : "[Unity] No boundary\n")
+        var bytes = 0
+        for _ in 0..<7 { try output.write(contentsOf: padding); bytes += padding.count }
+        try output.write(contentsOf: Data(repeating: 120, count: (8 << 20) - bytes))
+        try output.write(contentsOf: Data(tail.utf8))
+        bytes = (8 << 20) + tail.utf8.count
+        for _ in 0..<23 { try output.write(contentsOf: padding); bytes += padding.count }
+        try output.write(contentsOf: Data(repeating: 120, count: (32 << 20) - bytes))
+        try output.close()
+        let runner = FakeProcessRunner { call in
+            let stage = try ContainedFileSystem(root: URL(fileURLWithPath: call.arguments[2]))
+            let game = String(decoding: try stage.readFile(at: RecordingCollectors.gameLog, maxBytes: 64 << 10), as: UTF8.self)
+            let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 64 << 10), as: UTF8.self)
+            #expect(game.contains("Loaded scene from local assets") == hasBoundary)
+            #expect(summary.contains("game.log: tail discarded because no complete Unity record was found") == !hasBoundary)
+            for secret in ["partial-credential", "continuing-password", "indented-credential", "folded password value"] { #expect(!game.contains(secret)) }
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        _ = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil, temporaryRoot: temp.url).make(recording: directory)
+    }
+
     @Test func makesBoundedRedactedArchiveWithoutChangingRecordingAndChecksLateReports() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url)
         let root = try ContainedFileSystem(root: temp.url)
@@ -45,7 +80,8 @@ struct RecordingExportTests {
             logIdentities: .init(wine: wine.identity, timeline: timeline.identity),
             endedAt: date.addingTimeInterval(30), stopReason: "ended", collected: ["crash/": "no matching crash report"])
         try RecordingStore.write(manifest, fs: folder)
-        let head = "102.000:1:2:err:seh:head KEEP HEAD uid=1504875130\n"
+        let cookie = #"102.100:1:2:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"mQfPzHnLvKrWdXsYtCbAeJuG")"#
+        let head = "102.000:1:2:err:seh:head KEEP HEAD uid=1504875130\n" + cookie + "\n"
         let tail = "103.000:1:2:trace:seh:tail KEEP TAIL https://example.test/game?custom=test-token\n"
         try wine.append(Data((head + String(repeating: "padding line\n", count: 20_000) + tail
             + "102.000:1:2:err:test:partial endFragment8").utf8))
@@ -78,6 +114,8 @@ struct RecordingExportTests {
             #expect(log.contains("KEEP TAIL"))
             #expect(!log.contains("1504875130"))
             #expect(!log.contains("test-token"))
+            #expect(log.contains("InternetSetCookieW"))
+            #expect(!log.contains("mQfPzHnLvKrWdXsYtCbAeJuG"))
             let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 8000), as: UTF8.self)
             #expect(summary.contains("macOS crash report"))
             #expect(summary.contains("system.log: omitted"))
