@@ -30,6 +30,7 @@ package final class LaunchRecorder: Sendable {
         let data: Data
         let source: Source
         let lostBefore: Int64
+        let lostLineEnd: Bool
     }
 
     private struct Receipt: Sendable {
@@ -42,6 +43,12 @@ package final class LaunchRecorder: Sendable {
         var data = Data()
         var startsLine = true
         var receivedAt: Date?
+    }
+
+    private struct ChildWriterState {
+        var limiter: WineLogLimiter?
+        var suppressContinuation = false
+        var endsAtBoundary = true
     }
 
     private struct Budget {
@@ -70,6 +77,7 @@ package final class LaunchRecorder: Sendable {
         var packets: [Packet] = []
         var child = Budget()
         var timeline = Budget()
+        var lostChildLineEnd = false
         var pumping = false
         var reason: String?
         var closed = false
@@ -83,6 +91,8 @@ package final class LaunchRecorder: Sendable {
     private static let ancillaryLimit: Int64 = 64 << 20
     private let pending = Mutex(Pending())
     private let frame = Mutex(Frame())
+    private let childWriter: Mutex<ChildWriterState>
+    private let timestampStyle: Date.ISO8601FormatStyle
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
     private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .utility)
@@ -111,7 +121,7 @@ package final class LaunchRecorder: Sendable {
 
     /// All file creation and policy checks run on the caller's blocking queue.
     static func start(paths: AppPaths, game: String, settings: DebugModeSettings,
-        startedAt: Date, bootSessionUUID: String, uptimeOffset: Double, disk: any DiskSpaceProbe, clock: any Clock<Duration>,
+        startedAt: Date, bootSessionUUID: String, uptimeOffset: Double, disk: any DiskSpaceProbe, clock: any Clock<Duration>, timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date, failure: @escaping @Sendable (String) -> Void) throws -> LaunchRecorder {
         let free = try disk.availableBytes(at: RecordingStore.root.resolved(against: paths.root))
         guard free >= stopBelow else { throw LauncherError.io("Insufficient free space to record") }
@@ -122,14 +132,16 @@ package final class LaunchRecorder: Sendable {
             topics: plan.topics.map(\.rawValue).sorted(), reducedForSpace: reduced)
         return try start(paths: paths, game: game, plan: plan, manifest: manifest,
             limits: Limits(tailBytes: reduced ? 64 << 20 : 256 << 20), disk: disk,
-            clock: clock, now: now, failure: failure)
+            clock: clock, timeZone: timeZone, now: now, failure: failure)
     }
 
     package static func start(paths: AppPaths, game: String, plan: DebugLogPlan, manifest: RecordingManifest, limits: Limits,
         disk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
-        clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() },
+        clock: any Clock<Duration> = ContinuousClock(), timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = { Date() },
         failure: @escaping @Sendable (String) -> Void = { _ in }, beforeWrite: @escaping @Sendable () -> Void = {}) throws -> LaunchRecorder {
-        let (fs, lock, directory) = try RecordingStore(paths: paths).create(game: game, at: manifest.startedAt)
+        let zoneIdentifier = timeZone.identifier
+        let zone = TimeZone(identifier: zoneIdentifier) ?? timeZone
+        let (fs, lock, directory) = try RecordingStore(paths: paths).create(game: game, at: manifest.startedAt, timeZone: zone)
         return try withExtendedLifetime(lock) {
             do {
                 guard let hud = try fs.createOwnedFile(at: RecordingStore.hud),
@@ -140,13 +152,14 @@ package final class LaunchRecorder: Sendable {
                 let wine = try RecordingLog(fs: fs, name: RecordingStore.wine, headBytes: limits.headBytes,
                     tailBytes: limits.tailBytes, segmentBytes: limits.segmentBytes)
                 var manifest = manifest
+                manifest.timeZoneIdentifier = zoneIdentifier
                 manifest.logIdentities = RecordingManifest.LogIdentities(wine: wine.headIdentity, timeline: timeline.identity)
                 try RecordingStore.write(manifest, fs: fs)
                 guard let socket = LogOutputSocket(label: "MacGacha.recording.reader", qos: .userInitiated, largeBuffers: true) else {
                     throw LauncherError.io("Cannot open recording output socket")
                 }
                 return LaunchRecorder(fs: fs, directory: directory, lock: lock, manifest: manifest, plan: plan, socket: socket, wine: wine,
-                    hud: hud, timeline: timeline, clock: clock, disk: disk,
+                    hud: hud, timeline: timeline, clock: clock, timeZone: zone, disk: disk,
                     now: now, limits: limits, failure: failure, beforeWrite: beforeWrite)
             } catch {
                 try? fs.removePinnedRoot(onlyIfEmpty: false)
@@ -161,14 +174,15 @@ package final class LaunchRecorder: Sendable {
             let identity = manifest.logIdentities?.timeline,
             try fs.size(at: RecordingStore.timeline, requiringSingleLink: true) != nil,
             let timeline = try fs.openOwnedFile(at: RecordingStore.timeline, matching: identity) else { return nil }
+        let timeZone = manifest.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return LaunchRecorder(fs: fs, directory: RecordingStore.root.resolved(against: store.paths.root).appendingPathComponent(name), lock: lock, manifest: manifest, plan: nil, socket: nil, wine: nil,
-            hud: nil, timeline: timeline, clock: clock, disk: disk,
+            hud: nil, timeline: timeline, clock: clock, timeZone: timeZone, disk: disk,
             now: now, limits: Limits(), failure: failure, beforeWrite: {})
     }
 
     private init(fs: ContainedFileSystem, directory: URL, lock: InstallLock, manifest: RecordingManifest, plan: DebugLogPlan?,
         socket: LogOutputSocket?, wine: RecordingLog?, hud: ContainedFileSystem.OwnedRegularFile?,
-        timeline: ContainedFileSystem.OwnedRegularFile, clock: any Clock<Duration>,
+        timeline: ContainedFileSystem.OwnedRegularFile, clock: any Clock<Duration>, timeZone: TimeZone,
         disk: any DiskSpaceProbe, now: @escaping @Sendable () -> Date, limits: Limits,
         failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void) {
         self.fs = fs
@@ -176,6 +190,8 @@ package final class LaunchRecorder: Sendable {
         owner = Mutex(lock)
         self.manifest = manifest
         self.plan = plan
+        childWriter = Mutex(ChildWriterState(limiter: plan?.limitsRepeatedWineLines == true ? WineLogLimiter() : nil))
+        timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true, timeZone: timeZone)
         self.socket = socket
         self.wine = wine
         self.hud = hud
@@ -297,13 +313,19 @@ package final class LaunchRecorder: Sendable {
     private func enqueue(_ data: Data, source: Packet.Source) {
         pending.withLock { pending in
             guard !pending.closed else { return }
-            let lost = if source.isChild {
+            let child = source.isChild
+            let lost = if child {
                 pending.child.admit(data.count, maxBytes: limits.bufferBytes, maxPackets: limits.bufferPackets)
             } else {
                 pending.timeline.admit(data.count, maxBytes: 256 << 10, maxPackets: 512)
             }
-            guard let lost else { return }
-            pending.packets.append(Packet(data: data, source: source, lostBefore: lost))
+            guard let lost else {
+                if child, data.last == 10 { pending.lostChildLineEnd = true }
+                return
+            }
+            let lostLineEnd = child && pending.lostChildLineEnd
+            if child { pending.lostChildLineEnd = false }
+            pending.packets.append(Packet(data: data, source: source, lostBefore: lost, lostLineEnd: lostLineEnd))
             if !pending.pumping {
                 pending.pumping = true
                 writer.async { [self] in pump() }
@@ -343,7 +365,17 @@ package final class LaunchRecorder: Sendable {
         do {
             if case .child(let receipt) = packet.source, let wine {
                 if packet.lostBefore > 0 { wine.append(Self.marker(packet.lostBefore)) }
-                wine.append(Self.annotate(packet.data, receipt: receipt))
+                let formatted = childWriter.withLock { state in
+                    if packet.lostBefore > 0 {
+                        // Losing just a fragment does not begin a different source line.
+                        if packet.lostLineEnd { state.suppressContinuation = false }
+                        state.endsAtBoundary = true
+                    }
+                    let output = formatChild(packet.data, receipt: receipt, state: &state)
+                    if let last = output.last { state.endsAtBoundary = last == 10 }
+                    return output
+                }
+                if !formatted.isEmpty { wine.append(formatted) }
                 if wine.takeWriteFailure() != nil {
                     report("writeFailed")
                     finish(reason: "writeFailed")
@@ -360,7 +392,7 @@ package final class LaunchRecorder: Sendable {
                 }
             } else if case .timeline(let timestamp) = packet.source, try timeline.size() < Self.ancillaryLimit {
                 if packet.lostBefore > 0 { try timeline.append(Self.marker(packet.lostBefore)) }
-                try timeline.append(Self.timestampPrefix(timestamp) + packet.data)
+                try timeline.append(timestampPrefix(timestamp) + packet.data)
             }
         } catch {
             report("writeFailed")
@@ -386,8 +418,16 @@ package final class LaunchRecorder: Sendable {
                     catch { report("writeFailed"); endReason = "writeFailed" }
                 }
                 do {
-                    if let wine { try wine.finish(durable: false) }
-                    else { try RecordingLog.finalize(fs: fs, name: RecordingStore.wine, durable: false) }
+                    if let wine {
+                        let (summaries, endsAtBoundary) = childWriter.withLock { state in
+                            (state.limiter?.closeWindow(), state.endsAtBoundary)
+                        }
+                        if let summaries {
+                            if !endsAtBoundary, lostChild == 0 { wine.append(Data([10])) }
+                            wine.append(summaries)
+                        }
+                        try wine.finish(durable: false)
+                    } else { try RecordingLog.finalize(fs: fs, name: RecordingStore.wine, durable: false) }
                 } catch {
                     report("finalizationFailed")
                     if endReason == "ended" { endReason = "finalizationFailed" }
@@ -400,35 +440,49 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    private static func annotate(_ data: Data, receipt: Receipt) -> Data {
-        var output = Data()
-        var line = data.startIndex, copied = line
-        var firstPrefix: Data?, laterPrefix: Data?
-        while line < data.endIndex {
-            let first = line == data.startIndex
-            if (!first || receipt.startsLine), !hasTimestamp(data[line...]) {
-                output.append(data[copied..<line])
-                if first {
-                    let prefix = firstPrefix ?? timestampPrefix(receipt.first)
-                    firstPrefix = prefix
-                    output.append(prefix)
-                } else {
-                    let prefix = laterPrefix ?? timestampPrefix(receipt.remaining)
-                    laterPrefix = prefix
-                    output.append(prefix)
+    private func formatChild(_ data: Data, receipt: Receipt, state: inout ChildWriterState) -> Data {
+        data.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return data }
+            var output = Data()
+            var offset = 0, copied = 0
+            var firstPrefix: Data?, laterPrefix: Data?
+            var changed = false
+            let start = data.startIndex
+            while offset < bytes.count {
+                let newline = memchr(base.advanced(by: offset), 10, bytes.count - offset)
+                let end = newline.map { base.distance(to: UnsafeRawPointer($0)) + 1 } ?? bytes.count
+                let first = offset == 0
+                let startsLine = !first || receipt.startsLine
+                let decision = startsLine ? state.limiter?.inspect(UnsafeRawBufferPointer(rebasing: bytes[offset..<end])) : nil
+                if startsLine { state.suppressContinuation = decision?.suppress == true }
+                let stamp = startsLine && decision?.isWine != true && !Self.hasTimestamp(data[(start + offset)..<(start + end)])
+                if decision?.summaries != nil || stamp || state.suppressContinuation {
+                    output.append(data[(start + copied)..<(start + offset)])
+                    if let summaries = decision?.summaries { output.append(summaries) }
+                    if stamp {
+                        if first {
+                            let prefix = firstPrefix ?? timestampPrefix(receipt.first)
+                            firstPrefix = prefix
+                            output.append(prefix)
+                        } else {
+                            let prefix = laterPrefix ?? timestampPrefix(receipt.remaining)
+                            laterPrefix = prefix
+                            output.append(prefix)
+                        }
+                    }
+                    copied = state.suppressContinuation ? end : offset
+                    changed = true
                 }
-                copied = line
+                offset = end
             }
-            guard let newline = data[line...].firstIndex(of: 10) else { break }
-            line = data.index(after: newline)
+            guard changed else { return data }
+            output.append(data[(start + copied)...])
+            return output
         }
-        guard !output.isEmpty else { return data }
-        output.append(data[copied...])
-        return output
     }
 
-    private static func timestampPrefix(_ time: Date) -> Data {
-        Data(("~" + time.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) + " ").utf8)
+    private func timestampPrefix(_ time: Date) -> Data {
+        Data(("~" + time.formatted(timestampStyle) + " ").utf8)
     }
 
     private static func hasTimestamp(_ line: Data.SubSequence) -> Bool {

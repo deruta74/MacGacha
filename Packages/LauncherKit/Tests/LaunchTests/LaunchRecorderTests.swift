@@ -124,6 +124,178 @@ import Testing
         #expect(try read(fs, "wine.log") == expected)
     }
 
+    @Test func rateLimitKeepsTheFirstHundredPerKeyAndSummarizesOnlySuppressedTimes() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let first = "42.100:00e8:00ec:trace:seh:__processing_throw ()\n"
+        let other = "42.100:00e8:00ec:trace:mmdevapi:__processing_throw ()\n"
+        let exemptError = "43.000:00e8:00ec:err:seh:__processing_throw ignored\n"
+        let exemptFixme = "43.000:00e8:00ec:fixme:seh:__processing_throw ignored\n"
+        let malformed = "44.000:not-a-pid:00ec:trace:seh:__processing_throw keep\n"
+        var input = "", retained = ""
+        for _ in 0..<100 { input += first + other; retained += first + other }
+        input += "43.000:00ff:00aa:trace:seh:__processing_throw ()\n"
+        input += String(repeating: exemptError + exemptFixme + malformed, count: 105)
+        retained += String(repeating: exemptError + exemptFixme + malformed, count: 105)
+        input += "49.999:00ff:00aa:trace:seh:__processing_throw ()\n"
+        input += "49.999:00ff:00aa:trace:mmdevapi:__processing_throw ()\n"
+        let boundary = "50.000:00e8:00ec:warn:seh:other archive\n"
+        input += boundary
+        retained += "[… 2 more lines from trace:seh:__processing_throw between 43.000 and 49.999 …]\n"
+        retained += "[… 1 more lines from trace:mmdevapi:__processing_throw between 49.999 and 49.999 …]\n"
+        retained += boundary
+        recorder.receiveForTesting(Data(input.utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == retained)
+    }
+
+    @Test func wrapAndBackwardJumpFlushAndResetEvenWithinAWindow() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let key = "trace:seh:__processing_throw"
+        var input = "", expected = ""
+        for timestamp in ["4294967.290", "0005.999", "0005.001"] {
+            let line = "\(timestamp):00e8:00ec:\(key) ()\n"
+            input += String(repeating: line, count: 101)
+            expected += String(repeating: line, count: 100)
+            expected += "[… 1 more lines from \(key) between \(timestamp) and \(timestamp) …]\n"
+        }
+        recorder.receiveForTesting(Data(input.utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func aFragmentedLineUsesOneAllowanceAndItsSuppressedContinuationIsDropped() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let header = "60.001:00e8:00ec:trace:seh:__processing_throw "
+        let short = header + "()\n"
+        let long = String(repeating: "x", count: 65 << 10)
+        let retained = String(repeating: short, count: 99)
+        recorder.receiveForTesting(Data(retained.utf8))
+        recorder.receiveForTesting(Data((header + long).utf8))
+        recorder.receiveForTesting(Data(" kept\n".utf8))
+        recorder.receiveForTesting(Data((header + long).utf8))
+        recorder.receiveForTesting(Data(" dropped\n61.002:00e8:00ec:trace:seh:other ()\n".utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let note = "[… 1 more lines from trace:seh:__processing_throw between 60.001 and 60.001 …]\n"
+        let expected = retained + header + long + " kept\n61.002:00e8:00ec:trace:seh:other ()\n" + note
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func overflowInTheMiddleOfASuppressedLineDoesNotLeakItsRemainder() async throws {
+        let temp = try TempDir(), root = temp.url
+        let gate = BlockingTestGate(), writes = Mutex(0)
+        defer { gate.release() }
+        let recorder = try await BlockingIO.run {
+            try makeRecorder(root, limits: .init(bufferPackets: 1), beforeWrite: {
+                if writes.withLock({ $0 += 1; return $0 }) == 2 { gate.block() }
+            })
+        }
+        let header = "90.001:00e8:00ec:trace:seh:__processing_throw "
+        let retained = String(repeating: header + "()\n", count: 100)
+        try await BlockingIO.run {
+            recorder.receiveForTesting(Data(retained.utf8))
+            recorder.drainForTesting()
+        }
+        let block = String(repeating: "x", count: 65 << 10)
+        recorder.receiveForTesting(Data((header + block).utf8))
+        try await gate.entered.wait()
+        recorder.receiveForTesting(Data(block.utf8))
+        gate.release()
+        let next = "91.002:00e8:00ec:trace:seh:other ()\n"
+        try await BlockingIO.run {
+            recorder.drainForTesting()
+            recorder.receiveForTesting(Data(("silence this remainder\n" + next).utf8))
+        }
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = retained + "\n[… 66560 bytes dropped by recorder …]\n" + next
+            + "[… 1 more lines from trace:seh:__processing_throw between 90.001 and 90.001 …]\n"
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test(arguments: [false, true])
+    func explicitCustomChannelsBypassTheLimiter(extra: Bool) async throws {
+        let temp = try TempDir(), root = temp.url
+        let settings = DebugModeSettings(enabled: true, profile: .custom, topics: [.errors],
+            extraChannels: extra ? "+seh" : "")
+        let recorder = try await BlockingIO.run { try makeRecorder(root, settings: settings) }
+        let line = "75.200:00e8:00ec:trace:seh:__processing_throw ()\n"
+        let input = String(repeating: line, count: 102)
+        recorder.receiveForTesting(Data(input.utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = extra ? input : String(repeating: line, count: 100)
+            + "[… 2 more lines from trace:seh:__processing_throw between 75.200 and 75.200 …]\n"
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func aFullKeyTableLeavesNewKeysUnlimited() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        var keys = ""
+        for index in 0..<2048 { keys += "80.000:0001:0001:trace:seh:call\(index) ()\n" }
+        let known = "80.010:0001:0001:trace:seh:call0 ()\n"
+        let unknown = String(repeating: "80.020:0001:0001:trace:seh:new_key ()\n", count: 105)
+        recorder.receiveForTesting(Data(keys.utf8))
+        recorder.receiveForTesting(Data((String(repeating: known, count: 101) + unknown).utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = keys + String(repeating: known, count: 99) + unknown
+            + "[… 2 more lines from trace:seh:call0 between 80.010 and 80.010 …]\n"
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func recordingZoneNamesFoldersAndStampsBothStreams() async throws {
+        let temp = try TempDir(), root = temp.url
+        let zone = try #require(TimeZone(identifier: "Europe/Zurich"))
+        let timestamp = Date(timeIntervalSince1970: 1_798_045_114.125)
+        let recorder = try await BlockingIO.run {
+            try makeRecorder(root, at: timestamp.timeIntervalSince1970, timeZone: zone, now: { timestamp })
+        }
+        recorder.receiveForTesting(Data("untimed\n".utf8))
+        recorder.append(line: "launcher event")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        #expect(recorder.name == "genshin-20261223-175834")
+        let json = try #require(JSONSerialization.jsonObject(with: fs.readFile(at: SafeRelativePath("manifest.json"),
+            maxBytes: 8192)) as? [String: Any])
+        #expect(json["timeZoneIdentifier"] as? String == zone.identifier)
+        #expect(try read(fs, "wine.log") == "~2026-12-23T17:58:34.125+01:00 untimed\n")
+        #expect(try read(fs, "timeline.log") == "~2026-12-23T17:58:34.125+01:00 launcher event\n")
+    }
+
+    @Test func repeatedLocalHourUsesAnOrdinalAndResumeKeepsTheOriginalZone() async throws {
+        let temp = try TempDir(), root = temp.url
+        let zone = try #require(TimeZone(identifier: "Europe/Zurich"))
+        let resumedAt = Date(timeIntervalSince1970: 1_792_891_800.125)
+        let (firstName, repeated) = try await BlockingIO.run {
+            let first = try makeRecorder(root, at: 1_792_888_200, timeZone: zone)
+            let second = try makeRecorder(root, at: 1_792_891_800, timeZone: zone)
+            return (first.name, second)
+        }
+        repeated.finish(reason: "ended")
+        await repeated.waitUntilFinished()
+        #expect(firstName == "genshin-20261025-023000")
+        #expect(repeated.name == "genshin-20261025-023000-2")
+        let resumed = try await BlockingIO.run {
+            let recorder = try LaunchRecorder.resume(store: RecordingStore(paths: AppPaths(root: root)),
+                name: firstName, game: "genshin", clock: ContinuousClock(), disk: RecordingTestDisk(),
+                now: { resumedAt }, failure: { _ in })
+            return try #require(recorder)
+        }
+        resumed.append(line: "resumed")
+        resumed.finish(reason: "ended")
+        await resumed.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: resumed.directory)
+        #expect(try read(fs, "timeline.log") == "~2026-10-25T02:30:00.125+01:00 resumed\n")
+    }
+
     @Test func stalledSocketCountsFailedNonblockingWritesWithoutSchedulingAssumptions() throws {
         let socket = try #require(LogOutputSocket(label: "MacGacha.tests.stalled-reader", qos: .userInitiated, largeBuffers: true))
         socket.source.activate()
@@ -159,6 +331,37 @@ import Testing
             received += count
         }
         #expect(received == admitted)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_RECORDING_BENCHMARK"] == "1"))
+    func writerRateLimiterBenchmark() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let batches = (0..<10).map { window in
+            let tick = "\(42_000 + window * 10).125:00e8:00ec:"
+            return Data((String(repeating: tick + "trace:seh:__processing_throw ()\n", count: 980)
+                + String(repeating: tick + "trace:mmdevapi:SAO_GetBuffer buf 01234567\n", count: 19)
+                + tick + "err:seh:example error\n").utf8)
+        }
+        let lines = batches.count * 100 * 1000
+        let clock = ContinuousClock(), start = clock.now
+        try await BlockingIO.run {
+            for batch in batches {
+                for _ in 0..<100 {
+                    recorder.receiveForTesting(batch)
+                    recorder.drainForTesting()
+                }
+            }
+        }
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let elapsed = start.duration(to: clock.now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        print("Recording writer benchmark: \(lines) input lines in \(seconds) s, \(Int(Double(lines) / seconds)) lines/s")
+        let output = try read(ContainedFileSystem(root: recorder.directory), "wine.log")
+        #expect(output.split(separator: "\n").count == 3020)
+        #expect(output.contains("97900 more lines from trace:seh:__processing_throw"))
+        #expect(!output.contains("bytes dropped by recorder"))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_RECORDING_BENCHMARK"] == "1"))
@@ -234,12 +437,14 @@ import Testing
 
 func makeRecorder(_ root: URL, game: String = "genshin", at: TimeInterval = 1_800_000_000,
     limits: LaunchRecorder.Limits = .init(), bootSessionUUID: String = "33D5C991-B5EB-4C0C-AE05-914B2F207CD8",
+    settings: DebugModeSettings = DebugModeSettings(enabled: true),
+    timeZone: TimeZone = TimeZone(secondsFromGMT: 0)!,
     now: @escaping @Sendable () -> Date = { Date() }, beforeWrite: @escaping @Sendable () -> Void = {}) throws -> LaunchRecorder {
-    let plan = DebugLogPlan(settings: DebugModeSettings(enabled: true), lowSpace: false)!
+    let plan = DebugLogPlan(settings: settings, lowSpace: false)!
     return try LaunchRecorder.start(paths: AppPaths(root: root), game: game, plan: plan,
         manifest: RecordingManifest(game: game, startedAt: Date(timeIntervalSince1970: at),
             bootSessionUUID: bootSessionUUID, uptimeOffset: at - 13,
-            profile: "standard", topics: ["errors"], reducedForSpace: false), limits: limits, now: now, beforeWrite: beforeWrite)
+            profile: settings.profile.rawValue, topics: plan.topics.map(\.rawValue).sorted(), reducedForSpace: false), limits: limits, timeZone: timeZone, now: now, beforeWrite: beforeWrite)
 }
 
 func manifest(_ fs: ContainedFileSystem) throws -> RecordingManifest {

@@ -6,6 +6,7 @@ import RuntimeManager
 
 package struct DebugLogPlan {
     package let topics: Set<DebugModeSettings.Topic>
+    let limitsRepeatedWineLines: Bool
     private let wineDebug: String
 
     package init?(settings: DebugModeSettings, lowSpace: Bool) {
@@ -15,7 +16,10 @@ package struct DebugLogPlan {
         for topic in DebugModeSettings.Topic.allCases where topics.contains(topic) {
             channels.append(contentsOf: Self.channels(for: topic))
         }
-        if !lowSpace, settings.profile == .custom, DebugModeSettings.validChannels(settings.extraChannels) {
+        let hasExtraChannels = !lowSpace && settings.profile == .custom && !settings.extraChannels.isEmpty
+            && DebugModeSettings.validChannels(settings.extraChannels)
+        limitsRepeatedWineLines = !hasExtraChannels
+        if hasExtraChannels {
             channels.append(contentsOf: settings.extraChannels.split(separator: ",").map(String.init))
         }
         var seen: Set<String> = []

@@ -22,6 +22,8 @@ package struct RecordingManifest: Codable, Sendable {
     package let profile: String
     package let topics: [String]
     package let reducedForSpace: Bool
+    /// Capture-local zone for folder names and launcher stamps. Older manifests used UTC.
+    package var timeZoneIdentifier: String?
     var logIdentities: LogIdentities?
     package var endedAt: Date?
     package var stopReason: String?
@@ -64,7 +66,7 @@ package struct RecordingStore: Sendable {
         self.fileOps = fileOps
     }
 
-    func create(game: String, at date: Date) throws -> (ContainedFileSystem, InstallLock, URL) {
+    func create(game: String, at date: Date, timeZone: TimeZone) throws -> (ContainedFileSystem, InstallLock, URL) {
         _ = try SafeIdentifier(game)
         let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
         try fs.createRootDurably()
@@ -73,7 +75,7 @@ package struct RecordingStore: Sendable {
         let recordings = try logs.pinOrCreateChildDirectory(at: SafeRelativePath("Recordings")).directory
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.timeZone = timeZone
         format.calendar = Calendar(identifier: .gregorian)
         format.dateFormat = "yyyyMMdd-HHmmss"
         let stem = "\(game)-\(format.string(from: date))"
