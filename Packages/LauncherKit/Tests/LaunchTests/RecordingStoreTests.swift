@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import DownloadEngine
 import Foundation
 @testable import Launch
 import LauncherCore
+import Synchronization
+import Darwin
 import TestSupport
 import Testing
 
@@ -38,13 +41,64 @@ import Testing
         await live.waitUntilFinished()
     }
 
+    @Test func busyStoreLockSkipsPruningUntilTheNextPass() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        try await BlockingIO.run {
+            let paths = AppPaths(root: root), store = RecordingStore(paths: paths)
+            let fs = try ContainedFileSystem(root: paths.logs.appendingPathComponent("Recordings"))
+            do {
+                let lock = try InstallLock(fs: fs, path: SafeRelativePath(".maintenance.lock"))
+                try withExtendedLifetime(lock) {
+                    try store.prune(keepingPerGame: 0, running: [])
+                    #expect(try store.list().map(\.name) == [recorder.name])
+                }
+            }
+            try store.prune(keepingPerGame: 0, running: [])
+            #expect(try store.list().isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedMergeStillPrunesAndRetriesOnlyOnce(keepFailing: Bool) async throws {
+        let temp = try TempDir(), root = temp.url
+        let old = try await BlockingIO.run { try makeRecorder(root, at: 1_800_000_000) }
+        old.finish(reason: "ended")
+        await old.waitUntilFinished()
+        try await BlockingIO.run {
+            let paths = AppPaths(root: root)
+            var recorder: LaunchRecorder? = try makeRecorder(root, at: 1_800_000_001,
+                limits: .init(headBytes: 5, tailBytes: 8, segmentBytes: 4))
+            let name = try #require(recorder?.name)
+            let fs = try ContainedFileSystem(root: #require(recorder?.directory))
+            recorder?.receiveForTesting(Data("1000.382:abcdefghijklmnopqrstuvwxyz\n".utf8))
+            recorder?.drainForTesting()
+            recorder = nil
+            // A stopped recording may already have a finished manifest even though its merge failed.
+            try RecordingStore.end(fs, manifest: manifest(fs), reason: "lowSpace", at: Date())
+            let fault = MergeAfterPruneFault(oldName: old.name, keepFailing: keepFailing)
+            let store = RecordingStore(paths: paths, fileOps: fault)
+            if keepFailing {
+                #expect(throws: LauncherError.self) { try store.maintain(finalize: true, keepingPerGame: 0, running: []) }
+            } else {
+                try store.maintain(finalize: true, keepingPerGame: 0, running: [])
+            }
+            #expect(fault.attempts == 2)
+            #expect(try store.list().map(\.name) == [name])
+            #expect(try manifest(fs).stopReason == "lowSpace")
+            #expect(try (fs.itemType(at: SafeRelativePath("wine.log.tail-state")) != nil) == keepFailing)
+        }
+    }
+
     @Test func stoppedRecordingCanRetryItsMergeWithoutReplacingTheStopReason() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), root = temp.url
             let store = RecordingStore(paths: AppPaths(root: root))
             var recorder: LaunchRecorder? = try makeRecorder(root, limits: .init(headBytes: 5, tailBytes: 8, segmentBytes: 4))
             let fs = try ContainedFileSystem(root: #require(recorder?.directory))
-            recorder?.receiveForTesting(Data("abcdefghijklmnopqrstuvwxyz\n".utf8))
+            recorder?.receiveForTesting(Data("1000.382:abcdefghijklmnopqrstuvwxyz\n".utf8))
             recorder?.drainForTesting()
             recorder = nil
             let end = Date(timeIntervalSince1970: 1_800_000_010)
@@ -63,16 +117,47 @@ import Testing
             var recorder: LaunchRecorder? = try makeRecorder(root, limits: .init(headBytes: 5, tailBytes: 8, segmentBytes: 4))
             let directory = try #require(recorder?.directory)
             let fs = try ContainedFileSystem(root: directory)
-            recorder?.receiveForTesting(Data("abcdefghijklmnopqrstuvwxyz\n".utf8))
+            recorder?.receiveForTesting(Data("1000.382:abcdefghijklmnopqrstuvwxyz\n".utf8))
             recorder?.drainForTesting()
             recorder = nil
             let store = RecordingStore(paths: paths)
             try store.finalizeInterrupted(running: [])
             let completed = try manifest(fs)
             #expect(completed.stopReason == "interrupted")
-            #expect(try read(fs, "wine.log") == "abcde\n[… 14 bytes left out …]\ntuvwxyz\n")
+            #expect(try read(fs, "wine.log") == "1000.\n[… 23 bytes left out …]\ntuvwxyz\n")
             try store.finalizeInterrupted(running: [])
             #expect(try manifest(fs).endedAt == completed.endedAt)
         }
+    }
+}
+
+
+private final class MergeAfterPruneFault: FileOps, Sendable {
+    private let system = SystemFileOps()
+    private let state = Mutex((attempts: 0, pruned: false))
+    let oldName: String
+    let keepFailing: Bool
+    init(oldName: String, keepFailing: Bool) {
+        self.oldName = oldName
+        self.keepFailing = keepFailing
+    }
+    var attempts: Int { state.withLock { $0.attempts } }
+
+    func write(_ fd: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try system.write(fd, bytes: bytes) }
+    func synchronize(_ fd: Int32, durable: Bool) throws { try system.synchronize(fd, durable: durable) }
+
+    func rename(from source: String, in sourceDirectory: Int32, to destination: String,
+        in destinationDirectory: Int32, exclusive: Bool) throws {
+        if destination == "wine.log.tail-state", state.withLock({
+            if !$0.pruned || keepFailing { $0.attempts += 1; return true }
+            if $0.attempts == 1 { $0.attempts += 1 }
+            return false
+        }) { throw LauncherError.fileSystemFailure("Simulated full recording volume", code: ENOSPC) }
+        try system.rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
+    }
+
+    func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
+        try system.unlink(name, in: directory, isDirectory: isDirectory)
+        if isDirectory, name == oldName { state.withLock { $0.pruned = true } }
     }
 }

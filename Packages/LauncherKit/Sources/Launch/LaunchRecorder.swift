@@ -5,7 +5,6 @@ import Dispatch
 import DownloadEngine
 import Foundation
 import LauncherCore
-import RuntimeManager
 import Synchronization
 
 package final class LaunchRecorder: Sendable {
@@ -18,9 +17,31 @@ package final class LaunchRecorder: Sendable {
     }
 
     private struct Packet: Sendable {
+        enum Source: Sendable {
+            case child(Receipt)
+            case timeline(Date)
+
+            var isChild: Bool {
+                if case .child = self { return true }
+                return false
+            }
+        }
+
         let data: Data
-        let timestamp: Date?
+        let source: Source
         let lostBefore: Int64
+    }
+
+    private struct Receipt: Sendable {
+        let startsLine: Bool
+        let first: Date
+        let remaining: Date
+    }
+
+    private struct Frame {
+        var data = Data()
+        var startsLine = true
+        var receivedAt: Date?
     }
 
     private struct Budget {
@@ -61,7 +82,7 @@ package final class LaunchRecorder: Sendable {
     private static let stopBelow: Int64 = 2 << 30
     private static let ancillaryLimit: Int64 = 64 << 20
     private let pending = Mutex(Pending())
-    private let frame = Mutex(Data())
+    private let frame = Mutex(Frame())
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
     private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .utility)
@@ -87,10 +108,9 @@ package final class LaunchRecorder: Sendable {
     }
     package var output: ProcessOutput { socket?.output ?? .discard }
     package let plan: DebugLogPlan?
-    package let dxmtLogDirectory: URL?
 
     /// All file creation and policy checks run on the caller's blocking queue.
-    static func start(paths: AppPaths, game: String, settings: DebugModeSettings, backend: RuntimeBackend,
+    static func start(paths: AppPaths, game: String, settings: DebugModeSettings,
         startedAt: Date, bootSessionUUID: String, uptimeOffset: Double, disk: any DiskSpaceProbe, clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date, failure: @escaping @Sendable (String) -> Void) throws -> LaunchRecorder {
         let free = try disk.availableBytes(at: RecordingStore.root.resolved(against: paths.root))
@@ -101,12 +121,12 @@ package final class LaunchRecorder: Sendable {
             uptimeOffset: uptimeOffset, profile: (reduced ? .standard : settings.profile).rawValue,
             topics: plan.topics.map(\.rawValue).sorted(), reducedForSpace: reduced)
         return try start(paths: paths, game: game, plan: plan, manifest: manifest,
-            limits: Limits(tailBytes: reduced ? 64 << 20 : 256 << 20), backend: backend, disk: disk,
+            limits: Limits(tailBytes: reduced ? 64 << 20 : 256 << 20), disk: disk,
             clock: clock, now: now, failure: failure)
     }
 
     package static func start(paths: AppPaths, game: String, plan: DebugLogPlan, manifest: RecordingManifest, limits: Limits,
-        backend: RuntimeBackend = .d3dmetal, disk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        disk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
         clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() },
         failure: @escaping @Sendable (String) -> Void = { _ in }, beforeWrite: @escaping @Sendable () -> Void = {}) throws -> LaunchRecorder {
         let (fs, lock, directory) = try RecordingStore(paths: paths).create(game: game, at: manifest.startedAt)
@@ -119,18 +139,14 @@ package final class LaunchRecorder: Sendable {
                 try hud.append(Data((MetalHUDSample.csvHeader + "\n").utf8))
                 let wine = try RecordingLog(fs: fs, name: RecordingStore.wine, headBytes: limits.headBytes,
                     tailBytes: limits.tailBytes, segmentBytes: limits.segmentBytes)
-                let dxmt = try SafeRelativePath("dxmt")
-                var dxmtDirectory: URL?
-                if backend == .dxmt, plan.topics.contains(.graphics),
-                    DebugLogPlan.dxmtLogPath(dxmt.resolved(against: directory)) != nil {
-                    if (try? fs.pinOrCreateChildDirectory(at: dxmt)) != nil { dxmtDirectory = dxmt.resolved(against: directory) }
-                }
+                var manifest = manifest
+                manifest.logIdentities = RecordingManifest.LogIdentities(wine: wine.headIdentity, timeline: timeline.identity)
                 try RecordingStore.write(manifest, fs: fs)
                 guard let socket = LogOutputSocket(label: "MacGacha.recording.reader", qos: .userInitiated, largeBuffers: true) else {
                     throw LauncherError.io("Cannot open recording output socket")
                 }
                 return LaunchRecorder(fs: fs, directory: directory, lock: lock, manifest: manifest, plan: plan, socket: socket, wine: wine,
-                    hud: hud, timeline: timeline, dxmtDirectory: dxmtDirectory, clock: clock, disk: disk,
+                    hud: hud, timeline: timeline, clock: clock, disk: disk,
                     now: now, limits: limits, failure: failure, beforeWrite: beforeWrite)
             } catch {
                 try? fs.removePinnedRoot(onlyIfEmpty: false)
@@ -146,13 +162,13 @@ package final class LaunchRecorder: Sendable {
             let timeline = try fs.openOwnedFile(at: RecordingStore.timeline,
                 matching: fs.regularFileIdentity(at: RecordingStore.timeline)) else { return nil }
         return LaunchRecorder(fs: fs, directory: RecordingStore.root.resolved(against: store.paths.root).appendingPathComponent(name), lock: lock, manifest: manifest, plan: nil, socket: nil, wine: nil,
-            hud: nil, timeline: timeline, dxmtDirectory: nil, clock: clock, disk: disk,
+            hud: nil, timeline: timeline, clock: clock, disk: disk,
             now: now, limits: Limits(), failure: failure, beforeWrite: {})
     }
 
     private init(fs: ContainedFileSystem, directory: URL, lock: InstallLock, manifest: RecordingManifest, plan: DebugLogPlan?,
         socket: LogOutputSocket?, wine: RecordingLog?, hud: ContainedFileSystem.OwnedRegularFile?,
-        timeline: ContainedFileSystem.OwnedRegularFile, dxmtDirectory: URL?, clock: any Clock<Duration>,
+        timeline: ContainedFileSystem.OwnedRegularFile, clock: any Clock<Duration>,
         disk: any DiskSpaceProbe, now: @escaping @Sendable () -> Date, limits: Limits,
         failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void) {
         self.fs = fs
@@ -164,7 +180,6 @@ package final class LaunchRecorder: Sendable {
         self.wine = wine
         self.hud = hud
         self.timeline = timeline
-        dxmtLogDirectory = dxmtDirectory
         self.disk = disk
         self.now = now
         self.limits = limits
@@ -189,7 +204,7 @@ package final class LaunchRecorder: Sendable {
     func append(line: String, at timestamp: Date) {
         let text = String(line.prefix(Self.block / 4)).replacingOccurrences(of: "\r", with: "\\r")
             .replacingOccurrences(of: "\n", with: "\\n")
-        enqueue(Data((text + "\n").utf8), timestamp: timestamp)
+        enqueue(Data((text + "\n").utf8), source: .timeline(timestamp))
     }
 
     /// Closing is ordered behind the reader and the writer. The launch owner never waits for disk.
@@ -256,30 +271,39 @@ package final class LaunchRecorder: Sendable {
     // Frame short lines before the bounded handoff, so overflow drops complete lines.
     // Megabyte lines go through as bounded fragments even when no newline arrives.
     private func receive(_ data: Data) {
+        guard !data.isEmpty else { return }
+        let receivedAt = now()
         frame.withLock { frame in
-            frame.append(data)
-            if let newline = frame.lastIndex(of: 10) {
-                let end = frame.index(after: newline)
-                enqueue(Data(frame[..<end]), timestamp: nil)
-                frame = Data(frame[end...])
+            let first = frame.receivedAt ?? receivedAt
+            frame.data.append(data)
+            if let newline = frame.data.lastIndex(of: 10) {
+                let end = frame.data.index(after: newline)
+                let receipt = Receipt(startsLine: frame.startsLine, first: first, remaining: receivedAt)
+                enqueue(Data(frame.data[..<end]), source: .child(receipt))
+                frame = Frame(data: Data(frame.data[end...]), receivedAt: receivedAt)
+            } else {
+                frame.receivedAt = first
             }
-            if frame.count >= Self.block {
-                enqueue(frame, timestamp: nil)
-                frame = Data()
+            if frame.data.count >= Self.block {
+                let stamp = frame.receivedAt ?? receivedAt
+                enqueue(frame.data, source: .child(Receipt(startsLine: frame.startsLine, first: stamp, remaining: receivedAt)))
+                frame = Frame(startsLine: false)
+            } else if frame.data.isEmpty {
+                frame.receivedAt = nil
             }
         }
     }
 
-    private func enqueue(_ data: Data, timestamp: Date?) {
+    private func enqueue(_ data: Data, source: Packet.Source) {
         pending.withLock { pending in
             guard !pending.closed else { return }
-            let lost = if timestamp == nil {
+            let lost = if source.isChild {
                 pending.child.admit(data.count, maxBytes: limits.bufferBytes, maxPackets: limits.bufferPackets)
             } else {
                 pending.timeline.admit(data.count, maxBytes: 256 << 10, maxPackets: 512)
             }
             guard let lost else { return }
-            pending.packets.append(Packet(data: data, timestamp: timestamp, lostBefore: lost))
+            pending.packets.append(Packet(data: data, source: source, lostBefore: lost))
             if !pending.pumping {
                 pending.pumping = true
                 writer.async { [self] in pump() }
@@ -311,15 +335,15 @@ package final class LaunchRecorder: Sendable {
         let packet = packets.removeLast()
         write(packet)
         // The packet is released before the reader gets its budget back.
-        return (packet.data.count, packet.timestamp == nil)
+        return (packet.data.count, packet.source.isChild)
     }
 
     private func write(_ packet: Packet) {
         beforeWrite()
         do {
-            if packet.timestamp == nil, let wine {
+            if case .child(let receipt) = packet.source, let wine {
                 if packet.lostBefore > 0 { wine.append(Self.marker(packet.lostBefore)) }
-                wine.append(packet.data)
+                wine.append(Self.annotate(packet.data, receipt: receipt))
                 if wine.takeWriteFailure() != nil {
                     report("writeFailed")
                     finish(reason: "writeFailed")
@@ -334,10 +358,9 @@ package final class LaunchRecorder: Sendable {
                     }
                     if !rows.isEmpty { try hud.append(rows) }
                 }
-            } else if let timestamp = packet.timestamp, try timeline.size() < Self.ancillaryLimit {
+            } else if case .timeline(let timestamp) = packet.source, try timeline.size() < Self.ancillaryLimit {
                 if packet.lostBefore > 0 { try timeline.append(Self.marker(packet.lostBefore)) }
-                let date = timestamp.formatted(.iso8601.time(includingFractionalSeconds: true))
-                try timeline.append(Data(("~" + date + " ").utf8) + packet.data)
+                try timeline.append(Self.timestampPrefix(timestamp) + packet.data)
             }
         } catch {
             report("writeFailed")
@@ -347,7 +370,10 @@ package final class LaunchRecorder: Sendable {
 
     private func endInput(reason: String) {
         frame.withLock { frame in
-            if !frame.isEmpty { enqueue(frame, timestamp: nil); frame = Data() }
+            if let receivedAt = frame.receivedAt {
+                enqueue(frame.data, source: .child(Receipt(startsLine: frame.startsLine, first: receivedAt, remaining: receivedAt)))
+            }
+            frame = Frame()
         }
         pending.withLock { pending in
             pending.closed = true
@@ -372,6 +398,60 @@ package final class LaunchRecorder: Sendable {
                 done.leave()
             }
         }
+    }
+
+    private static func annotate(_ data: Data, receipt: Receipt) -> Data {
+        var output = Data()
+        var line = data.startIndex, copied = line
+        var firstPrefix: Data?, laterPrefix: Data?
+        while line < data.endIndex {
+            let first = line == data.startIndex
+            if (!first || receipt.startsLine), !hasTimestamp(data[line...]) {
+                output.append(data[copied..<line])
+                if first {
+                    let prefix = firstPrefix ?? timestampPrefix(receipt.first)
+                    firstPrefix = prefix
+                    output.append(prefix)
+                } else {
+                    let prefix = laterPrefix ?? timestampPrefix(receipt.remaining)
+                    laterPrefix = prefix
+                    output.append(prefix)
+                }
+                copied = line
+            }
+            guard let newline = data[line...].firstIndex(of: 10) else { break }
+            line = data.index(after: newline)
+        }
+        guard !output.isEmpty else { return data }
+        output.append(data[copied...])
+        return output
+    }
+
+    private static func timestampPrefix(_ time: Date) -> Data {
+        Data(("~" + time.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) + " ").utf8)
+    }
+
+    private static func hasTimestamp(_ line: Data.SubSequence) -> Bool {
+        let start = line.startIndex
+        // NSLog emits a calendar date followed by a wall-clock time.
+        if line.count >= 19, line[start + 4] == 45 {
+            return (0..<19).allSatisfy { offset in
+                switch offset {
+                case 4, 7: return line[start + offset] == 45
+                case 10: return line[start + offset] == 32
+                case 13, 16: return line[start + offset] == 58
+                default: return (48...57).contains(line[start + offset])
+                }
+            }
+        }
+        // Wine +timestamp emits uptime seconds and three milliseconds before a colon.
+        var cursor = start
+        while cursor < min(start + 4, line.endIndex), line[cursor] == 32 { cursor += 1 }
+        let seconds = cursor
+        while cursor < min(seconds + 13, line.endIndex), (48...57).contains(line[cursor]) { cursor += 1 }
+        return cursor > seconds && cursor + 4 < line.endIndex && line[cursor] == 46
+            && (1...3).allSatisfy { (48...57).contains(line[cursor + $0]) }
+            && line[cursor + 4] == 58
     }
 
     private static func marker(_ bytes: Int64) -> Data {

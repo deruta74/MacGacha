@@ -5,6 +5,11 @@ import Foundation
 import LauncherCore
 
 package struct RecordingManifest: Codable, Sendable {
+    struct LogIdentities: Codable, Sendable {
+        let wine: ContainedFileSystem.OwnedFileIdentity
+        let timeline: ContainedFileSystem.OwnedFileIdentity
+    }
+
     package var schema = 1
     package let game: String
     package let startedAt: Date
@@ -13,6 +18,7 @@ package struct RecordingManifest: Codable, Sendable {
     package let profile: String
     package let topics: [String]
     package let reducedForSpace: Bool
+    var logIdentities: LogIdentities?
     package var endedAt: Date?
     package var stopReason: String?
 }
@@ -25,6 +31,7 @@ package struct RecordingStore: Sendable {
     static let wineMerge = try! SafeRelativePath("wine.log.tail-state")
     static let timeline = try! SafeRelativePath("timeline.log")
     static let hud = try! SafeRelativePath("metal-hud.csv")
+    static let maintenanceLock = try! SafeRelativePath(".maintenance.lock")
     static let lock = try! SafeRelativePath(".recording.lock")
 
     package struct Entry: Sendable {
@@ -34,11 +41,16 @@ package struct RecordingStore: Sendable {
     }
 
     let paths: AppPaths
-    package init(paths: AppPaths) { self.paths = paths }
+    private let fileOps: any FileOps
+
+    package init(paths: AppPaths, fileOps: any FileOps = SystemFileOps()) {
+        self.paths = paths
+        self.fileOps = fileOps
+    }
 
     func create(game: String, at date: Date) throws -> (ContainedFileSystem, InstallLock, URL) {
         _ = try SafeIdentifier(game)
-        let fs = try ContainedFileSystem(root: paths.root)
+        let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
         try fs.createRootDurably()
         let app = try fs.pinRoot()
         let logs = try app.pinOrCreateChildDirectory(at: SafeRelativePath("Logs")).directory
@@ -61,8 +73,24 @@ package struct RecordingStore: Sendable {
     }
 
     package func list() throws -> [Entry] {
-        guard let root = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: Self.root) else { return [] }
-        return try root.contentsOfRootDirectory(maximumEntries: 8192).compactMap { path -> Entry? in
+        guard let root = try openRoot() else { return [] }
+        return try list(in: root)
+    }
+
+    private func openRoot() throws -> ContainedFileSystem? {
+        try ContainedFileSystem(root: paths.root, fileOps: fileOps).pinDirectoryIfPresent(at: Self.root)
+    }
+
+    private func withMaintenanceLock(_ perform: (ContainedFileSystem) throws -> Void) throws {
+        guard let root = try openRoot() else { return }
+        let lock: InstallLock
+        do { lock = try InstallLock(fs: root, path: Self.maintenanceLock) }
+        catch LauncherError.busy { return }
+        try withExtendedLifetime(lock) { try perform(root) }
+    }
+
+    private func list(in root: ContainedFileSystem) throws -> [Entry] {
+        try root.contentsOfRootDirectory(maximumEntries: 8192).compactMap { path -> Entry? in
             guard let folder = try? root.pinDirectoryIfPresent(at: path),
                 let manifest = try? Self.read(folder), manifest.game == Self.game(for: path.description),
                 let bytes = try? folder.allocatedBytes(maximumEntries: 8192) else { return nil }
@@ -72,9 +100,36 @@ package struct RecordingStore: Sendable {
         }
     }
 
+    package func maintain(finalize: Bool, keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30,
+        running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) throws {
+        try withMaintenanceLock { root in
+            let failed: [(entry: Entry, error: any Error)]
+            if finalize {
+                let candidates = try list(in: root).filter {
+                    !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
+                }
+                failed = finish(candidates, in: root, now: now)
+            } else { failed = [] }
+            let preserve = Set(failed.map { $0.entry.name })
+            let pruning = Result {
+                try prune(in: root, keepingPerGame: keepingPerGame, totalBytes: totalBytes,
+                    running: running.union(preserve), excludingGames: excludingGames)
+            }
+            let retry = finish(failed.map(\.entry), in: root, now: now)
+            try pruning.get()
+            if let first = retry.first { throw first.error }
+        }
+    }
+
     package func prune(keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30, running: Set<String>,
         excludingGames: Set<String> = []) throws {
-        let entries = try list()
+        try maintain(finalize: false, keepingPerGame: keepingPerGame, totalBytes: totalBytes,
+            running: running, excludingGames: excludingGames)
+    }
+
+    private func prune(in root: ContainedFileSystem, keepingPerGame: Int, totalBytes: Int64,
+        running: Set<String>, excludingGames: Set<String>) throws {
+        let entries = try list(in: root)
         var sizes: [String: Int64] = [:]
         var counts: [String: Int] = [:]
         for entry in entries {
@@ -86,35 +141,48 @@ package struct RecordingStore: Sendable {
             $0.manifest.endedAt != nil && !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
         }
         for entry in candidates where counts[entry.manifest.game, default: 0] > keepingPerGame {
-            if try remove(entry) {
+            if try remove(entry, in: root) {
                 counts[entry.manifest.game, default: 0] -= 1
                 total -= sizes.removeValue(forKey: entry.name) ?? 0
             }
         }
         for entry in candidates where total > totalBytes && sizes[entry.name] != nil {
-            if try remove(entry) { total -= sizes.removeValue(forKey: entry.name) ?? 0 }
+            if try remove(entry, in: root) { total -= sizes.removeValue(forKey: entry.name) ?? 0 }
         }
     }
 
     package func finalizeInterrupted(running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) throws {
-        var firstFailure: (any Error)?
-        for entry in try list() where !running.contains(entry.name) && !excludingGames.contains(entry.manifest.game) {
+        try withMaintenanceLock { root in
+            let candidates = try list(in: root).filter {
+                !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
+            }
+            if let first = finish(candidates, in: root, now: now).first { throw first.error }
+        }
+    }
+
+    private func finish(_ entries: [Entry], in root: ContainedFileSystem, now: Date) -> [(entry: Entry, error: any Error)] {
+        var failures: [(entry: Entry, error: any Error)] = []
+        for entry in entries {
             do {
-                guard let (folder, lock, manifest) = try claim(entry.name),
+                guard let (folder, lock, manifest) = try claim(entry.name, in: root),
                     try manifest.endedAt == nil || folder.itemType(at: Self.wineMerge) == .regularFile else { continue }
                 try withExtendedLifetime(lock) {
                     guard journalAllowsMaintenance(entry) else { return }
                     try RecordingLog.finalize(fs: folder, name: Self.wine, durable: false)
                     if manifest.endedAt == nil { try Self.end(folder, manifest: manifest, reason: "interrupted", at: now) }
                 }
-            } catch { if firstFailure == nil { firstFailure = error } }
+            } catch { failures.append((entry, error)) }
         }
-        if let firstFailure { throw firstFailure }
+        return failures
     }
 
     func claim(_ name: String) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
-        guard let game = Self.game(for: name), let folder = try ContainedFileSystem(root: paths.root)
-            .pinDirectoryIfPresent(at: SafeRelativePath("\(Self.root)/\(name)")),
+        guard let root = try openRoot() else { return nil }
+        return try claim(name, in: root)
+    }
+
+    private func claim(_ name: String, in root: ContainedFileSystem) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
+        guard let game = Self.game(for: name), let folder = try root.pinDirectoryIfPresent(at: SafeRelativePath(name)),
             let manifest = try? Self.read(folder), manifest.game == game,
             let lock = try? InstallLock(fs: folder, path: Self.lock) else { return nil }
         let current = try Self.read(folder)
@@ -122,11 +190,37 @@ package struct RecordingStore: Sendable {
         return (folder, lock, current)
     }
 
-    private func remove(_ entry: Entry) throws -> Bool {
-        guard let (folder, lock, info) = try claim(entry.name), info.endedAt == entry.manifest.endedAt,
+    /// Called with launch session ownership while the durable journal still names
+    /// this recording. Read without the folder lock so a maintenance probe cannot
+    /// hide evidence. Maintenance rechecks the journal before touching the files.
+    func lastModificationDate(name: String, game: String, boot: String?, since start: Date?, through end: Date) throws -> Date? {
+        guard let boot, let root = try openRoot(), Self.game(for: name) == game else { return nil }
+        let path = try SafeRelativePath(name)
+        try root.requirePrivateDirectory(at: path)
+        guard let folder = try root.pinDirectoryIfPresent(at: path) else { return nil }
+        let manifest = try Self.read(folder)
+        guard manifest.game == game, manifest.bootSessionUUID.caseInsensitiveCompare(boot) == .orderedSame else { return nil }
+        let earliest = max(manifest.startedAt, start ?? manifest.startedAt)
+        let latest = min(manifest.endedAt ?? end, end)
+        guard earliest <= latest else { return nil }
+        let head = try? folder.regularFileIdentity(at: Self.wine)
+        let identities = manifest.logIdentities
+        let wine = try? folder.privateContentModificationDate(at: Self.wine, matching: identities?.wine)
+        let timeline = try? folder.privateContentModificationDate(at: Self.timeline, matching: identities?.timeline)
+        let tail = head.flatMap { identity -> Date? in
+            guard identities?.wine == nil || identities?.wine == identity else { return nil }
+            return try? RecordingLog.tailModificationDate(fs: folder, name: Self.wine, headIdentity: identity,
+                from: earliest, through: latest)
+        }
+        return [wine, tail, timeline].compactMap { $0 }.filter { $0 >= earliest && $0 <= latest }.max()
+    }
+
+    private func remove(_ entry: Entry, in root: ContainedFileSystem) throws -> Bool {
+        guard let (folder, lock, info) = try claim(entry.name, in: root), info.endedAt == entry.manifest.endedAt,
             info.startedAt == entry.manifest.startedAt else { return false }
         return try withExtendedLifetime(lock) {
-            guard journalAllowsMaintenance(entry) else { return false }
+            guard try folder.itemType(at: Self.wineMerge, allowingLeafSymlink: true) == nil,
+                journalAllowsMaintenance(entry) else { return false }
             try folder.removePinnedRoot(onlyIfEmpty: false)
             return true
         }

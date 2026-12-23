@@ -396,7 +396,7 @@ public actor LaunchManager {
                 stage = .lock
                 sessionLock = try await BlockingIO.run { try SessionLock.acquire(paths: paths, game: game.id) }
                 stage = .preflight
-                recordingAttempt = startRecording(game: game.id, settings: globalSettings.debugMode, backend: settings.backend)
+                recordingAttempt = startRecording(game: game.id, settings: globalSettings.debugMode)
                 recordingAttempt?.append("stage preflight")
             } else { sessionLock = nil }
             let profile = try settings.requireProfile()
@@ -595,8 +595,7 @@ public actor LaunchManager {
             context.recordingPin = admission?.1
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
-            let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend,
-                dxmtLogDirectory: recorder?.dxmtLogDirectory) ?? originalLaunch
+            let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.
             note(context, "settings: backendFrameLimitApplied=\(resolved.frameLimit.backendLimit != nil)")
@@ -819,26 +818,37 @@ public actor LaunchManager {
 
     private func prepareRecoveredLog(_ context: Context) async throws {
         guard context.lifecycleLog == nil, !context.recoveredLogEvidenceReady,
-            let url = context.session.sessionLogURL else { return }
+            context.session.sessionLogURL != nil || (context.session.recording != nil && context.recordingAttempt == nil) else { return }
         var snapshot = context.session
         if snapshot.sessionLogEvidenceCaptured != true {
-            let paths = paths, game = snapshot.game, discoveredAt = now()
-            let modified = try? await BlockingIO.run {
-                try SessionLog.lastModificationDate(paths: paths, game: game, url: url)
+            let paths = paths, evidence = snapshot, discoveredAt = now()
+            let modified = try await BlockingIO.run {
+                let ordinary = evidence.sessionLogURL.flatMap {
+                    try? SessionLog.lastModificationDate(paths: paths, game: evidence.game, url: $0)
+                }
+                let recording = evidence.recording.flatMap {
+                    try? RecordingStore(paths: paths).lastModificationDate(name: $0, game: evidence.game,
+                        boot: evidence.bootSessionUUID, since: evidence.runningSince, through: discoveredAt)
+                }
+                return [ordinary, recording].compactMap { $0 }.filter { $0 <= discoveredAt }.max()
             }
-            snapshot.sessionLogEvidenceAt = modified.flatMap { $0 <= discoveredAt ? $0 : nil }
+            snapshot.sessionLogEvidenceAt = modified
             snapshot.sessionLogEvidenceCaptured = true
             // Retain the first read through failed or uncertain publication.
             // Readiness remains false until the checkpoint is durably saved.
             context.session.sessionLogEvidenceAt = snapshot.sessionLogEvidenceAt
             context.session.sessionLogEvidenceCaptured = true
         }
-        // Re-publish even an existing marker to resolve uncertain writes before
-        // any cap, ticker or lifecycle append can change the evidence inode.
+        // Re-publish even an existing marker before either recovered writer can
+        // change file dates. Maintenance independently honors the live journal.
         try await persist(snapshot)
         context.session = snapshot
         context.recoveredLogEvidenceReady = true
         enableRecoveredLog(context)
+        if let name = snapshot.recording, context.recordingAttempt == nil {
+            context.recordingAttempt = resumeRecording(name: name, game: snapshot.game)
+            context.recordingAttempt?.append("recording gap: launcher was closed and child output cannot be reattached")
+        }
     }
 
     private func enableRecoveredLog(_ context: Context) {
@@ -1040,7 +1050,7 @@ public actor LaunchManager {
         return context.log?.processOutput ?? .discard
     }
 
-    private func startRecording(game: String, settings: DebugModeSettings, backend: RuntimeBackend) -> LaunchRecordingAttempt {
+    private func startRecording(game: String, settings: DebugModeSettings) -> LaunchRecordingAttempt {
         let paths = paths, clock = clock, now = now, disk = recordingDisk, instant = playTimeInstant
         let didPrepare = didPrepareRecording
         let notice = LaunchRecordingAttempt.Notice(log: eventLog, game: game)
@@ -1049,7 +1059,7 @@ public actor LaunchManager {
             do {
                 let recorder = try await BlockingIO.run {
                     let time = now(), monotonic = try instant()
-                    return try LaunchRecorder.start(paths: paths, game: game, settings: settings, backend: backend,
+                    return try LaunchRecorder.start(paths: paths, game: game, settings: settings,
                         startedAt: time, bootSessionUUID: monotonic.bootSessionUUID,
                         uptimeOffset: time.timeIntervalSince1970 - monotonic.seconds, disk: disk, clock: clock,
                         now: now, failure: { notice.post($0) })
@@ -1092,17 +1102,17 @@ public actor LaunchManager {
         LaunchRecordingAttempt(notice: notice, now: now) { [weak self] recorder in
             Task.detached(priority: .utility) {
                 await recorder.waitUntilFinished()
-                await self?.scheduleRecordingMaintenance(finalize: false)
+                await self?.scheduleRecordingMaintenance()
             }
         }
     }
 
     private func recordingResumeSettled(_ name: String) {
         pendingRecordingResumes.remove(name)
-        scheduleRecordingMaintenance(finalize: true)
+        scheduleRecordingMaintenance()
     }
 
-    private func scheduleRecordingMaintenance(finalize: Bool) {
+    private func scheduleRecordingMaintenance() {
         let paths = paths, log = eventLog, unresolved = unresolvedStartup
         let owned = Set(contexts.values.compactMap { $0.session.recording }).union(pendingRecordingResumes)
         Task.detached(priority: .background) {
@@ -1118,8 +1128,7 @@ public actor LaunchManager {
                             if let name = try journal.read(game: game)?.recording { running.insert(name) }
                         } catch { exclusions.insert(game) }
                     }
-                    if finalize { try store.finalizeInterrupted(running: running, excludingGames: exclusions) }
-                    try store.prune(running: running, excludingGames: exclusions)
+                    try store.maintain(finalize: true, running: running, excludingGames: exclusions)
                 }
             } catch {
                 log.post(.warning, "recording", "Recording maintenance unavailable", metadata: ["reason": "maintenanceFailed"])
@@ -1341,7 +1350,7 @@ public actor LaunchManager {
 
     public func reattachStartup() async -> LaunchStartupResult {
         let sessions = await reattachAll()
-        scheduleRecordingMaintenance(finalize: true)
+        scheduleRecordingMaintenance()
         return LaunchStartupResult(sessions: sessions, unresolved: unresolvedStartup)
     }
 
@@ -1364,10 +1373,6 @@ public actor LaunchManager {
                 }
                 guard let (snapshot, lock, pin) = owned else { unresolvedStartup.remove(game); continue }
                 let context = Context(session: snapshot, lock: lock, pin: pin)
-                if let name = snapshot.recording {
-                    context.recordingAttempt = resumeRecording(name: name, game: game)
-                    context.recordingAttempt?.append("recording gap: launcher was closed and child output cannot be reattached")
-                }
                 contexts[game] = context
                 unresolvedStartup.remove(game)
                 // Capture once before capping every recovered log, including
@@ -1462,7 +1467,7 @@ public actor LaunchManager {
             try requireGuardOwnership(game: game)
             if snapshot != nil {
                 _ = await reattachAll(recoveryGame: game)
-                scheduleRecordingMaintenance(finalize: true)
+                scheduleRecordingMaintenance()
                 try requireGuardOwnership(game: game)
             }
         }

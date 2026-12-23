@@ -55,6 +55,102 @@ import RuntimeManager
         withExtendedLifetime(log) {}
     }
 
+    @Test(arguments: ["head", "tail", "timeline", "ordinary", "replacedHead"])
+    func crashedRecordingUsesNewestOwnedOutput(source: String) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        let paths = f.paths, origin = 2_100_000_000.0
+        let (name, ordinary) = try await BlockingIO.run {
+            let recorder = try makeRecorder(paths.root, game: f.game.id, at: origin,
+                limits: .init(headBytes: source == "tail" ? 8 : 4096, tailBytes: 512, segmentBytes: 64),
+                bootSessionUUID: ManagerFixture.bootSessionUUID)
+            recorder.receiveForTesting(Data("100.000:00e8:00ec:warn:d3d:game running\n".utf8))
+            recorder.append(line: "still running")
+            recorder.drainForTesting()
+            if source == "replacedHead" {
+                let fs = try ContainedFileSystem(root: recorder.directory)
+                let path = try SafeRelativePath("wine.log")
+                try fs.removeFile(at: path)
+                let replacement = try #require(try fs.createOwnedFile(at: path))
+                try replacement.append(Data("unrelated data".utf8))
+            }
+            let dates = ["wine.log": ["head", "replacedHead"].contains(source) ? 10_800.0 : 240,
+                "timeline.log": source == "timeline" ? 10_800.0 : 360,
+                "wine.log.tail-000001": source == "tail" ? 10_800.0 : nil]
+            for (file, offset) in dates {
+                if let offset {
+                    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: origin + offset)],
+                        ofItemAtPath: recorder.directory.appendingPathComponent(file).path)
+                }
+            }
+            let ordinary = source == "ordinary" ? try SessionLog.create(paths: paths, game: f.game.id, header: [:]) : nil
+            if let ordinary {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: origin + 10_800)],
+                    ofItemAtPath: ordinary.url.path)
+            }
+            return (recorder.name, ordinary)
+        }
+        var session = try await f.saveSnapshot(state: .running, processes: [], sessionLogURL: ordinary?.url)
+        session.recording = name
+        session.runningSince = Date(timeIntervalSince1970: origin)
+        session.confirmedRunningSeconds = 120
+        let saved = session
+        try await BlockingIO.run { try LaunchJournal(paths: paths).write(saved) }
+        _ = await f.manager(now: { Date(timeIntervalSince1970: origin + 20_000) }).reattachStartup()
+        let expected: Double = source == "replacedHead" ? 360 : 10_800
+        #expect(try await BlockingIO.run { try PlayTimeStore(paths: paths).load()["starrail"]?.totalSeconds } == expected)
+        withExtendedLifetime(ordinary) {}
+    }
+
+    @Test func startupMaintenanceAndResumeWaitForDurableRecordingEvidence() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        let paths = f.paths, origin = 2_100_000_000.0
+        let (name, directory) = try await BlockingIO.run {
+            let recorder = try makeRecorder(paths.root, game: f.game.id, at: origin,
+                limits: .init(headBytes: 8, tailBytes: 512, segmentBytes: 64),
+                bootSessionUUID: ManagerFixture.bootSessionUUID)
+            recorder.receiveForTesting(Data("100.000:00e8:00ec:warn:d3d:game running\n".utf8))
+            recorder.drainForTesting()
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: origin + 10_800)],
+                ofItemAtPath: recorder.directory.appendingPathComponent("wine.log.tail-000001").path)
+            return (recorder.name, recorder.directory)
+        }
+        var session = try await f.saveSnapshot(state: .running, processes: [])
+        session.recording = name
+        session.runningSince = Date(timeIntervalSince1970: origin)
+        session.confirmedRunningSeconds = 120
+        let saved = session
+        try await BlockingIO.run { try LaunchJournal(paths: paths).write(saved) }
+        f.inspector.update { $0.processes = [f.serverProcess] }
+        let ops = PlayTimeEvidenceSyncOps(), prepared = TestEvent(), resumed = Mutex<LaunchRecorder?>(nil)
+        let manager = f.manager(now: { Date(timeIntervalSince1970: origin + 20_000) }, journalFileOps: ops,
+            recordingDisk: TestRecordingCapacity(), didPrepareRecording: { recorder in
+                resumed.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        _ = await manager.reattachStartup()
+        let captured = try await f.journal()
+        #expect(captured?.sessionLogEvidenceAt == Date(timeIntervalSince1970: origin + 10_800))
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths), fs = try ContainedFileSystem(root: directory)
+            try store.finalizeInterrupted(running: [])
+            #expect(try fs.itemType(at: SafeRelativePath("wine.log.tail-state")) == .regularFile)
+            #expect(try fs.size(at: SafeRelativePath("timeline.log")) == 0)
+            // A later edit cannot alter the first observation after a sync failure.
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: origin + 15_000)],
+                ofItemAtPath: directory.appendingPathComponent("wine.log.tail-000001").path)
+        }
+        if captured?.sessionLogEvidenceCaptured == true {
+            await f.clock.waitForSleep(1, duration: .seconds(1))
+            ops.allow()
+            f.clock.advance(by: .seconds(1))
+        } else { ops.allow() }
+        try await prepared.wait()
+        try await f.end(manager)
+        await f.waitForRestore(manager)
+        await resumed.withLock { $0 }?.waitUntilFinished()
+        #expect(try await BlockingIO.run { try PlayTimeStore(paths: paths).load()["starrail"]?.totalSeconds } == 10_800)
+    }
+
     @Test func recoveredLogWaitsForDurableEvidenceBeforeCapping() async throws {
         let f = try await ManagerFixture.make(initialGame: false), paths = f.paths, origin = 2_100_000_000.0
         let log = try await BlockingIO.run {
@@ -524,4 +620,9 @@ private final class PlayTimeEvidenceSyncOps: FileOps, Sendable {
     func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
         try SystemFileOps().unlink(name, in: directory, isDirectory: isDirectory)
     }
+}
+
+
+private struct TestRecordingCapacity: DiskSpaceProbe {
+    func availableBytes(at url: URL) throws -> Int64 { 10 << 30 }
 }

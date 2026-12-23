@@ -27,7 +27,7 @@ import Testing
             topics: [.services, .input, .network], extraChannels: "+wininet,+relay,+relay")
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: false))
         let original = try resolve()
-        let result = plan.apply(to: original, backend: .d3dmetal, dxmtLogDirectory: nil)
+        let result = plan.apply(to: original, backend: .d3dmetal)
         var environment = original.environment
         environment["WINEDEBUG"] = expected
         if profile == .graphics {
@@ -41,7 +41,7 @@ import Testing
         let settings = DebugModeSettings(enabled: true, profile: .custom, topics: [.graphics, .metalHUD], extraChannels: "+relay")
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: true))
         let original = try resolve(backend: .dxmt)
-        let result = plan.apply(to: original, backend: .dxmt, dxmtLogDirectory: URL(fileURLWithPath: "/logs/dxmt"))
+        let result = plan.apply(to: original, backend: .dxmt)
         var environment = original.environment
         environment["WINEDEBUG"] = Self.standard
         #expect(plan.topics == [.errors, .libraries, .processes])
@@ -51,7 +51,7 @@ import Testing
     @Test func invalidExtraChannelsAreIgnored() throws {
         let settings = DebugModeSettings(enabled: true, profile: .custom, topics: [.errors], extraChannels: "+relay, bad")
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: false))
-        let result = plan.apply(to: try resolve(), backend: .d3dmetal, dxmtLogDirectory: nil)
+        let result = plan.apply(to: try resolve(), backend: .d3dmetal)
         #expect(result.environment["WINEDEBUG"] == "fixme-all,+timestamp,+pid,err+all,+seh")
     }
 
@@ -60,31 +60,22 @@ import Testing
         let settings = DebugModeSettings(enabled: true, profile: .graphics)
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: false))
         let original = try resolve(backend: backend, hud: true)
-        let result = plan.apply(to: original, backend: backend,
-            dxmtLogDirectory: URL(fileURLWithPath: "/My Logs/dxmt", isDirectory: true))
+        let result = plan.apply(to: original, backend: backend)
         var expected = original.environment
         expected["WINEDEBUG"] = Self.standard + ",warn+d3d,warn+dxgi,warn+macdrv"
         expected["MTL_HUD_LOG_ENABLED"] = "1"
         if backend == .dxmt {
             expected["DXMT_LOG_LEVEL"] = "debug"
-            expected["DXMT_LOG_PATH"] = #"Z:\My Logs\dxmt"#
+            expected["DXMT_LOG_PATH"] = "none"
         }
         #expect(result.environment == expected)
-    }
-
-    @Test func DXMTFallsBackToConsoleWhenTheFilenameWouldExceedWin32Limit() throws {
-        let plan = try #require(DebugLogPlan(settings: DebugModeSettings(enabled: true, profile: .graphics), lowSpace: false))
-        let directory = URL(fileURLWithPath: "/" + String(repeating: "a", count: 230), isDirectory: true)
-        let launch = plan.apply(to: try resolve(backend: .dxmt), backend: .dxmt, dxmtLogDirectory: directory)
-        #expect(launch.environment["DXMT_LOG_LEVEL"] == "debug")
-        #expect(launch.environment["DXMT_LOG_PATH"] == "none")
     }
 
     @Test func fpsInjectorReceivesTheSameEnvironment() throws {
         let settings = DebugModeSettings(enabled: true, profile: .graphics)
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: false))
         let original = try resolve(fps: true)
-        let result = plan.apply(to: original, backend: .d3dmetal, dxmtLogDirectory: nil)
+        let result = plan.apply(to: original, backend: .d3dmetal)
         let before = try #require(original.fpsInjector)
         let after = try #require(result.fpsInjector)
         #expect(after.environment == result.environment)

@@ -132,7 +132,7 @@ import Testing
         let paths = f.paths, prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)
         let name = try await BlockingIO.run {
             let recorder = try makeRecorder(paths.root, game: f.game.id)
-            recorder.receiveForTesting(Data("before relaunch\n".utf8))
+            recorder.receiveForTesting(Data("1000.382:00e8:00ec:warn:d3d:before relaunch\n".utf8))
             recorder.drainForTesting()
             return recorder.name
         }
@@ -161,7 +161,7 @@ import Testing
         #expect(f.spawner.calls.isEmpty)
         try await BlockingIO.run {
             let fs = try ContainedFileSystem(root: recorder.directory)
-            #expect(try read(fs, "wine.log") == "before relaunch\n")
+            #expect(try read(fs, "wine.log") == "1000.382:00e8:00ec:warn:d3d:before relaunch\n")
             #expect(try read(fs, "timeline.log").contains("recording gap"))
             #expect(try manifest(fs).endedAt != nil)
         }

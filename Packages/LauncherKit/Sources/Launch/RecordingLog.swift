@@ -10,6 +10,7 @@ package final class RecordingLog: Sendable {
     package enum Failure: Error, Equatable { case writeFailed }
 
     private static let blockBytes = 64 << 10
+    let headIdentity: ContainedFileSystem.OwnedFileIdentity
     private let files: Files
     private let limits: Limits
     private let state: Mutex<Writer>
@@ -58,6 +59,7 @@ package final class RecordingLog: Sendable {
             let head = try files.fs.createOwnedFile(at: files.name) else {
             throw LauncherError.io("Cannot start recording log")
         }
+        headIdentity = head.identity
         self.files = files
         self.limits = limits
         state = Mutex(Writer(file: head))
@@ -91,6 +93,22 @@ package final class RecordingLog: Sendable {
 
     package static func finalize(fs: ContainedFileSystem, name: SafeRelativePath, durable: Bool = true) throws {
         try finalize(files: Files(fs: fs, name: name), durable: durable)
+    }
+
+    /// A tail is evidence only while it belongs to the recorded head and a valid segment chain.
+    static func tailModificationDate(fs: ContainedFileSystem, name: SafeRelativePath,
+        headIdentity: ContainedFileSystem.OwnedFileIdentity, from earliest: Date, through latest: Date) throws -> Date? {
+        let files = try Files(fs: fs, name: name)
+        guard try files.fs.size(at: files.journal, requiringSingleLink: true) != nil else { return nil }
+        let journal = try JSONDecoder().decode(Journal.self, from: files.fs.readFile(at: files.journal, maxBytes: 4096))
+        guard journal.limits.valid, journal.identity == headIdentity, !journal.complete else { return nil }
+        let indexes = try files.segmentIndexes()
+        _ = try Tail(files: files, indexes: indexes, segmentBytes: journal.limits.segment)
+        return try indexes.compactMap { index -> Date? in
+            guard let date = try files.fs.privateContentModificationDate(at: files.segment(index)),
+                date >= earliest, date <= latest else { return nil }
+            return date
+        }.max()
     }
 
     private func append(_ data: Data, writer: inout Writer) throws {
