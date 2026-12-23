@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) est disponible.** La fenêtre d’installation trouve les jeux déjà installés dans les dossiers CrossOver, Whisky, Yaagl et Games ou dans n’importe quel dossier choisi, une limite d’images qui ne divise pas la fréquence de l’écran est désormais laissée au jeu pour qu’il tourne à la limite choisie, et les réglages sont répartis en pages. Vous utilisez déjà la version 0.3.1 ou une version ultérieure ? MacGacha se met à jour automatiquement. Vous avez remarqué un problème ? [Signalez-le](#feedback).
+> ✨ **[MacGacha 0.5.2](https://github.com/deruta74/MacGacha/releases/tag/v0.5.2) est disponible.** Un jeu peut se lancer tout seul une fois sa mise à jour terminée, les profils Wine ont un nom et un sélecteur à côté de Jouer, « Signaler un bug… » remplit le formulaire GitHub pour vous, et de nouvelles versions de Wine, DXMT et D3DMetal peuvent arriver sans mise à jour de MacGacha. Vous utilisez déjà la version 0.3.1 ou une version ultérieure ? MacGacha se met à jour automatiquement. Vous avez remarqué un problème ? [Signalez-le](#feedback).
 
 Un lanceur macOS natif pour **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** et **P'tite Planète** sur Apple Silicon. Il installe, met à jour et vérifie les jeux depuis les serveurs officiels de HoYoverse, gère les environnements Wine / DXMT / D3DMetal et lance chaque jeu en un clic.
 

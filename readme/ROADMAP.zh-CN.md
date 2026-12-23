@@ -42,7 +42,7 @@
 - **MacGacha Wine 11.22。** 我们自行从源代码构建 Wine 及其包含的所有库，推荐用于 DXMT 和 D3DMetal（[发布页](https://github.com/deruta74/MacGacha/releases/tag/wine-11.22-macgacha-1.0)附有完整源代码）。它包含 Wine 官方的 crypt32 修复，因此中国大陆服原神和绝区零不再需要我们的独立修复。[Wine 11.20](https://github.com/deruta74/MacGacha/releases/tag/wine-11.20-macgacha-1.0) 仍可用于回退。Wine 和图形层分别下载。D3DMetal 需要接受 Apple 条款或从你自己的 Game Porting Toolkit 导入。
 - **D3DMetal 4.0 beta 3，本地应用补丁。** MacGacha 从[我们的 D3DMetal 发布页](https://github.com/MacGacha/D3DMetal/releases/tag/d3dmetal-v0.1.2)分别下载未修改的 framework 和补丁，验证两个文件，并在接受 Apple 许可后于你的 Mac 上应用补丁并重新签名。旧版本仍可用于回退。
 - **依赖项窗口。** 每个图形层都有“Wine 版本”列表，包含“自动”和所有兼容构建，可一键回退。MacGacha 下载的依赖项列表使用项目密钥签名。Wine 卡片会显示正在使用的构建。如果你选择了较旧的构建，卡片还会显示推荐构建，并提供“切换到自动”。
-- **依赖项自动更新。** 默认开启，可在设置中切换。新的推荐版本会在后台安装到当前版本旁，等到没有游戏或下载运行时再切换。手动选择的版本保持不变。游戏使用新版本运行至少两分钟并正常退出后，旧版本会在下次启动 MacGacha 时移除。如果你自行导入了 D3DMetal，Wine 仍会独立更新，而新版 D3DMetal 则会提供更新选项。切换到新的 Wine 构建会创建全新的 Wine 前缀。
+- **依赖项自动更新。** 默认开启，可在设置中切换。新的推荐版本会在后台安装到当前版本旁，等到没有游戏或下载运行时再切换。手动选择的版本保持不变。游戏使用新版本运行至少两分钟并正常退出后，旧版本会在下次启动 MacGacha 时移除。如果你自行导入了 D3DMetal，Wine 仍会独立更新，而新版 D3DMetal 则会提供更新选项。切换到新的 Wine 构建会创建全新的 Wine 前缀。新版本无需更新 MacGacha。如果某个版本需要更新，依赖项卡片会给出提示。
 - **一键配置。** 游戏需要运行环境时，“设置运行环境…”会根据该游戏的设置准确列出所需组件，并一次安装完成。仅当其中包含 D3DMetal 时，才会要求接受 Apple 条款。仍可在依赖项面板中手动选择版本。
 - **兼容性组件。** 可在依赖项窗口中安装和移除 jadeite 及 Steam 启动器兼容替身（shim）。该替身由我们使用 Valve 的 Proton 源代码自行进行可复现构建（[发布页](https://github.com/deruta74/MacGacha/releases/tag/steam-shim-proton-10.0-4)）。
 - **语言。** 界面支持英语、简体中文、繁体中文、日语、韩语、俄语、乌克兰语、德语、法语、西班牙语、葡萄牙语、印度尼西亚语、泰语和越南语。默认遵循 Mac 的语言优先顺序，也可在设置中自行选择。游戏新闻和美术内容使用界面语言（乌克兰语使用英语，因为 HoYoPlay 不提供乌克兰语）。更改语言会重启 MacGacha，正在进行的下载会自动继续。
