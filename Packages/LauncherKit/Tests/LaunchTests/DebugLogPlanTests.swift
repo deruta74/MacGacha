@@ -72,6 +72,14 @@ import Testing
         #expect(result.environment == expected)
     }
 
+    @Test func DXMTFallsBackToConsoleWhenTheFilenameWouldExceedWin32Limit() throws {
+        let plan = try #require(DebugLogPlan(settings: DebugModeSettings(enabled: true, profile: .graphics), lowSpace: false))
+        let directory = URL(fileURLWithPath: "/" + String(repeating: "a", count: 230), isDirectory: true)
+        let launch = plan.apply(to: try resolve(backend: .dxmt), backend: .dxmt, dxmtLogDirectory: directory)
+        #expect(launch.environment["DXMT_LOG_LEVEL"] == "debug")
+        #expect(launch.environment["DXMT_LOG_PATH"] == "none")
+    }
+
     @Test func fpsInjectorReceivesTheSameEnvironment() throws {
         let settings = DebugModeSettings(enabled: true, profile: .graphics)
         let plan = try #require(DebugLogPlan(settings: settings, lowSpace: false))

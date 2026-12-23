@@ -30,6 +30,8 @@ import Testing
             try store.prune(keepingPerGame: 2, totalBytes: 0, running: [other.name])
             #expect(try store.list().map(\.name) == [live.name, other.name])
             #expect(try fs.itemType(at: invalid) == .directory)
+            try fs.writeLaunchAtomically(Data("nested transcript".utf8),
+                to: SafeRelativePath("Recordings/\(live.name)/genshin-20261223-144125.log"))
             #expect(try LaunchLogFiles.latestSessionLogURLs(in: paths.logs).isEmpty)
         }
         live.finish(reason: "ended")

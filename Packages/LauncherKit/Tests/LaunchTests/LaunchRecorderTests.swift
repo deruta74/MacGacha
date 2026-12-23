@@ -33,12 +33,14 @@ import Testing
         }
     }
 
-    @Test func overflowMarkersSitBetweenIntactChunksWithAStalledWriter() async throws {
+    @Test(arguments: [false, true])
+    func overflowMarkersSitBetweenIntactChunksWithAStalledWriter(packetLimit: Bool) async throws {
         let temp = try TempDir(), root = temp.url
         let gate = DispatchSemaphore(value: 0), entered = TestEvent()
         let first = Mutex(true)
         let recorder = try await BlockingIO.run {
-            try makeRecorder(root, limits: .init(bufferBytes: 12), beforeWrite: {
+            try makeRecorder(root, limits: .init(bufferBytes: packetLimit ? 32 << 20 : 12,
+                bufferPackets: packetLimit ? 1 : 4096), beforeWrite: {
                 let shouldWait = first.withLock { state in
                     defer { state = false }
                     return state

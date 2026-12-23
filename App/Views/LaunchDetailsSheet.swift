@@ -64,7 +64,7 @@ struct LaunchDetailsSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                if failure?.hasLog == true { Button("Open Log") { model.openLaunchLog(game.id) } }
+                if failure?.hasLog == true, model.canOpenLaunchLog(game.id) { Button("Open Log") { model.openLaunchLog(game.id) } }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(offersRetry ? .cancelAction : .defaultAction)

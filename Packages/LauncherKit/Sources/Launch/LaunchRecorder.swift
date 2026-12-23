@@ -14,22 +14,45 @@ package final class LaunchRecorder: Sendable {
         var tailBytes = 256 << 20
         var segmentBytes = 32 << 20
         var bufferBytes = 32 << 20
+        var bufferPackets = 4096
     }
 
     private struct Packet: Sendable {
         let data: Data
-        let child: Bool
+        let timestamp: Date?
         let lostBefore: Int64
+    }
+
+    private struct Budget {
+        var bytes = 0
+        var packets = 0
+        var lost: Int64 = 0
+
+        mutating func admit(_ count: Int, maxBytes: Int, maxPackets: Int) -> Int64? {
+            guard count <= maxBytes - bytes, packets < maxPackets else {
+                lost += Int64(count)
+                return nil
+            }
+            bytes += count
+            packets += 1
+            defer { lost = 0 }
+            return lost
+        }
+
+        mutating func release(_ count: Int) {
+            bytes -= count
+            packets -= 1
+        }
     }
 
     private struct Pending {
         var packets: [Packet] = []
-        var bytes = 0
-        var lost: Int64 = 0
+        var child = Budget()
+        var timeline = Budget()
         var pumping = false
         var reason: String?
         var closed = false
-        var reportedFailure = false
+        var failureReason: String?
     }
 
     private static let hudMarker = Data(" metal-HUD: ".utf8)
@@ -57,6 +80,11 @@ package final class LaunchRecorder: Sendable {
 
     package let directory: URL
     package var name: String { directory.lastPathComponent }
+    var isCapturing: Bool { pending.withLock { $0.reason == nil } }
+    func pinForSession() -> InstallLock? {
+        guard isCapturing else { return nil }
+        return owner.withLock { $0 }
+    }
     package var output: ProcessOutput { socket?.output ?? .discard }
     package let plan: DebugLogPlan?
     package let dxmtLogDirectory: URL?
@@ -65,7 +93,7 @@ package final class LaunchRecorder: Sendable {
     static func start(paths: AppPaths, game: String, settings: DebugModeSettings, backend: RuntimeBackend,
         startedAt: Date, bootSessionUUID: String, uptimeOffset: Double, disk: any DiskSpaceProbe, clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date, failure: @escaping @Sendable (String) -> Void) throws -> LaunchRecorder {
-        let free = try disk.availableBytes(at: paths.root)
+        let free = try disk.availableBytes(at: RecordingStore.root.resolved(against: paths.root))
         guard free >= stopBelow else { throw LauncherError.io("Insufficient free space to record") }
         let reduced = free < reducedBelow
         guard let plan = DebugLogPlan(settings: settings, lowSpace: reduced) else { throw LauncherError.io("Recording is disabled") }
@@ -94,7 +122,7 @@ package final class LaunchRecorder: Sendable {
                 let dxmt = try SafeRelativePath("dxmt")
                 var dxmtDirectory: URL?
                 if backend == .dxmt, plan.topics.contains(.graphics),
-                    WinePath.windowsPath(for: dxmt.resolved(against: directory)).utf16.count < 260 {
+                    DebugLogPlan.dxmtLogPath(dxmt.resolved(against: directory)) != nil {
                     if (try? fs.pinOrCreateChildDirectory(at: dxmt)) != nil { dxmtDirectory = dxmt.resolved(against: directory) }
                 }
                 try RecordingStore.write(manifest, fs: fs)
@@ -156,10 +184,12 @@ package final class LaunchRecorder: Sendable {
 
     deinit { monitor.withLock { $0?.cancel() } }
 
-    package func append(line: String) {
+    package func append(line: String) { append(line: line, at: now()) }
+
+    func append(line: String, at timestamp: Date) {
         let text = String(line.prefix(Self.block / 4)).replacingOccurrences(of: "\r", with: "\\r")
             .replacingOccurrences(of: "\n", with: "\\n")
-        enqueue(Data((text + "\n").utf8), child: false)
+        enqueue(Data((text + "\n").utf8), timestamp: timestamp)
     }
 
     /// Closing is ordered behind the reader and the writer. The launch owner never waits for disk.
@@ -205,8 +235,8 @@ package final class LaunchRecorder: Sendable {
 
     private func report(_ reason: String) {
         let first = pending.withLock { pending in
-            guard !pending.reportedFailure else { return false }
-            pending.reportedFailure = true
+            guard pending.failureReason == nil else { return false }
+            pending.failureReason = reason
             return true
         }
         if first { failure(reason) }
@@ -230,26 +260,26 @@ package final class LaunchRecorder: Sendable {
             frame.append(data)
             if let newline = frame.lastIndex(of: 10) {
                 let end = frame.index(after: newline)
-                enqueue(Data(frame[..<end]), child: true)
+                enqueue(Data(frame[..<end]), timestamp: nil)
                 frame = Data(frame[end...])
             }
             if frame.count >= Self.block {
-                enqueue(frame, child: true)
+                enqueue(frame, timestamp: nil)
                 frame = Data()
             }
         }
     }
 
-    private func enqueue(_ data: Data, child: Bool) {
+    private func enqueue(_ data: Data, timestamp: Date?) {
         pending.withLock { pending in
             guard !pending.closed else { return }
-            guard data.count <= limits.bufferBytes - pending.bytes else {
-                if child { pending.lost += Int64(data.count) }
-                return
+            let lost = if timestamp == nil {
+                pending.child.admit(data.count, maxBytes: limits.bufferBytes, maxPackets: limits.bufferPackets)
+            } else {
+                pending.timeline.admit(data.count, maxBytes: 256 << 10, maxPackets: 512)
             }
-            pending.bytes += data.count
-            pending.packets.append(Packet(data: data, child: child, lostBefore: child ? pending.lost : 0))
-            if child { pending.lost = 0 }
+            guard let lost else { return }
+            pending.packets.append(Packet(data: data, timestamp: timestamp, lostBefore: lost))
             if !pending.pumping {
                 pending.pumping = true
                 writer.async { [self] in pump() }
@@ -259,24 +289,35 @@ package final class LaunchRecorder: Sendable {
 
     private func pump() {
         while true {
-            let packets = pending.withLock { pending -> [Packet] in
+            var packets = pending.withLock { pending -> [Packet] in
                 let packets = pending.packets
                 pending.packets = []
                 if packets.isEmpty { pending.pumping = false }
                 return packets
             }
             guard !packets.isEmpty else { return }
-            for packet in packets {
-                write(packet)
-                pending.withLock { $0.bytes -= packet.data.count }
+            packets.reverse()
+            while !packets.isEmpty {
+                let (bytes, child) = writeNext(&packets)
+                pending.withLock {
+                    if child { $0.child.release(bytes) }
+                    else { $0.timeline.release(bytes) }
+                }
             }
         }
+    }
+
+    private func writeNext(_ packets: inout [Packet]) -> (Int, Bool) {
+        let packet = packets.removeLast()
+        write(packet)
+        // The packet is released before the reader gets its budget back.
+        return (packet.data.count, packet.timestamp == nil)
     }
 
     private func write(_ packet: Packet) {
         beforeWrite()
         do {
-            if packet.child, let wine {
+            if packet.timestamp == nil, let wine {
                 if packet.lostBefore > 0 { wine.append(Self.marker(packet.lostBefore)) }
                 wine.append(packet.data)
                 if wine.takeWriteFailure() != nil {
@@ -293,8 +334,9 @@ package final class LaunchRecorder: Sendable {
                     }
                     if !rows.isEmpty { try hud.append(rows) }
                 }
-            } else if try timeline.size() < Self.ancillaryLimit {
-                let date = ISO8601DateFormatter().string(from: now())
+            } else if let timestamp = packet.timestamp, try timeline.size() < Self.ancillaryLimit {
+                if packet.lostBefore > 0 { try timeline.append(Self.marker(packet.lostBefore)) }
+                let date = timestamp.formatted(.iso8601.time(includingFractionalSeconds: true))
                 try timeline.append(Data(("~" + date + " ").utf8) + packet.data)
             }
         } catch {
@@ -305,14 +347,18 @@ package final class LaunchRecorder: Sendable {
 
     private func endInput(reason: String) {
         frame.withLock { frame in
-            if !frame.isEmpty { enqueue(frame, child: true); frame = Data() }
+            if !frame.isEmpty { enqueue(frame, timestamp: nil); frame = Data() }
         }
         pending.withLock { pending in
             pending.closed = true
-            let lost = pending.lost
+            let lostChild = pending.child.lost, lostTimeline = pending.timeline.lost
             writer.async { [self] in
-                var endReason = reason
-                if lost > 0 { wine?.append(Self.marker(lost)) }
+                var endReason = self.pending.withLock { $0.failureReason } ?? reason
+                if lostChild > 0 { wine?.append(Self.marker(lostChild)) }
+                if lostTimeline > 0 {
+                    do { try timeline.append(Self.marker(lostTimeline)) }
+                    catch { report("writeFailed"); endReason = "writeFailed" }
+                }
                 do {
                     if let wine { try wine.finish(durable: false) }
                     else { try RecordingLog.finalize(fs: fs, name: RecordingStore.wine, durable: false) }

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import DownloadEngine
+import Foundation
+import LauncherCore
+import Synchronization
+
+/// Recorder startup may finish after the launch has moved on. Admission and
+/// lifecycle posts never join its I/O, even when the files are being restored.
+final class LaunchRecordingAttempt: Sendable {
+    final class Notice: Sendable {
+        private let sent = Mutex(false)
+        private let log: EventLog
+        private let game: String
+        init(log: EventLog, game: String) { self.log = log; self.game = game }
+        func post(_ reason: String) {
+            let first = sent.withLock { sent in
+                guard !sent else { return false }
+                sent = true
+                return true
+            }
+            if first { log.post(.warning, "recording", "Recording unavailable or stopped", metadata: ["game": game, "reason": reason]) }
+        }
+    }
+
+    private struct Line {
+        let text: String
+        let time: Date
+        let networkOnly: Bool
+
+        func post(to recorder: LaunchRecorder) {
+            if !networkOnly || recorder.plan?.topics.contains(.network) == true {
+                recorder.append(line: text, at: time)
+            }
+        }
+    }
+
+    private struct State {
+        var recorder: LaunchRecorder?
+        var opening = true
+        var endReason: String?
+        var lines: [Line] = []
+    }
+
+    private let state = Mutex(State())
+    private let notice: Notice
+    private let now: @Sendable () -> Date
+    private let closed: @Sendable (LaunchRecorder) -> Void
+
+    init(notice: Notice, now: @escaping @Sendable () -> Date, closed: @escaping @Sendable (LaunchRecorder) -> Void) {
+        self.notice = notice
+        self.now = now
+        self.closed = closed
+    }
+
+    func opened(_ recorder: LaunchRecorder?) {
+        let end = state.withLock { state in
+            state.opening = false
+            state.recorder = recorder
+            if let recorder { for line in state.lines { line.post(to: recorder) } }
+            state.lines.removeAll()
+            return state.endReason
+        }
+        if let recorder, let end { finish(recorder, reason: end) }
+    }
+
+    func append(_ text: String, networkOnly: Bool = false) {
+        let line = Line(text: String(text.prefix(1024)), time: now(), networkOnly: networkOnly)
+        state.withLock { state in
+            guard state.endReason == nil else { return }
+            if let recorder = state.recorder { line.post(to: recorder) }
+            else if state.opening, state.lines.count < 64 { state.lines.append(line) }
+        }
+    }
+
+    func admitForSpawn() -> (LaunchRecorder, InstallLock)? {
+        let (admitted, opening) = state.withLock { state -> ((LaunchRecorder, InstallLock)?, Bool) in
+            if let recorder = state.recorder, let pin = recorder.pinForSession() { return ((recorder, pin), false) }
+            if state.opening { state.endReason = "notReady" }
+            return (nil, state.opening)
+        }
+        if opening { notice.post("notReady") }
+        return admitted
+    }
+
+    var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
+
+    func finish(reason: String) {
+        let recorder = state.withLock { state -> LaunchRecorder? in
+            guard state.endReason == nil else { return nil }
+            state.endReason = reason
+            return state.recorder
+        }
+        if let recorder { finish(recorder, reason: reason) }
+    }
+
+    private func finish(_ recorder: LaunchRecorder, reason: String) {
+        recorder.finish(reason: reason)
+        closed(recorder)
+    }
+}

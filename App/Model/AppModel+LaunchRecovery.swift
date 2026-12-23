@@ -50,7 +50,7 @@ import Launch
         launchObservationGenerations[id] = UUID()
         knownEndedLaunchGames.remove(id); launchFailures[id] = nil
         launchSlotOwner = id; liveLaunchGames.insert(id)
-        launchLogURLs[id] = session.sessionLogURL
+        launchLogURLs[id] = session.recordingLogURL(in: paths.logs) ?? session.sessionLogURL
         _ = await refreshLaunchSession(id)
     }
 

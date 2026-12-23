@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
+import Foundation
+import LauncherCore
+import RuntimeManager
+import Synchronization
+import TestSupport
+import Testing
+@testable import Launch
+
+@Suite(.timeLimit(.minutes(1))) struct DebugRecordingLaunchTests {
+    @Test(arguments: [true, false])
+    func outputRoutesIndependentlyOfSessionLogsAndRecordedPlayNeverQualifies(logsEnabled: Bool) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: logsEnabled)
+        let prepared = TestEvent(), allowEnd = TestEvent()
+        let capture = Mutex<LaunchRecorder?>(nil), paths = f.paths
+        try await BlockingIO.run {
+            let preferences = GlobalLaunchSettingsStore(paths: paths)
+            var settings = try preferences.load()
+            settings.debugMode = DebugModeSettings(enabled: true, profile: .network)
+            try preferences.save(settings)
+            try RuntimeAutomaticUpdateStore(paths: paths).retain(familyID: "bundle-dxmt", previousID: "previous-runtime",
+                replacementID: f.bundle.id.rawValue)
+        }
+        let runner = FakeProcessRunner { invocation in
+            if invocation.arguments == ["-w"] { try await allowEnd.wait() }
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let manager = f.manager(runner: runner, inspectHostsFile: { _ in try? await prepared.wait(); return nil },
+            recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
+                capture.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        let events = ManagerEvents()
+        let consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        let recorder = try #require(capture.withLock { $0 })
+        let session = try #require(await manager.liveSession(for: f.game.id))
+        #expect(session.recording == recorder.name)
+        #expect((session.sessionLogURL != nil) == logsEnabled)
+        let spawn = try #require(f.spawner.calls.first)
+        #expect(spawn.environment["WINEDEBUG"] == "fixme-all,+timestamp,+pid,err+all,+seh,+loaddll,+process,+winsock,+winhttp,+wininet")
+        try await writeChildLine(spawn.output, root: f.temp.url)
+        await manager.markReady(game: f.game.id)
+        await events.waitForReady()
+        await f.clock.waitForSleep(1, duration: .seconds(5))
+        f.clock.advance(by: .seconds(120))
+        await f.clock.waitForSleep(2, duration: .seconds(5))
+        f.inspector.update { $0.processes = []; $0.alive = [] }
+        allowEnd.signal()
+        await f.clock.waitForSleep(1, duration: .seconds(3))
+        f.clock.advance(by: .seconds(3))
+        await consumer.value
+        await manager.flushLogs()
+        await recorder.waitUntilFinished()
+        try await f.assertOriginalRestored()
+        try await BlockingIO.run {
+            let recording = try ContainedFileSystem(root: recorder.directory)
+            #expect(try read(recording, "wine.log").contains("recorded child output"))
+            let timeline = try read(recording, "timeline.log")
+            #expect(timeline.contains("stage restore"))
+            #expect(timeline.contains("globaldp-prod-os01.starrails.com:443 block"))
+            #expect(try manifest(recording).endedAt != nil)
+            if let ordinaryLog = session.sessionLogURL {
+                let logs = try ContainedFileSystem(root: paths.logs)
+                let text = try read(logs, ordinaryLog.lastPathComponent)
+                #expect(!text.contains("recorded child output"))
+                #expect(text.contains("stage spawn"))
+            }
+            #expect(try LaunchHistoryStore(paths: paths).load()[f.game.id] == nil)
+            #expect(try RuntimeAutomaticUpdateStore(paths: paths).load().replacements.first?.verified == false)
+            #expect((try PlayTimeStore(paths: paths).load()[f.game.id]?.totalSeconds ?? 0) >= 120)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func disabledOrUnavailableRecordingLeavesOrdinaryOutputAndEnvironment(failedStart: Bool) async throws {
+        let f = try await ManagerFixture.make()
+        let prepared = TestEvent(), paths = f.paths
+        try await BlockingIO.run {
+            try GlobalLaunchSettingsStore(paths: paths).save(GlobalLaunchSettings(
+                debugMode: DebugModeSettings(enabled: failedStart, profile: .graphics)))
+        }
+        let manager = f.manager(inspectHostsFile: { _ in
+            if failedStart { try? await prepared.wait() }
+            return nil
+        }, recordingDisk: LaunchTestDisk(bytes: 1), didPrepareRecording: { _ in prepared.signal() })
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        let spawn = try #require(f.spawner.calls.first)
+        let session = try #require(await manager.liveSession(for: f.game.id))
+        #expect(session.recording == nil)
+        #expect(spawn.environment["WINEDEBUG"] == "fixme-all")
+        #expect(spawn.environment["MTL_HUD_LOG_ENABLED"] == nil)
+        try await writeChildLine(spawn.output, root: f.temp.url)
+        try await f.end(manager)
+        await consumer.value
+        await manager.flushLogs()
+        try await BlockingIO.run {
+            let logs = try ContainedFileSystem(root: paths.logs)
+            let ordinary = try #require(session.sessionLogURL)
+            #expect(try read(logs, ordinary.lastPathComponent).contains("recorded child output"))
+            #expect(try logs.itemType(at: SafeRelativePath("Recordings")) == nil)
+            let events = try read(logs, "macgacha.log").split(separator: "\n")
+            #expect(events.filter { $0.contains("\"recording\"") }.count == (failedStart ? 1 : 0))
+        }
+    }
+
+    @Test func preflightFailureClosesTheRecordingWithoutSpawning() async throws {
+        let f = try await ManagerFixture.make()
+        let paths = f.paths, prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)
+        try await BlockingIO.run {
+            try GlobalLaunchSettingsStore(paths: paths).save(GlobalLaunchSettings(debugMode: DebugModeSettings(enabled: true)))
+            try ContainedFileSystem(root: f.installRoot).removeFile(at: SafeRelativePath("StarRail.exe"))
+        }
+        let manager = f.manager(inspectHostsFile: { _ in try? await prepared.wait(); return nil },
+            recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
+                capture.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        let events = ManagerEvents()
+        await (await f.consume(manager, events: events)).value
+        let recorder = try #require(capture.withLock { $0 })
+        await recorder.waitUntilFinished()
+        #expect(f.spawner.calls.isEmpty)
+        #expect(try manifest(ContainedFileSystem(root: recorder.directory)).endedAt != nil)
+    }
+
+    @Test func reattachmentKeepsOriginalChildOutputAndAddsAGap() async throws {
+        let f = try await ManagerFixture.make()
+        let paths = f.paths, prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)
+        let name = try await BlockingIO.run {
+            let recorder = try makeRecorder(paths.root, game: f.game.id)
+            recorder.receiveForTesting(Data("before relaunch\n".utf8))
+            recorder.drainForTesting()
+            return recorder.name
+        }
+        var snapshot = try await f.saveSnapshot(state: .running, processes: [f.gameProcess.identity])
+        snapshot.recording = name
+        let saved = snapshot
+        try await BlockingIO.run {
+            try LaunchJournal(paths: paths).write(saved)
+            let store = RecordingStore(paths: paths)
+            // Simulate maintenance whose earlier scan did not know the journal name.
+            try store.finalizeInterrupted(running: [])
+            #expect(try store.list().first?.manifest.endedAt == nil)
+        }
+        let manager = f.manager(recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
+            capture.withLock { $0 = recorder }
+            prepared.signal()
+        })
+        let startup = await manager.reattachStartup()
+        #expect(startup.sessions[f.game.id]?.recording == name)
+        try await prepared.wait()
+        let recorder = try #require(capture.withLock { $0 })
+        try await f.end(manager)
+        await f.waitForRestore(manager)
+        await recorder.waitUntilFinished()
+        try await f.assertOriginalRestored()
+        #expect(f.spawner.calls.isEmpty)
+        try await BlockingIO.run {
+            let fs = try ContainedFileSystem(root: recorder.directory)
+            #expect(try read(fs, "wine.log") == "before relaunch\n")
+            #expect(try read(fs, "timeline.log").contains("recording gap"))
+            #expect(try manifest(fs).endedAt != nil)
+        }
+    }
+
+    @Test func slowRecordingStartCannotHoldLaunchOrRestoration() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        let disk = SlowLaunchTestDisk(), prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)
+        defer { disk.release.signal() }
+        try await BlockingIO.run {
+            try GlobalLaunchSettingsStore(paths: f.paths).save(GlobalLaunchSettings(sessionLogsEnabled: false,
+                debugMode: DebugModeSettings(enabled: true)))
+        }
+        let manager = f.manager(inspectHostsFile: { _ in try? await disk.entered.wait(); return nil },
+            recordingDisk: disk, didPrepareRecording: { recorder in
+                capture.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        #expect(await manager.liveSession(for: f.game.id)?.recording == nil)
+        try await f.end(manager)
+        await consumer.value
+        try await f.assertOriginalRestored()
+        disk.release.signal()
+        try await prepared.wait()
+        let recorder = try #require(capture.withLock { $0 })
+        await recorder.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        #expect(try manifest(fs).stopReason == "notReady")
+    }
+
+    @Test func olderJournalWithoutRecordingStillDecodes() async throws {
+        let fixture = try await ManagerFixture.make(initialGame: false)
+        let session = try await fixture.saveSnapshot(state: .preparing, processes: [])
+        let encoded = try JSONEncoder().encode(session)
+        let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(json["recording"] == nil)
+        #expect(try JSONDecoder().decode(LaunchSession.self, from: encoded).recording == nil)
+    }
+
+    private func writeChildLine(_ output: ProcessOutput, root: URL) async throws {
+        try await BlockingIO.run {
+            let child = try SystemProcessSpawner().spawn(URL(fileURLWithPath: "/usr/bin/perl"),
+                arguments: ["-e", "print qq(recorded child output\\n);"], environment: [:], currentDirectory: root, output: output)
+            var status: Int32 = 0, result: Int32
+            repeat { result = waitpid(child.pid, &status, 0) } while result < 0 && errno == EINTR
+            try #require(result == child.pid && status == 0)
+        }
+    }
+}
+
+private struct LaunchTestDisk: DiskSpaceProbe {
+    let bytes: Int64
+    func availableBytes(at url: URL) throws -> Int64 { bytes }
+}
+
+private final class SlowLaunchTestDisk: DiskSpaceProbe {
+    let entered = TestEvent()
+    let release = DispatchSemaphore(value: 0)
+
+    func availableBytes(at url: URL) throws -> Int64 {
+        entered.signal()
+        guard release.wait(timeout: .now() + .seconds(10)) == .success else {
+            throw LauncherError.io("Test did not release recording capacity check")
+        }
+        return 10 << 30
+    }
+}

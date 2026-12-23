@@ -31,10 +31,7 @@ package struct DebugLogPlan {
         }
         if backend == .dxmt, topics.contains(.graphics) {
             environment["DXMT_LOG_LEVEL"] = "debug"
-            // DXMT 0.80 reads this into a Win32 MAX_PATH buffer, then appends the log basename.
-            // "none" retains console logging and prevents a file in the working directory.
-            let path = dxmtLogDirectory.map(WinePath.windowsPath(for:))
-            environment["DXMT_LOG_PATH"] = path.flatMap { $0.utf16.count < 260 ? $0 : nil } ?? "none"
+            environment["DXMT_LOG_PATH"] = dxmtLogDirectory.flatMap(Self.dxmtLogPath) ?? "none"
         }
         let injector = launch.fpsInjector.map {
             ResolvedFpsInjector(executable: $0.executable, arguments: $0.arguments,
@@ -45,6 +42,14 @@ package struct DebugLogPlan {
             blockedHosts: launch.blockedHosts, preparation: launch.preparation, requiredComponents: launch.requiredComponents,
             componentCopies: launch.componentCopies, displayFallback: launch.displayFallback, fpsInjector: injector,
             frameLimit: launch.frameLimit)
+    }
+
+    static func dxmtLogPath(_ directory: URL) -> String? {
+        // DXMT 0.80 appends a separator, the executable basename and a module suffix.
+        // Reserve room for a 64-unit game or helper name and its longest pinned suffix.
+        let path = WinePath.windowsPath(for: directory)
+        let suffix = 1 + 64 + "_d3d10core.log".utf16.count
+        return path.utf16.count + suffix < 260 ? path : nil
     }
 
     private static func channels(for topic: DebugModeSettings.Topic) -> [String] {

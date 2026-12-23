@@ -99,7 +99,7 @@ final class ManagerInspector: ProcessInspector, Sendable {
 }
 
 final class ManagerSpawner: ProcessSpawner, Sendable {
-    struct Call: Sendable { let executable: URL; let outputDiscarded: Bool; let environment: [String: String]; let arguments: [String] }
+    struct Call: Sendable { let executable: URL; let outputDiscarded: Bool; let output: ProcessOutput; let environment: [String: String]; let arguments: [String] }
     private struct State { var calls: [Call] = []; var failure: LauncherError?; var afterSpawn: (@Sendable () throws -> Void)? }
     private let state = Mutex(State())
     let identity = ProcessIdentity(pid: 12345, startTime: 100)
@@ -108,7 +108,7 @@ final class ManagerSpawner: ProcessSpawner, Sendable {
     func afterSpawn(_ action: @escaping @Sendable () throws -> Void) { state.withLock { $0.afterSpawn = action } }
     func spawn(_ executable: URL, arguments: [String], environment: [String: String], currentDirectory: URL, output: ProcessOutput) throws -> ProcessIdentity {
         let action = try state.withLock { state in
-            state.calls.append(Call(executable: executable, outputDiscarded: { if case .discard = output { true } else { false } }(), environment: environment, arguments: arguments))
+            state.calls.append(Call(executable: executable, outputDiscarded: { if case .discard = output { true } else { false } }(), output: output, environment: environment, arguments: arguments))
             if let failure = state.failure { throw failure }
             return state.afterSpawn
         }
@@ -223,7 +223,9 @@ final class ManagerFixture: Sendable {
         runner overrideRunner: (any ProcessRunner)? = nil, runtimes overrideRuntimes: (any LaunchRuntimeProviding)? = nil, clock overrideClock: ManagerClock? = nil, bootSessionUUID: String = ManagerFixture.bootSessionUUID,
         playTimeInstant overrideInstant: (@Sendable () throws -> (bootSessionUUID: String, seconds: Double))? = nil, now: @escaping @Sendable () -> Date = Date.init, journalFileOps overrideJournalOps: (any FileOps)? = nil, beforeSessionLogWrite: @escaping @Sendable () throws -> Void = {},
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
-        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true }) -> LaunchManager {
+        keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
+        recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
             proxyFactory: { [proxy] _, log in proxy.start(log: log); return proxy }, baseEnvironment: [:], journalFileOps: overrideJournalOps ?? journalOps, hideHooks: hideHooks, beforeJournalRead: beforeJournalRead, beforeRecoveryRead: beforeRecoveryRead,
@@ -231,7 +233,8 @@ final class ManagerFixture: Sendable {
             playTimeInstant: overrideInstant ?? { [clock = overrideClock ?? clock] in
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
-            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now)
+            }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now,
+            recordingDisk: recordingDisk, didPrepareRecording: didPrepareRecording)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

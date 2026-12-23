@@ -59,6 +59,8 @@ public struct LaunchSession: Codable, Equatable, Sendable {
     public var recoveryLocation: LaunchRecoveryLocation?
     /// Additive recovery context: never rediscover a different launch's log or executable.
     public var sessionLogURL: URL?
+    /// Local recording folder name. Recovery still uses the ordinary session log.
+    public var recording: String?
     public let gameExecutable: SafeRelativePath?
     public let createdAt: Date
 
@@ -70,12 +72,13 @@ public struct LaunchSession: Codable, Equatable, Sendable {
         bootSessionUUID: String? = nil, sessionStartTime: UInt64? = nil, endLogged: Bool? = nil,
         recoveryLocation: LaunchRecoveryLocation? = nil, startupPending: Bool? = nil,
         reachedRunning: Bool? = nil, reachedReady: Bool? = nil, confirmedRunningSeconds: Double? = nil,
-        runningSince: Date? = nil, verifiedEndedAt: Date? = nil, playTimeEndRecovered: Bool? = nil, supervisedPlaySeconds: Double? = nil, runningMonotonicSeconds: Double? = nil, lastLifeAt: Date? = nil, lastLifeMonotonicSeconds: Double? = nil, sessionLogEvidenceCaptured: Bool? = nil, sessionLogEvidenceAt: Date? = nil) {
+        runningSince: Date? = nil, verifiedEndedAt: Date? = nil, playTimeEndRecovered: Bool? = nil, supervisedPlaySeconds: Double? = nil, runningMonotonicSeconds: Double? = nil, lastLifeAt: Date? = nil, lastLifeMonotonicSeconds: Double? = nil, sessionLogEvidenceCaptured: Bool? = nil, sessionLogEvidenceAt: Date? = nil, recording: String? = nil) {
         self.sessionID = sessionID; self.game = game; self.installRoot = installRoot; self.installIdentity = installIdentity
         self.prefix = prefix; self.bundleID = bundleID; self.runtimeDigest = runtimeDigest; self.wineBinary = wineBinary
         self.wineserver = wineserver; self.componentIDs = componentIDs; self.recipeVersion = recipeVersion
         self.settings = settings; self.state = state; self.processes = processes; self.hides = hides
         self.proxyPort = proxyPort; self.createdAt = createdAt
+        self.recording = recording
         self.sessionLogURL = sessionLogURL; self.gameExecutable = gameExecutable; self.processGroupIDs = processGroupIDs
         self.bootSessionUUID = bootSessionUUID; self.sessionStartTime = sessionStartTime
         self.endLogged = endLogged
@@ -89,6 +92,12 @@ public struct LaunchSession: Codable, Equatable, Sendable {
         self.runningMonotonicSeconds = runningMonotonicSeconds
         self.lastLifeAt = lastLifeAt; self.lastLifeMonotonicSeconds = lastLifeMonotonicSeconds
         self.sessionLogEvidenceCaptured = sessionLogEvidenceCaptured; self.sessionLogEvidenceAt = sessionLogEvidenceAt
+    }
+
+    /// Display-only URL. Session log ownership and play-time recovery use sessionLogURL.
+    public func recordingLogURL(in logs: URL) -> URL? {
+        guard let recording, RecordingStore.game(for: recording) == game else { return nil }
+        return logs.appendingPathComponent("Recordings").appendingPathComponent(recording).appendingPathComponent("wine.log")
     }
 
     func validate() throws {

@@ -214,7 +214,7 @@ struct GameFooter: View {
     }
 
     private var launchLogAvailable: Bool {
-        if case .failed(let failure) = launch, failure.hasLog, model.sessionLogsEnabled { return true }
+        if case .failed(let failure) = launch, failure.hasLog, model.canOpenLaunchLog(game.id) { return true }
         return false
     }
 

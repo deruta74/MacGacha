@@ -72,7 +72,8 @@ package struct RecordingStore: Sendable {
         }
     }
 
-    package func prune(keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30, running: Set<String>) throws {
+    package func prune(keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30, running: Set<String>,
+        excludingGames: Set<String> = []) throws {
         let entries = try list()
         var sizes: [String: Int64] = [:]
         var counts: [String: Int] = [:]
@@ -81,7 +82,9 @@ package struct RecordingStore: Sendable {
             counts[entry.manifest.game, default: 0] += 1
         }
         var total = sizes.values.reduce(0, +)
-        let candidates = entries.filter { $0.manifest.endedAt != nil && !running.contains($0.name) }
+        let candidates = entries.filter {
+            $0.manifest.endedAt != nil && !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
+        }
         for entry in candidates where counts[entry.manifest.game, default: 0] > keepingPerGame {
             if try remove(entry) {
                 counts[entry.manifest.game, default: 0] -= 1
@@ -93,14 +96,15 @@ package struct RecordingStore: Sendable {
         }
     }
 
-    package func finalizeInterrupted(running: Set<String>, now: Date = Date()) throws {
+    package func finalizeInterrupted(running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) throws {
         var firstFailure: (any Error)?
-        for entry in try list() where !running.contains(entry.name) {
+        for entry in try list() where !running.contains(entry.name) && !excludingGames.contains(entry.manifest.game) {
             do {
                 guard let (folder, lock, manifest) = try claim(entry.name),
                     try manifest.endedAt == nil || folder.itemType(at: Self.wineMerge) == .regularFile else { continue }
                 try withExtendedLifetime(lock) {
-                    try RecordingLog.finalize(fs: folder, name: Self.wine)
+                    guard journalAllowsMaintenance(entry) else { return }
+                    try RecordingLog.finalize(fs: folder, name: Self.wine, durable: false)
                     if manifest.endedAt == nil { try Self.end(folder, manifest: manifest, reason: "interrupted", at: now) }
                 }
             } catch { if firstFailure == nil { firstFailure = error } }
@@ -121,8 +125,18 @@ package struct RecordingStore: Sendable {
     private func remove(_ entry: Entry) throws -> Bool {
         guard let (folder, lock, info) = try claim(entry.name), info.endedAt == entry.manifest.endedAt,
             info.startedAt == entry.manifest.startedAt else { return false }
-        try withExtendedLifetime(lock) { try folder.removePinnedRoot(onlyIfEmpty: false) }
-        return true
+        return try withExtendedLifetime(lock) {
+            guard journalAllowsMaintenance(entry) else { return false }
+            try folder.removePinnedRoot(onlyIfEmpty: false)
+            return true
+        }
+    }
+
+    /// Recheck after acquiring the recording lock. A launcher may have published
+    /// the journal and then quit since the maintenance scan began.
+    private func journalAllowsMaintenance(_ entry: Entry) -> Bool {
+        do { return try LaunchJournal(paths: paths).read(game: entry.manifest.game)?.recording != entry.name }
+        catch { return false }
     }
 
     static func game(for name: String) -> String? {
