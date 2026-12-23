@@ -2,7 +2,8 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
 
-/// One writer owns the table. Windows are aligned to ten seconds of Wine time.
+/// One writer owns the table. Windows advance in ten-second Wine-time buckets.
+/// Small backward steps stay in the active bucket, even across its start.
 struct WineLogLimiter {
     struct Decision {
         var isWine = false
@@ -25,15 +26,15 @@ struct WineLogLimiter {
     private struct Line {
         let stamp: Stamp
         let key: Range<Int>
-        let exempt: Bool
+        let allowance: Int?
     }
 
     private struct Counter {
         let key: Data
         var seen = 1
         var suppressed: UInt64 = 0
-        var first: Stamp?
-        var last: Stamp?
+        var earliest: Stamp?
+        var latest: Stamp?
     }
 
     private static let maxKeys = 2048
@@ -41,25 +42,28 @@ struct WineLogLimiter {
     private var indexes: [Data: Int] = [:]
     private var counters: [Counter] = []
     private var previous: Int64?
+    private var window: Int64?
 
     mutating func inspect(_ bytes: UnsafeRawBufferPointer) -> Decision {
         guard let line = Self.parse(bytes) else { return Decision() }
         let time = line.stamp.milliseconds
+        let bucket = time / 10_000
         var decision = Decision(isWine: true)
-        if let previous, time < previous || time / 10_000 != previous / 10_000 {
+        if let previous, let window, previous - time > 1000 || bucket > window {
             decision.summaries = closeWindow()
         }
         previous = time
-        guard !line.exempt else { return decision }
+        window = window ?? bucket
+        guard let allowance = line.allowance else { return decision }
 
         let key = Data(bytes: bytes.baseAddress!.advanced(by: line.key.lowerBound), count: line.key.count)
         if let index = indexes[key] {
-            if counters[index].seen < 100 {
+            if counters[index].seen < allowance {
                 counters[index].seen += 1
             } else {
                 counters[index].suppressed += 1
-                if counters[index].first == nil { counters[index].first = line.stamp }
-                counters[index].last = line.stamp
+                if time < (counters[index].earliest?.milliseconds ?? .max) { counters[index].earliest = line.stamp }
+                if time > (counters[index].latest?.milliseconds ?? .min) { counters[index].latest = line.stamp }
                 decision.suppress = true
             }
         } else if counters.count < Self.maxKeys {
@@ -72,13 +76,14 @@ struct WineLogLimiter {
     mutating func closeWindow() -> Data? {
         var summaries = Data()
         for counter in counters {
-            guard let first = counter.first, let last = counter.last else { continue }
+            guard let first = counter.earliest, let last = counter.latest else { continue }
             let key = String(decoding: counter.key, as: UTF8.self)
             summaries.append(contentsOf: "[… \(counter.suppressed) more lines from \(key) between \(first.raw) and \(last.raw) …]\n".utf8)
         }
         indexes.removeAll(keepingCapacity: true)
         counters.removeAll(keepingCapacity: true)
         previous = nil
+        window = nil
         return summaries.isEmpty ? nil : summaries
     }
 
@@ -115,8 +120,17 @@ struct WineLogLimiter {
             i == bytes.count || bytes[i] == 32 || (9...13).contains(bytes[i]) else { return nil }
 
         let level = bytes[keyStart..<levelEnd]
+        let channel = bytes[(levelEnd + 1)..<channelEnd]
+        let allowance: Int?
+        if !(level.elementsEqual("trace".utf8) || level.elementsEqual("warn".utf8)) || channel.elementsEqual("loaddll".utf8) {
+            allowance = nil
+        } else if channel.elementsEqual("seh".utf8), bytes[(channelEnd + 1)..<i].elementsEqual("dispatch_exception".utf8) {
+            allowance = 1000
+        } else {
+            allowance = 100
+        }
         return Line(stamp: Stamp(milliseconds: seconds * 1000 + fraction, secondDigits: secondDigits),
-            key: keyStart..<i, exempt: level.elementsEqual("err".utf8) || level.elementsEqual("fixme".utf8))
+            key: keyStart..<i, allowance: allowance)
     }
 
     private static func tokenEnd(_ bytes: UnsafeRawBufferPointer, from start: Int, limit: Int) -> Int? {

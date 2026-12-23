@@ -150,12 +150,12 @@ import Testing
         #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == retained)
     }
 
-    @Test func wrapAndBackwardJumpFlushAndResetEvenWithinAWindow() async throws {
+    @Test func wrapAndBackwardJumpOverOneSecondResetEvenWithinAWindow() async throws {
         let temp = try TempDir(), root = temp.url
         let recorder = try await BlockingIO.run { try makeRecorder(root) }
         let key = "trace:seh:__processing_throw"
         var input = "", expected = ""
-        for timestamp in ["4294967.290", "0005.999", "0005.001"] {
+        for timestamp in ["4294967.290", "0005.999", "0004.998"] {
             let line = "\(timestamp):00e8:00ec:\(key) ()\n"
             input += String(repeating: line, count: 101)
             expected += String(repeating: line, count: 100)
@@ -164,6 +164,49 @@ import Testing
         recorder.receiveForTesting(Data(input.utf8))
         recorder.finish(reason: "ended")
         await recorder.waitUntilFinished()
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func backwardSkewStaysInTheCurrentWindowAndSummaryUsesExtremes() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let line = ":00e8:00ec:trace:seh:__processing_throw ()\n"
+        let retained = String(repeating: "100.005" + line, count: 100)
+        let skewed = ["100.010", "99.999", "98.999", "100.020", "100.015"].map { $0 + line }.joined()
+        let next = "110.000" + line
+        recorder.receiveForTesting(Data((retained + skewed + next).utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = retained + "[… 5 more lines from trace:seh:__processing_throw between 98.999 and 100.020 …]\n" + next
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func onlyTraceAndWarnAreLimitedAndLoaddllAlwaysPasses() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let through = ["err:seh:example", "fixme:seh:example", "info:seh:example", "debug:seh:example",
+            "trace:loaddll:build_module", "warn:loaddll:build_module"].map { "120.100:00e8:00ec:\($0) ()\n" }
+        let exempt = String(repeating: through.joined(), count: 101)
+        let warn = "120.100:00e8:00ec:warn:seh:example ()\n"
+        recorder.receiveForTesting(Data((exempt + String(repeating: warn, count: 101)).utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = exempt + String(repeating: warn, count: 100)
+            + "[… 1 more lines from warn:seh:example between 120.100 and 120.100 …]\n"
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func dispatchExceptionKeepsAThousandLinesWithoutRaisingOtherAllowances() async throws {
+        let temp = try TempDir(), root = temp.url
+        let recorder = try await BlockingIO.run { try makeRecorder(root) }
+        let dispatch = "130.100:00e8:00ec:trace:seh:dispatch_exception record\n"
+        let other = "130.100:00e8:00ec:trace:seh:dispatch_exception_other record\n"
+        recorder.receiveForTesting(Data((String(repeating: dispatch, count: 1001) + String(repeating: other, count: 101)).utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = String(repeating: dispatch, count: 1000) + String(repeating: other, count: 100)
+            + "[… 1 more lines from trace:seh:dispatch_exception between 130.100 and 130.100 …]\n"
+            + "[… 1 more lines from trace:seh:dispatch_exception_other between 130.100 and 130.100 …]\n"
         #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
     }
 
@@ -214,6 +257,37 @@ import Testing
         recorder.finish(reason: "ended")
         await recorder.waitUntilFinished()
         let expected = retained + "\n[… 66560 bytes dropped by recorder …]\n" + next
+            + "[… 1 more lines from trace:seh:__processing_throw between 90.001 and 90.001 …]\n"
+        #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
+    }
+
+    @Test func suppressedNewlineDoesNotSilenceTheRemainderOfANewErrorLine() async throws {
+        let temp = try TempDir(), root = temp.url
+        let gate = BlockingTestGate(), writes = Mutex(0)
+        defer { gate.release() }
+        let recorder = try await BlockingIO.run {
+            try makeRecorder(root, limits: .init(bufferPackets: 1), beforeWrite: {
+                if writes.withLock({ $0 += 1; return $0 }) == 2 { gate.block() }
+            })
+        }
+        let trace = "90.001:00e8:00ec:trace:seh:__processing_throw ()\n"
+        let retained = String(repeating: trace, count: 100)
+        try await BlockingIO.run {
+            recorder.receiveForTesting(Data(retained.utf8))
+            recorder.drainForTesting()
+        }
+        recorder.receiveForTesting(Data(trace.utf8))
+        try await gate.entered.wait()
+        let errorPrefix = Data(("90.002:00e8:00ec:err:seh:report " + String(repeating: "x", count: 65 << 10)).utf8)
+        recorder.receiveForTesting(errorPrefix)
+        gate.release()
+        try await BlockingIO.run {
+            recorder.drainForTesting()
+            recorder.receiveForTesting(Data("error remainder\n".utf8))
+        }
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let expected = retained + "\n[… \(errorPrefix.count) bytes dropped by recorder …]\nerror remainder\n"
             + "[… 1 more lines from trace:seh:__processing_throw between 90.001 and 90.001 …]\n"
         #expect(try read(ContainedFileSystem(root: recorder.directory), "wine.log") == expected)
     }

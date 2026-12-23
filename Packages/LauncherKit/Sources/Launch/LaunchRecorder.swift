@@ -473,6 +473,7 @@ package final class LaunchRecorder: Sendable {
                     copied = state.suppressContinuation ? end : offset
                     changed = true
                 }
+                if newline != nil { state.suppressContinuation = false }
                 offset = end
             }
             guard changed else { return data }
