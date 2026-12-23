@@ -100,7 +100,7 @@ package final class LaunchRecorder: Sendable {
     private let done = DispatchGroup()
     private let socket: LogOutputSocket?
     private let fs: ContainedFileSystem
-    private let manifest: RecordingManifest
+    private let manifest: Mutex<RecordingManifest>
     private let wine: RecordingLog?
     private let hud: ContainedFileSystem.OwnedRegularFile?
     private let timeline: ContainedFileSystem.OwnedRegularFile
@@ -189,7 +189,7 @@ package final class LaunchRecorder: Sendable {
         self.fs = fs
         self.directory = directory
         owner = Mutex(lock)
-        self.manifest = manifest
+        self.manifest = Mutex(manifest)
         self.plan = plan
         childWriter = Mutex(ChildWriterState(limiter: plan?.limitsRepeatedWineLines == true ? WineLogLimiter() : nil))
         timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true, timeZone: timeZone)
@@ -217,6 +217,23 @@ package final class LaunchRecorder: Sendable {
     deinit {
         monitor.withLock { $0?.cancel() }
         eventObservation.withLock { $0?.1.cancel() }
+    }
+
+    func capturePrefix(_ prefix: URL, paths: AppPaths) {
+        guard prefix.deletingLastPathComponent().standardizedFileURL.path == paths.prefixes.standardizedFileURL.path else { return }
+        writer.async { [self] in
+            do {
+                let name = try SafeRelativePath(prefix.lastPathComponent)
+                guard let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")),
+                    let pinned = try prefixes.pinDirectoryIfPresent(at: name) else { return }
+                let value = RecordingPrefix(name: name, identity: try pinned.rootIdentity())
+                try manifest.withLock {
+                    guard $0.endedAt == nil else { return }
+                    $0.prefix = value
+                    try RecordingStore.write($0, fs: fs)
+                }
+            } catch { /* Missing metadata is reported by the collector. */ }
+        }
     }
 
     func startEvents(_ source: @escaping RecordingEventSource) {
@@ -455,7 +472,13 @@ package final class LaunchRecorder: Sendable {
                     report("finalizationFailed")
                     if endReason == "ended" { endReason = "finalizationFailed" }
                 }
-                do { try RecordingStore.end(fs, manifest: manifest, reason: endReason, at: now()) }
+                do {
+                    try manifest.withLock {
+                        $0.endedAt = now()
+                        $0.stopReason = endReason
+                        try RecordingStore.write($0, fs: fs)
+                    }
+                }
                 catch { report("manifestWriteFailed") }
                 owner.withLock { $0 = nil }
                 done.leave()

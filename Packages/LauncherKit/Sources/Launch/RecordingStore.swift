@@ -27,6 +27,8 @@ package struct RecordingManifest: Codable, Sendable {
     var logIdentities: LogIdentities?
     package var endedAt: Date?
     package var stopReason: String?
+    var prefix: RecordingPrefix?
+    package var collected: [String: String]?
 }
 
 /// Blocking, best-effort management of private, manifest-owned recording folders.

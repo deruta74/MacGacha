@@ -599,6 +599,7 @@ public actor LaunchManager {
             context.recordingPin = admission?.1
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
+            recorder?.capturePrefix(prefix, paths: paths)
             let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.
