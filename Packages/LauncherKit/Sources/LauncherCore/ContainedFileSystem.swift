@@ -444,6 +444,12 @@ public struct ContainedFileSystem: Sendable, Hashable {
         try regularFileStat(at: path, requiringSingleLink: requiringSingleLink)?.st_size
     }
 
+    package func privateContentModificationDate(at path: SafeRelativePath, matching identity: OwnedFileIdentity? = nil) throws -> Date? {
+        guard let info = try regularFileStat(at: path, requiringSingleLink: true), info.st_size > 0,
+            info.st_uid == geteuid(), info.st_mode & 0o777 == 0o600, identity?.matches(info) != false else { return nil }
+        return Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9)
+    }
+
     package func allocatedFileBytes(at path: SafeRelativePath) throws -> Int64 {
         guard let info = try regularFileStat(at: path, requiringSingleLink: true) else { return 0 }
         let (bytes, overflow) = Int64(info.st_blocks).multipliedReportingOverflow(by: 512)

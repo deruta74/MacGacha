@@ -9,13 +9,15 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
     public var downloadWhilePlaying: Bool
     public var playingDownloadSpeedLimit: Int64
     public var sessionLogsEnabled: Bool
+    public var debugMode: DebugModeSettings
     public var gameModeEnabled: Bool
     public var autoUpdateDependencies: Bool
     public var notificationsEnabled: Bool
     public var genshinFpsRiskAcknowledged: Bool
     public init(sessionLogsEnabled: Bool = true, gameModeEnabled: Bool = true, genshinFpsRiskAcknowledged: Bool = false,
         autoUpdateDependencies: Bool = true, wishHistoryEnabled: Bool = false, notificationsEnabled: Bool = true, downloadSpeedLimit: Int64? = nil,
-        downloadWhilePlaying: Bool = false, playingDownloadSpeedLimit: Int64 = 10_000_000) {
+        downloadWhilePlaying: Bool = false, playingDownloadSpeedLimit: Int64 = 10_000_000, debugMode: DebugModeSettings = DebugModeSettings()) {
+        self.debugMode = debugMode
         self.downloadSpeedLimit = downloadSpeedLimit
         self.downloadWhilePlaying = downloadWhilePlaying
         self.playingDownloadSpeedLimit = playingDownloadSpeedLimit
@@ -25,7 +27,7 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
         self.wishHistoryEnabled = wishHistoryEnabled
         self.notificationsEnabled = notificationsEnabled
     }
-    private enum CodingKeys: CodingKey { case sessionLogsEnabled, gameModeEnabled, genshinFpsRiskAcknowledged, autoUpdateDependencies, wishHistoryEnabled, notificationsEnabled, downloadSpeedLimit, downloadWhilePlaying, playingDownloadSpeedLimit }
+    private enum CodingKeys: CodingKey { case sessionLogsEnabled, debugMode, gameModeEnabled, genshinFpsRiskAcknowledged, autoUpdateDependencies, wishHistoryEnabled, notificationsEnabled, downloadSpeedLimit, downloadWhilePlaying, playingDownloadSpeedLimit }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         wishHistoryEnabled = try values.decodeIfPresent(Bool.self, forKey: .wishHistoryEnabled) ?? false
@@ -33,6 +35,7 @@ public struct GlobalLaunchSettings: Codable, Equatable, Sendable {
         downloadWhilePlaying = try values.decodeIfPresent(Bool.self, forKey: .downloadWhilePlaying) ?? false
         playingDownloadSpeedLimit = try values.decodeIfPresent(Int64.self, forKey: .playingDownloadSpeedLimit) ?? 10_000_000
         sessionLogsEnabled = try values.decodeIfPresent(Bool.self, forKey: .sessionLogsEnabled) ?? true
+        debugMode = (try? values.decode(DebugModeSettings.self, forKey: .debugMode)) ?? DebugModeSettings()
         gameModeEnabled = try values.decodeIfPresent(Bool.self, forKey: .gameModeEnabled) ?? true
         autoUpdateDependencies = try values.decodeIfPresent(Bool.self, forKey: .autoUpdateDependencies) ?? true
         notificationsEnabled = try values.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true

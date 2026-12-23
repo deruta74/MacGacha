@@ -53,7 +53,12 @@ import RuntimeManager
         set { setGlobalLaunchPreference(\.gameModeEnabled, to: newValue) }
     }
 
-    func setGlobalLaunchPreference(_ key: WritableKeyPath<GlobalLaunchSettings, Bool>, to value: Bool) {
+    var debugMode: DebugModeSettings {
+        get { globalLaunchSettings.debugMode }
+        set { setGlobalLaunchPreference(\.debugMode, to: newValue) }
+    }
+
+    func setGlobalLaunchPreference<Value>(_ key: WritableKeyPath<GlobalLaunchSettings, Value>, to value: Value) {
         var settings = globalLaunchSettings
         settings[keyPath: key] = value
         do { try saveGlobalLaunchSettings(settings) }
@@ -403,11 +408,11 @@ import RuntimeManager
             await refreshPlayTime()
             await refreshLaunchHistory()
         case .failed(let failure):
-            if sessionLogsEnabled { launchLogURLs[id] = failure.logURL ?? launchLogURLs[id] }
-            else { launchLogURLs[id] = nil }
+            let url = failure.logURL ?? launchLogURLs[id]
+            launchLogURLs[id] = url.flatMap { sessionLogsEnabled || isRecordingLog($0) ? $0 : nil }
             recordLaunchFailure(LaunchFailureInfo(stage: failure.stage,
                 message: LaunchFailureInfo.safeMessage(for: failure),
-                hasLog: sessionLogsEnabled && launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
+                hasLog: launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
                 cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects,
                 sessionID: failure.sessionID), id: id)
             _ = await refreshLaunchSession(id)
@@ -427,10 +432,12 @@ import RuntimeManager
     }
 
     private func captureLog(_ id: String) async {
-        guard sessionLogsEnabled else { launchLogURLs[id] = nil; return }
         let generation = launchObservationGenerations[id]
-        if let url = await launchServices.session(id)?.sessionLogURL,
-            launchObservationGenerations[id] == generation { launchLogURLs[id] = url }
+        let session = await launchServices.session(id)
+        guard launchObservationGenerations[id] == generation else { return }
+        if let url = session?.recordingLogURL(in: paths.logs) { launchLogURLs[id] = url }
+        else if !sessionLogsEnabled { launchLogURLs[id] = nil }
+        else if let url = session?.sessionLogURL { launchLogURLs[id] = url }
     }
     func observeGameWindow(_ id: String) {
         let services = launchServices
@@ -449,8 +456,19 @@ import RuntimeManager
         return LauncherGame.all.first { $0.id == id }.map(editionDisplayName)
     }
 
+    private func isRecordingLog(_ url: URL) -> Bool {
+        url.lastPathComponent == "wine.log" &&
+            url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL ==
+            paths.logs.appendingPathComponent("Recordings").standardizedFileURL
+    }
+
+    func canOpenLaunchLog(_ id: String) -> Bool {
+        guard let url = launchLogURLs[id] else { return false }
+        return sessionLogsEnabled || isRecordingLog(url)
+    }
+
     func openLaunchLog(_ id: String) {
-        guard sessionLogsEnabled, let url = launchLogURLs[id] else { return }
+        guard canOpenLaunchLog(id), let url = launchLogURLs[id] else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
     func revealRecovery(_ notice: RecoveryNotice) { NSWorkspace.shared.activateFileViewerSelecting(notice.movedTo) }

@@ -105,7 +105,7 @@ extension LaunchSession {
     /// Shared with automatic-runtime cleanup: a window or elapsed wall time alone
     /// never establishes that this configuration successfully ran the game.
     func qualifiesSuccessfulLaunch(normal: Bool) -> Bool {
-        guard normal, reachedRunning == true, reachedReady == true,
+        guard recording == nil, normal, reachedRunning == true, reachedReady == true,
             let seconds = confirmedRunningSeconds else { return false }
         return seconds.isFinite && (120...31_536_000).contains(seconds)
     }

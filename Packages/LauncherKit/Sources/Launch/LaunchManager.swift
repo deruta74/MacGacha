@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Darwin
+import DownloadEngine
 import Foundation
 import LauncherCore
 import GameLibrary
@@ -21,6 +22,8 @@ public actor LaunchManager {
     package typealias ProxyFactory = @Sendable ([String], @escaping @Sendable (String) -> Void) async throws -> any LaunchSessionProxy
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
+    private let recordingDisk: any DiskSpaceProbe
+    private let didPrepareRecording: @Sendable (LaunchRecorder?) -> Void
     private let eventLog: EventLog
     private let sessionLogWriter: BestEffortLogWriter<SessionLogWork>
     private let runtimes: any LaunchRuntimeProviding
@@ -47,6 +50,7 @@ public actor LaunchManager {
     private let beforeRecoveryRead: @Sendable () async throws -> Void
     private let sessionProvenance: @Sendable () throws -> (bootSessionUUID: String, sessionStartTime: UInt64)
     private var contexts: [String: Context] = [:]
+    private var pendingRecordingResumes: Set<String> = []
     private var unresolvedStartup: Set<String> = []
     private var reservedGame: String?
     private var recovering = false
@@ -64,6 +68,13 @@ public actor LaunchManager {
         // Local diagnostic evidence stays out of journals and logs.
         let hostsFileRedirects: HostsFileRedirects?
         var log: SessionLog?
+        var recordingAttempt: LaunchRecordingAttempt?
+        var spawnRecorder: LaunchRecorder?
+        var recordingPin: InstallLock?
+        var displayLogURL: URL? {
+            if session.recording != nil { return recordingAttempt?.wineLogURL ?? lifecycleLog?.url }
+            return lifecycleLog?.url ?? recordingAttempt?.wineLogURL
+        }
         var lifecycleLog: SessionLifecycleLog?
         var recoveredLogEvidenceReady = false
         var proxy: (any LaunchSessionProxy)?
@@ -107,6 +118,8 @@ public actor LaunchManager {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
+        self.recordingDisk = SystemDiskSpaceProbe()
+        self.didPrepareRecording = { _ in }
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
         self.playTimeInstant = Self.currentPlayTimeInstant
@@ -141,8 +154,11 @@ public actor LaunchManager {
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
-        environment: LaunchEnvironment? = nil) {
+        environment: LaunchEnvironment? = nil, recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) {
         self.environment = environment
+        self.recordingDisk = recordingDisk
+        self.didPrepareRecording = didPrepareRecording
         self.keepsFileIdentity = keepsFileIdentity
         self.now = now
         self.operatingSystemVersion = operatingSystemVersion
@@ -345,6 +361,7 @@ public actor LaunchManager {
         // A report briefly holds the session lock. Wait for it instead of failing as busy.
         _ = await freezeWrites[game.id]?.result
         var stage = LaunchStage.preflight
+        var recordingAttempt: LaunchRecordingAttempt?
         var attempted: LaunchConfiguration?
         var hostsFileRedirects: HostsFileRedirects?
         let recipe = recipeOverrides[game.id] ?? Recipes.recipe(for: game.id)
@@ -374,6 +391,14 @@ public actor LaunchManager {
                 events.finish()
                 return
             }
+            let sessionLock: SessionLock?
+            if globalSettings.debugMode.enabled {
+                stage = .lock
+                sessionLock = try await BlockingIO.run { try SessionLock.acquire(paths: paths, game: game.id) }
+                stage = .preflight
+                recordingAttempt = startRecording(game: game.id, settings: globalSettings.debugMode)
+                recordingAttempt?.append("stage preflight")
+            } else { sessionLock = nil }
             let profile = try settings.requireProfile()
             event("Launch started", game: game.id, metadata: ["backend": settings.backend.rawValue])
             if let matches = await inspectHostsFile(game.family), matches.totalCount > 0 {
@@ -439,7 +464,7 @@ public actor LaunchManager {
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
             stage = .lock; events.yield(.stage(stage))
             let (lock, pin) = try await BlockingIO.run {
-                let lock = try SessionLock.acquire(paths: paths, game: game.id)
+                let lock = try sessionLock ?? SessionLock.acquire(paths: paths, game: game.id)
                 // A late freeze report can withdraw a baseline after diagnosis.
                 if let baseline, try LaunchHistoryStore(paths: paths).load()[game.id] != baseline {
                     throw LaunchConfigurationError.previousUnavailable
@@ -500,6 +525,7 @@ public actor LaunchManager {
             session.historyRetry = previous != nil
             let context = Context(session: session, lock: lock, pin: pin, hostsFileRedirects: hostsFileRedirects)
             context.endOutcome = "startup failure"
+            context.recordingAttempt = recordingAttempt
             context.continuation = events; context.unverifiedBuild = unverified; contexts[game.id] = context
             stage = .snapshot; events.yield(.stage(stage))
             try await persist(context.session)
@@ -553,15 +579,23 @@ public actor LaunchManager {
             try hideResult.get()
             stage = .proxy; events.yield(.stage(stage)); note(context, "stage proxy")
             let sessionLogWriter = sessionLogWriter, lifecycleLog = context.lifecycleLog
+            let recording = context.recordingAttempt
             let logger: @Sendable (String) -> Void = {
+                recording?.append($0, networkOnly: true)
                 if logsEnabled, let lifecycleLog { sessionLogWriter.post(.line(lifecycleLog, $0), bytes: $0.utf8.count) }
             }
             context.proxy = try await proxyFactory(preview.blockedHosts, logger)
             context.session.proxyPort = context.proxy?.port
             let displays = displayProbe.connectedDisplays()
-            let resolved = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
+            let originalLaunch = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
+            let admission = recordingAttempt?.admitForSpawn()
+            let recorder = admission?.0
+            context.recordingPin = admission?.1
+            context.spawnRecorder = recorder
+            context.session.recording = recorder?.name
+            let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.
             note(context, "settings: backendFrameLimitApplied=\(resolved.frameLimit.backendLimit != nil)")
@@ -578,7 +612,7 @@ public actor LaunchManager {
             }
             stage = .spawn; events.yield(.stage(stage)); note(context, "stage spawn")
             context.session.state = .spawning; try await persist(context.session)
-            let spawner = spawner, output = context.log?.processOutput ?? .discard
+            let spawner = spawner, output = childOutput(context)
             let process = try await BlockingIO.run {
                 try spawner.spawn(resolved.executable, arguments: resolved.arguments, environment: resolved.environment,
                     currentDirectory: resolved.currentDirectory, output: output)
@@ -604,7 +638,7 @@ public actor LaunchManager {
                 if context.ownedWrapper != nil, let executable = Self.executable(context.session) {
                     // A successful spawn is irreversible: retain ownership and
                     // defer its failure report until verified end and restore.
-                    context.deferredFailure = Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
+                    context.deferredFailure = Self.failure(error, stage: stage, log: context.displayLogURL,
                         unverified: unverified, diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects,
                         sessionID: context.session.sessionID)
                     await pending(context, reason: "Process state could not be confirmed")
@@ -617,12 +651,17 @@ public actor LaunchManager {
                     if stage == .snapshot {
                         do { confirmedMissing = try await read(game: game.id) == nil } catch {}
                     }
-                    if confirmedMissing { contexts[game.id] = nil; reservedGame = nil }
+                    if confirmedMissing {
+                        recordingAttempt?.finish(reason: "startupFailure")
+                        contexts[game.id] = nil; reservedGame = nil
+                    }
                     else { _ = await restore(context) }
                     await report(error, stage: stage, context: context, unverified: unverified, diagnosis: diagnosis)
                 }
             } else {
-                events.yield(.failed(Self.failure(error, stage: stage, log: nil, unverified: unverified,
+                recordingAttempt?.append("launch failed during " + stage.rawValue)
+                recordingAttempt?.finish(reason: "startupFailure")
+                events.yield(.failed(Self.failure(error, stage: stage, log: recordingAttempt?.wineLogURL, unverified: unverified,
                     diagnosis: diagnosis, hostsFileRedirects: hostsFileRedirects))); events.finish()
                 reservedGame = nil
             }
@@ -779,26 +818,37 @@ public actor LaunchManager {
 
     private func prepareRecoveredLog(_ context: Context) async throws {
         guard context.lifecycleLog == nil, !context.recoveredLogEvidenceReady,
-            let url = context.session.sessionLogURL else { return }
+            context.session.sessionLogURL != nil || (context.session.recording != nil && context.recordingAttempt == nil) else { return }
         var snapshot = context.session
         if snapshot.sessionLogEvidenceCaptured != true {
-            let paths = paths, game = snapshot.game, discoveredAt = now()
-            let modified = try? await BlockingIO.run {
-                try SessionLog.lastModificationDate(paths: paths, game: game, url: url)
+            let paths = paths, evidence = snapshot, discoveredAt = now()
+            let modified = try await BlockingIO.run {
+                let ordinary = evidence.sessionLogURL.flatMap {
+                    try? SessionLog.lastModificationDate(paths: paths, game: evidence.game, url: $0)
+                }
+                let recording = evidence.recording.flatMap {
+                    try? RecordingStore(paths: paths).lastModificationDate(name: $0, game: evidence.game,
+                        boot: evidence.bootSessionUUID, since: evidence.runningSince, through: discoveredAt)
+                }
+                return [ordinary, recording].compactMap { $0 }.filter { $0 <= discoveredAt }.max()
             }
-            snapshot.sessionLogEvidenceAt = modified.flatMap { $0 <= discoveredAt ? $0 : nil }
+            snapshot.sessionLogEvidenceAt = modified
             snapshot.sessionLogEvidenceCaptured = true
             // Retain the first read through failed or uncertain publication.
             // Readiness remains false until the checkpoint is durably saved.
             context.session.sessionLogEvidenceAt = snapshot.sessionLogEvidenceAt
             context.session.sessionLogEvidenceCaptured = true
         }
-        // Re-publish even an existing marker to resolve uncertain writes before
-        // any cap, ticker or lifecycle append can change the evidence inode.
+        // Re-publish even an existing marker before either recovered writer can
+        // change file dates. Maintenance independently honors the live journal.
         try await persist(snapshot)
         context.session = snapshot
         context.recoveredLogEvidenceReady = true
         enableRecoveredLog(context)
+        if let name = snapshot.recording, context.recordingAttempt == nil {
+            context.recordingAttempt = resumeRecording(name: name, game: snapshot.game)
+            context.recordingAttempt?.append("recording gap: launcher was closed and child output cannot be reattached")
+        }
     }
 
     private func enableRecoveredLog(_ context: Context) {
@@ -849,7 +899,7 @@ public actor LaunchManager {
     private func startFpsInjector(_ context: Context) async throws {
         guard let command = context.fpsInjector, !context.fpsAttempted, !context.hasEnded else { return }
         context.fpsAttempted = true
-        let spawner = spawner, output = context.log?.processOutput ?? .discard
+        let spawner = spawner, output = childOutput(context)
         let identity: ProcessIdentity
         do {
             identity = try await BlockingIO.run {
@@ -919,6 +969,12 @@ public actor LaunchManager {
     }
 
     private func restore(_ context: Context) async -> RestoreOutcome {
+        defer {
+            if context.hasEnded {
+                let reason = context.endOutcome == "normal" ? "ended" : context.endOutcome
+                context.recordingAttempt?.finish(reason: reason)
+            }
+        }
         do { try await verifiedEnd(context) }
         catch {
             await pending(context, reason: "Launch recovery could not finish")
@@ -987,6 +1043,99 @@ public actor LaunchManager {
             if reservedGame == session.game && supervision[session.game] == nil { reservedGame = nil }
         }
         return outcome
+    }
+
+    private func childOutput(_ context: Context) -> ProcessOutput {
+        if let recorder = context.spawnRecorder { return recorder.isCapturing ? recorder.output : .discard }
+        return context.log?.processOutput ?? .discard
+    }
+
+    private func startRecording(game: String, settings: DebugModeSettings) -> LaunchRecordingAttempt {
+        let paths = paths, clock = clock, now = now, disk = recordingDisk, instant = playTimeInstant
+        let didPrepare = didPrepareRecording
+        let notice = LaunchRecordingAttempt.Notice(log: eventLog, game: game)
+        let attempt = makeRecordingAttempt(notice)
+        Task.detached(priority: .utility) {
+            do {
+                let recorder = try await BlockingIO.run {
+                    let time = now(), monotonic = try instant()
+                    let milliseconds = (monotonic.seconds * 1000).rounded(.down)
+                    let wineTick = milliseconds.truncatingRemainder(dividingBy: Double(UInt64(1) << 32))
+                    return try LaunchRecorder.start(paths: paths, game: game, settings: settings,
+                        startedAt: time, bootSessionUUID: monotonic.bootSessionUUID,
+                        uptimeOffset: time.timeIntervalSince1970 - wineTick / 1000, disk: disk, clock: clock,
+                        now: now, failure: { notice.post($0) })
+                }
+                attempt.opened(recorder)
+                didPrepare(recorder)
+            } catch {
+                notice.post("startFailed")
+                attempt.opened(nil)
+                didPrepare(nil)
+            }
+        }
+        return attempt
+    }
+
+    private func resumeRecording(name: String, game: String) -> LaunchRecordingAttempt {
+        let paths = paths, clock = clock, now = now, disk = recordingDisk, didPrepare = didPrepareRecording
+        let notice = LaunchRecordingAttempt.Notice(log: eventLog, game: game)
+        let attempt = makeRecordingAttempt(notice)
+        pendingRecordingResumes.insert(name)
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                let recorder = try await BlockingIO.run {
+                    try LaunchRecorder.resume(store: RecordingStore(paths: paths), name: name, game: game, clock: clock,
+                        disk: disk, now: now, failure: { notice.post($0) })
+                }
+                attempt.opened(recorder)
+                didPrepare(recorder)
+            } catch {
+                notice.post("resumeFailed")
+                attempt.opened(nil)
+                didPrepare(nil)
+            }
+            await self?.recordingResumeSettled(name)
+        }
+        return attempt
+    }
+
+    private func makeRecordingAttempt(_ notice: LaunchRecordingAttempt.Notice) -> LaunchRecordingAttempt {
+        LaunchRecordingAttempt(notice: notice, now: now) { [weak self] recorder in
+            Task.detached(priority: .utility) {
+                await recorder.waitUntilFinished()
+                await self?.scheduleRecordingMaintenance()
+            }
+        }
+    }
+
+    private func recordingResumeSettled(_ name: String) {
+        pendingRecordingResumes.remove(name)
+        scheduleRecordingMaintenance()
+    }
+
+    private func scheduleRecordingMaintenance() {
+        let paths = paths, log = eventLog, unresolved = unresolvedStartup
+        let owned = Set(contexts.values.compactMap { $0.session.recording }).union(pendingRecordingResumes)
+        Task.detached(priority: .background) {
+            do {
+                try await BlockingIO.run {
+                    let fs = try ContainedFileSystem(root: paths.root)
+                    guard try fs.itemType(at: RecordingStore.root, allowingLeafSymlink: true) == .directory else { return }
+                    let store = RecordingStore(paths: paths)
+                    let journal = LaunchJournal(paths: paths)
+                    var running = owned, exclusions = unresolved
+                    for game in Recipes.games {
+                        do {
+                            if let name = try journal.read(game: game)?.recording { running.insert(name) }
+                        } catch { exclusions.insert(game) }
+                    }
+                    try store.maintain(finalize: true, running: running, excludingGames: exclusions)
+                }
+            } catch {
+                log.post(.warning, "recording", "Recording maintenance unavailable", metadata: ["reason": "maintenanceFailed"])
+            }
+        }
     }
 
     private func event(_ message: String, game: String, level: EventLog.Level = .info, metadata: [String: String] = [:]) {
@@ -1078,6 +1227,7 @@ public actor LaunchManager {
     }
 
     private func note(_ context: Context, _ line: String) {
+        context.recordingAttempt?.append(line)
         guard let log = context.lifecycleLog else { return }
         sessionLogWriter.post(.line(log, line), bytes: line.utf8.count)
     }
@@ -1148,7 +1298,7 @@ public actor LaunchManager {
             event("Launch failed", game: context.session.game, level: .error, metadata: metadata)
         }
         context.continuation?.yield(.stage(.report))
-        context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.lifecycleLog?.url,
+        context.continuation?.yield(.failed(Self.failure(error, stage: stage, log: context.displayLogURL,
             unverified: unverified, cause: cause, diagnosis: diagnosis, hostsFileRedirects: context.hostsFileRedirects,
             sessionID: context.session.sessionID)))
         context.continuation?.finish(); context.continuation = nil
@@ -1202,6 +1352,7 @@ public actor LaunchManager {
 
     public func reattachStartup() async -> LaunchStartupResult {
         let sessions = await reattachAll()
+        scheduleRecordingMaintenance()
         return LaunchStartupResult(sessions: sessions, unresolved: unresolvedStartup)
     }
 
@@ -1318,6 +1469,7 @@ public actor LaunchManager {
             try requireGuardOwnership(game: game)
             if snapshot != nil {
                 _ = await reattachAll(recoveryGame: game)
+                scheduleRecordingMaintenance()
                 try requireGuardOwnership(game: game)
             }
         }

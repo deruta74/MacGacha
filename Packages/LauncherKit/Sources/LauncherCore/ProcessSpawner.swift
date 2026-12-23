@@ -14,7 +14,7 @@ public enum ProcessOutput: Sendable {
 public struct ProcessOutputStream: Sendable {
     private let handle: FileHandle
     package init(handle: FileHandle) { self.handle = handle }
-    fileprivate func duplicate() throws -> Int32 {
+    package func duplicate() throws -> Int32 {
         let fd = fcntl(handle.fileDescriptor, F_DUPFD_CLOEXEC, 3)
         guard fd >= 0 else { throw LauncherError.io("Cannot duplicate session output") }
         return fd

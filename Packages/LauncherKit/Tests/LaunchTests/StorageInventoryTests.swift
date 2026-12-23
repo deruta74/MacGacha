@@ -10,6 +10,16 @@ import DownloadEngine
 @testable import Launch
 
 struct StorageInventoryTests {
+    @Test func recordingFilesDoNotBecomeSessionLogCleanupCandidates() async throws {
+        let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let fs = try ContainedFileSystem(root: paths.root)
+        try fs.writeLaunchAtomically(Data(repeating: 2, count: 8192),
+            to: SafeRelativePath("Logs/Recordings/genshin-20261223-144125/genshin-20261223-144125.log"))
+        let snapshot = try await StorageInventory(paths: paths).refresh(StorageContext(region: .global))
+        #expect(snapshot.candidates.isEmpty)
+    }
+
     @Test func yaaglCleanupIsContainedAndRevalidated() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
