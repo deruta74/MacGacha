@@ -9,13 +9,15 @@ public struct DiagnosticRecording: Sendable {
     package let wine: ContainedFileSystem.OwnedFileIdentity?
     package let timeline: ContainedFileSystem.OwnedFileIdentity?
     package let digests: Set<String>
+    package let summarySanitized: Bool
 
     package init(game: String, folder: String, wine: ContainedFileSystem.OwnedFileIdentity?,
-        timeline: ContainedFileSystem.OwnedFileIdentity?, digests: Set<String>) {
+        timeline: ContainedFileSystem.OwnedFileIdentity?, digests: Set<String>, summarySanitized: Bool = false) {
         self.game = game
         self.folder = folder
         self.wine = wine
         self.timeline = timeline
         self.digests = digests
+        self.summarySanitized = summarySanitized
     }
 }

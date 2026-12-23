@@ -87,7 +87,7 @@ public struct RecordingExport: Sendable {
         }
 
         let evidence = (try? RecordingCollectors.timelineEvidence(in: source, manifest: manifest)) ?? .init()
-        let late = try stageCrashes(source: source, evidence: evidence, staging: &staging)
+        let crashEvidence = try stageCrashes(source: source, evidence: evidence, staging: &staging)
         try stageSamples(source: source, staging: &staging)
 
         let verifiedWine = try? source.privateContentModificationDate(at: RecordingStore.wine, matching: manifest.logIdentities?.wine)
@@ -95,7 +95,7 @@ public struct RecordingExport: Sendable {
             try staging.addWine(from: source)
         } else { staging.omissions.append("wine.log: omitted because ownership could not be verified") }
 
-        let report = try RecordingSummary.render(in: source, manifest: manifest, hasLateCrash: late,
+        let report = try RecordingSummary.render(in: source, manifest: manifest, crashEvidence: crashEvidence,
             allowTimeline: manifest.logIdentities?.timeline != nil && verifiedTimeline != nil,
             allowWine: manifest.logIdentities?.wine != nil && verifiedWine != nil)
         try staging.addSummary(report, budget: summaryBudget)
@@ -121,37 +121,40 @@ public struct RecordingExport: Sendable {
     }
 
     private func stageCrashes(source: ContainedFileSystem,
-        evidence: RecordingCollectors.TimelineEvidence, staging: inout Staging) throws -> Bool {
+        evidence: RecordingCollectors.TimelineEvidence, staging: inout Staging) throws -> [RecordingSummary.CrashEvidence] {
         var seen = Set<Digest>()
         var count = 0
+        var observed: [RecordingSummary.CrashEvidence] = []
         if let crash = try? source.pinDirectoryIfPresent(at: RecordingCollectors.crash) {
             let entries = try crash.contentsOfRootDirectory(maximumEntries: 10)
             for entry in entries where entry.description.wholeMatch(of: /(?:[1-9]|10)\.ips/) != nil {
                 let path = try SafeRelativePath("crash/\(count + 1).ips")
                 if let size = try? crash.size(at: entry, requiringSingleLink: true), size <= 8 << 20,
-                    let data = try? crash.readFile(at: entry, maxBytes: 8 << 20) {
+                    let data = try? crash.readFile(at: entry, maxBytes: 8 << 20),
+                    let report = RecordingCrashReport(data),
+                    let identity = report.identity(in: evidence.identities, names: evidence.names) {
                     seen.insert(Self.digest(data))
                     count += 1
-                    try staging.add(entry, from: crash, as: path, completeLastLine: true)
+                    observed.append(.init(time: report.exitTime, game: evidence.games.contains(identity)))
+                    try staging.addCrash(report, at: path)
                 } else { staging.omissions.append("\(path): omitted because it could not be opened safely") }
             }
         }
-        var late = false
-        guard let crashRoot, !evidence.identities.isEmpty else { return false }
+        guard let crashRoot, !evidence.identities.isEmpty else { return observed }
         do {
             guard let reports = try ContainedFileSystem(root: crashRoot.deletingLastPathComponent())
-                .pinDirectoryIfPresent(at: SafeRelativePath(crashRoot.lastPathComponent)) else { return false }
-            try RecordingCollectors.visitCrashReports(in: reports, identities: evidence.identities) { data in
+                .pinDirectoryIfPresent(at: SafeRelativePath(crashRoot.lastPathComponent)) else { return observed }
+            try RecordingCollectors.visitCrashReports(in: reports, identities: evidence.identities, names: evidence.names) { data, report, identity in
                 guard count < 10, seen.insert(Self.digest(data)).inserted else { return }
                 count += 1
-                late = true
-                try staging.addCrash(data, at: SafeRelativePath("crash/\(count).ips"))
+                observed.append(.init(time: report.exitTime, game: evidence.games.contains(identity)))
+                try staging.addCrash(report, at: SafeRelativePath("crash/\(count).ips"))
             }
         } catch {
             try Task.checkCancellation()
             staging.omissions.append("late crash reports: could not check or sanitize")
         }
-        return late
+        return observed
     }
 
     private static func digest(_ data: Data) -> Digest {
@@ -170,7 +173,7 @@ public struct RecordingExport: Sendable {
             }
             for file in try capture.contentsOfRootDirectory(maximumEntries: 8)
                 where file.description.wholeMatch(of: /[0-9]{1,10}-[0-9]{1,20}\.sample/) != nil {
-                try staging.add(file, from: capture, as: SafeRelativePath("hang/\(name)/\(file)"))
+                try staging.addSample(file, from: capture, as: SafeRelativePath("hang/\(name)/\(file)"))
             }
         }
     }
@@ -182,7 +185,7 @@ public struct RecordingExport: Sendable {
             guard let (_, manifest) = try? store.openFinished(entry.name) else { continue }
             latest[manifest.game] = DiagnosticRecording(game: manifest.game, folder: entry.name,
                 wine: manifest.logIdentities?.wine, timeline: manifest.logIdentities?.timeline,
-                digests: Set([manifest.launch?.digest].compactMap { $0 }))
+                digests: Set([manifest.launch?.digest].compactMap { $0 }), summarySanitized: manifest.summarySanitized == true)
         }
         return latest.values.sorted { $0.game < $1.game }
     }
@@ -228,19 +231,32 @@ public struct RecordingExport: Sendable {
             }
         }
 
-        mutating func addCrash(_ data: Data, at path: SafeRelativePath) throws {
-            guard data.count <= ancillaryAllowance else {
-                omissions.append("\(path): omitted for archive size limit")
-                return
+        mutating func addCrash(_ report: RecordingCrashReport, at path: SafeRelativePath) throws {
+            let sanitizer = sanitizer
+            try addStructured(path) { try report.sanitized(using: sanitizer) }
+        }
+
+        mutating func addSample(_ path: SafeRelativePath, from source: ContainedFileSystem, as destination: SafeRelativePath) throws {
+            let sanitizer = sanitizer
+            try addStructured(destination) {
+                guard try source.size(at: path, requiringSingleLink: true) != nil else {
+                    throw LauncherError.io("Sample missing")
+                }
+                let data = try source.readFile(at: path, maxBytes: FreezeCapture.sampleLimit)
+                return try RecordingSampleReport.sanitized(data, using: sanitizer)
             }
+        }
+
+        private mutating func addStructured(_ path: SafeRelativePath, content: () throws -> Data) throws {
             do {
-                let output = try fs.openForWriting(at: path, truncate: true)
-                defer { try? output.close() }
-                let result = try sanitizer.copy(report: data, to: output, outputLimit: ancillaryAllowance)
-                guard !result.exhaustedBudget else { throw LauncherError.io("Sanitized crash report exceeds archive size limit") }
-                remaining -= result.bytes
+                let data = try content()
+                guard data.count <= ancillaryAllowance else {
+                    omissions.append("\(path): omitted for archive size limit")
+                    return
+                }
+                try fs.writeLaunchAtomically(data, to: path)
+                remaining -= data.count
             } catch {
-                try? fs.removeFile(at: path)
                 try Task.checkCancellation()
                 omissions.append("\(path): omitted because it could not be sanitized")
             }
@@ -298,7 +314,7 @@ public struct RecordingExport: Sendable {
             defer { try? output.close() }
             var available = max(0, budget - suffix.count)
             for line in report.split(separator: "\n") where line != notice.dropLast() {
-                let bytes = Data((sanitizer.sanitize(String(line)) + "\n").utf8)
+                let bytes = Data((String(line) + "\n").utf8)
                 if bytes.count > available { break }
                 try output.write(contentsOf: bytes)
                 available -= bytes.count

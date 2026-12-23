@@ -191,7 +191,10 @@ final class ManagerFixture: Sendable {
     let clock = ManagerClock()
     let proxy = ManagerProxy()
     let journalOps = ManagerJournalFileOps()
-    let gameProcess = InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200), executablePath: "/wine/StarRail.exe", arguments: [])
+    var gameProcess: InspectedProcess {
+        InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200),
+            executablePath: installRoot.appendingPathComponent("StarRail.exe").path, arguments: [])
+    }
     let serverProcess = InspectedProcess(identity: ProcessIdentity(pid: 23457, startTime: 200), executablePath: "/bundle/bin/wineserver", arguments: [])
     let game = GameDefinition.all.first { $0.id == "starrail" }!
     let hiddenPath = try! SafeRelativePath("StarRail_Data/Plugins/x86_64/vulkan-1.dll")

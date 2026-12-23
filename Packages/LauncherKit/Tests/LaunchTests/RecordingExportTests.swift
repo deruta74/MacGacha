@@ -45,15 +45,28 @@ struct RecordingExportTests {
             logIdentities: .init(wine: wine.identity, timeline: timeline.identity),
             endedAt: date.addingTimeInterval(30), stopReason: "ended", collected: ["crash/": "no matching crash report"])
         try RecordingStore.write(manifest, fs: folder)
-        let head = "KEEP HEAD uid=1504875130\n"
-        let tail = "KEEP TAIL https://example.test/game?custom=test-token\n"
+        let head = "102.000:1:2:err:seh:head KEEP HEAD uid=1504875130\n"
+        let tail = "103.000:1:2:trace:seh:tail KEEP TAIL https://example.test/game?custom=test-token\n"
         try wine.append(Data((head + String(repeating: "padding line\n", count: 20_000) + tail
             + "102.000:1:2:err:test:partial endFragment8").utf8))
         try timeline.append(Data("~2027-01-15T08:00:02.000+00:00 process appeared Game.exe pid=42 start=1800000001000000 game=yes\n".utf8))
         try crashes.writeLaunchAtomically(Data("""
             {"name":"Game"}
-            {"pid":42,"procLaunch":"2027-01-15 08:00:01.000 +0000","account":"late-account"}
+            {"pid":42,"procName":"Game.exe","procLaunch":"2027-01-15 08:00:01.000 +0000",
+            "captureTime":"2027-01-15 08:00:29.500 +0000","account":"late-account",
+            "asi":{"Game":["privateFreeForm"]},"exception":{"type":"EXC_BAD_ACCESS","secretKey":"privateField"},
+            "faultingThread":0,"threads":[{"frames":[{"imageIndex":0,"symbol":"GameRenderingFunction","imageOffset":24,"secretKey":"privateFrame"}]}],
+            "usedImages":[{"name":"Game.exe","path":"/Volumes/Alice/Private.exe"}]}
             """.utf8), to: SafeRelativePath("late.ips"))
+        try folder.writeLaunchAtomically(Data("""
+            Process: Game.exe
+            Path: /Volumes/Alice/Private.exe
+            Call graph:
+                10 GameRenderingFunction  (in Game.exe) + 24  [0x1234]
+            Binary Images:
+                0x1000 - 0x2000 +Game.exe (1) <UUID> /Volumes/Alice/Private.exe
+
+            """.utf8), to: SafeRelativePath("hang/080001/42-1800000001000000.sample"))
         try folder.createSymbolicLink(at: SafeRelativePath("system.log"), target: crashRoot.appendingPathComponent("late.ips").path)
         let before = try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20)
         let beforeManifest = try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192)
@@ -70,7 +83,17 @@ struct RecordingExportTests {
             #expect(summary.contains("system.log: omitted"))
             #expect(!summary.contains("endFragment8"))
             let crash = String(decoding: try stage.readFile(at: SafeRelativePath("crash/1.ips"), maxBytes: 8000), as: UTF8.self)
-            #expect(!crash.contains("late-account"))
+            #expect(crash.contains("EXC_BAD_ACCESS"))
+            #expect(crash.contains("GameRenderingFunction"))
+            for secret in ["late-account", "privateFreeForm", "privateField", "privateFrame", "/Volumes"] {
+                #expect(!crash.contains(secret))
+            }
+            let sample = String(decoding: try stage.readFile(
+                at: SafeRelativePath("hang/080001/42-1800000001000000.sample"), maxBytes: 8000), as: UTF8.self)
+            #expect(sample.contains("GameRenderingFunction"))
+            #expect(sample.contains("Game.exe"))
+            #expect(!sample.contains("/Volumes"))
+            #expect(!sample.contains("Process:"))
             #expect(try stage.allocatedBytes(maximumEntries: 128) <= 64 << 10)
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())

@@ -97,12 +97,13 @@ struct SessionWatcher: Sendable {
             let observedAt = now()
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                 scope: session.inspectionScope(runtimesRoot: runtimesRoot))
-            let games = processes.filter { Self.isGame($0, name: gameName) }.map(\.identity)
+            let eligible = session.recording == nil ? processes : RecordingEvents.eligible(processes, session: session, runtimes: runtimesRoot)
+            let games = eligible.filter { Self.isGame($0, name: gameName) }.map(\.identity)
             let server = processes.contains { ["wineserver", "wineserver64"].contains(Self.basename($0.executablePath)) }
             // Prefix-matching wrappers/helpers can survive the crash before their
             // identity write. Readable steam.exe/jadeite.exe are starting too.
             let wrapper = !processes.isEmpty || (session.processes.first.map { inspector.isAlive($0) } ?? false)
-            return (games, server, wrapper, processes, observedAt)
+            return (games, server, wrapper, eligible, observedAt)
         }
     }
 

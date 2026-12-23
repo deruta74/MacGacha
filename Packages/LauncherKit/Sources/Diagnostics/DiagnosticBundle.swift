@@ -133,6 +133,7 @@ public struct DiagnosticBundle: Sendable {
     // The report reserve is part of the 50 MiB total, never an extra allowance.
     private static let fileLimit = 10 << 20
     private static let totalLimit = 50 << 20
+    private static let recordingLimit = 8 << 20
     private static let reportLimit = 32 << 10
     private static let entryLimit = 1000
     private static let logLimit = 100
@@ -208,8 +209,6 @@ public struct DiagnosticBundle: Sendable {
         let sessions = try suppliedSessionNames(report: &report)
         let pinnedLogs = try pinnedLogSource(report: &report)
         if let (source, paths) = pinnedLogs {
-            try copyRecordingExcerpts(source: source, to: destination.deletingLastPathComponent(),
-                bytes: &totalBytes, count: &count, report: &report)
             report.entries = min(paths.count, Self.entryLimit)
             report.enumerationStopped = paths.count > Self.entryLimit
             var files = paths.prefix(Self.entryLimit).map { $0.resolved(against: logDirectory) }
@@ -298,14 +297,21 @@ public struct DiagnosticBundle: Sendable {
         if pinnedLogs == nil {
             for name in sessions { report.skippedFiles += 1; report.note(name, reason: "missing optional log") }
         }
-        try copyGameLogs(to: destination.deletingLastPathComponent().appendingPathComponent("game-logs"), remainingBytes: logByteLimit - totalBytes, remainingFiles: Self.logLimit - count, report: &report)
+        let games = try copyGameLogs(to: destination.deletingLastPathComponent().appendingPathComponent("game-logs"),
+            remainingBytes: logByteLimit - totalBytes, remainingFiles: Self.logLimit - count, report: &report)
+        if let (source, _) = pinnedLogs {
+            let available = min(Self.recordingLimit, logByteLimit - totalBytes - games.bytes)
+            try copyRecordingExcerpts(source: source, to: destination.deletingLastPathComponent(),
+                budget: available, fileLimit: Self.logLimit - count - games.files, report: &report)
+        }
         let reportData = Data(report.text.utf8)
         guard reportData.count <= Self.reportLimit else { throw LauncherError.io("Diagnostic report exceeds export budget") }
         try reportData.write(to: destination.deletingLastPathComponent().appendingPathComponent("skipped.txt"), options: .atomic)
     }
 
     private func copyRecordingExcerpts(source: ContainedFileSystem, to destination: URL,
-        bytes: inout Int, count: inout Int, report: inout CopyReport) throws {
+        budget: Int, fileLimit: Int, report: inout CopyReport) throws {
+        var bytes = 0, count = 0
         guard !recordings.isEmpty,
             let root = try optionalRead("Recordings", report: &report, body: {
                 try source.pinDirectoryIfPresent(at: SafeRelativePath("Recordings"))
@@ -323,8 +329,9 @@ public struct DiagnosticBundle: Sendable {
                 ("wine.log", recording.wine, 2 << 20),
             ]
             for (name, identity, limit) in files {
-                let available = min(limit, logByteLimit - bytes)
-                guard available > 0, count < Self.logLimit else { report.note(name, reason: "export budget"); continue }
+                if name == "summary.txt", !recording.summarySanitized { continue }
+                let available = min(limit, budget - bytes)
+                guard available > 0, count < fileLimit else { report.note(name, reason: "export budget"); continue }
                 let path = try SafeRelativePath(name)
                 let export = try SafeRelativePath("recordings/\(recording.game)/\(name)")
                 let copied = try optionalRead(export.description, report: &report) { () throws -> (Int, Bool)? in
@@ -341,8 +348,8 @@ public struct DiagnosticBundle: Sendable {
                         defer { try? output.close() }
                         var selected = min(size, Int64(available))
                         while true {
-                            let result = try sanitizer.copy(from: input, to: output, range: (size - selected)..<size,
-                                outputLimit: available)
+                            let range = name == "summary.txt" ? 0..<selected : (size - selected)..<size
+                            let result = try sanitizer.copy(from: input, to: output, range: range, outputLimit: available)
                             if !result.exhaustedBudget { return (result.bytes, selected < size) }
                             try output.truncate(atOffset: 0)
                             try output.seek(toOffset: 0)
@@ -491,10 +498,10 @@ public struct DiagnosticBundle: Sendable {
         return Data(data[data.index(after: newline)...])
     }
 
-    private func copyGameLogs(to destination: URL, remainingBytes: Int, remainingFiles: Int, report: inout CopyReport) throws {
+    private func copyGameLogs(to destination: URL, remainingBytes: Int, remainingFiles: Int, report: inout CopyReport) throws -> (bytes: Int, files: Int) {
         var remaining = remainingBytes, filesLeft = remainingFiles
-        guard sessionLogsEnabled, let gameLogRoot, !gameLogCandidates.isEmpty else { return }
-        guard let fs = try optionalRead("game logs", report: &report, body: { try ContainedFileSystem(root: gameLogRoot) }) else { return }
+        guard sessionLogsEnabled, let gameLogRoot, !gameLogCandidates.isEmpty else { return (0, 0) }
+        guard let fs = try optionalRead("game logs", report: &report, body: { try ContainedFileSystem(root: gameLogRoot) }) else { return (0, 0) }
         for game in gameLogCandidates.keys.sorted() {
             guard try optionalRead(game, report: &report, body: { try SafeIdentifier(game) }) != nil else { continue }
             var newest: (path: SafeRelativePath, date: Date)?
@@ -522,6 +529,7 @@ public struct DiagnosticBundle: Sendable {
             remaining -= bounded.count; filesLeft -= 1
             if lines.count > 200 || bounded.count < tail.count { report.truncatedFiles += 1; report.note(name, reason: "last 200 game-log lines") }
         }
+        return (remainingBytes - remaining, remainingFiles - filesLeft)
     }
 
 }

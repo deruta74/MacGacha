@@ -43,18 +43,25 @@ struct RecordingLaunchDetails: Codable, Sendable {
 }
 
 enum RecordingSummary {
+    struct CrashEvidence {
+        let time: Date?
+        let game: Bool
+    }
+
     static let path = try! SafeRelativePath("summary.txt")
 
-    static func write(in fs: ContainedFileSystem, manifest: RecordingManifest) throws {
-        let text = try render(in: fs, manifest: manifest)
+    static func write(in fs: ContainedFileSystem, manifest: RecordingManifest, retainedBytes: (Int) -> Void = { _ in }) throws {
+        let text = try render(in: fs, manifest: manifest, retainedBytes: retainedBytes)
         try fs.writeLaunchAtomically(Data(text.utf8), to: path)
     }
 
     static func render(in fs: ContainedFileSystem, manifest: RecordingManifest,
-        hasLateCrash: Bool = false, allowTimeline: Bool = true, allowWine: Bool = true, additionalOutcomes: [String] = []) throws -> String {
+        crashEvidence: [CrashEvidence]? = nil, allowTimeline: Bool = true, allowWine: Bool = true,
+        additionalOutcomes: [String] = [], retainedBytes: (Int) -> Void = { _ in }) throws -> String {
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         var timeline = Timeline()
-        var wine = Wine()
+        let sanitizer = LogSanitizer(knownDigests: Set([manifest.launch?.digest].compactMap { $0 }))
+        var wine = Wine(executable: GameDefinition.find(manifest.game)?.executableName.lowercased())
         var hud = HUD()
         var failures = additionalOutcomes
         func read(_ path: SafeRelativePath, limit: Int64, includePartial: Bool = true, consume: (String) throws -> Void) throws {
@@ -69,22 +76,23 @@ enum RecordingSummary {
         }
         if allowTimeline { try read(RecordingStore.timeline, limit: 65 << 20) { timeline.consume($0) } }
         if allowWine {
-            var previous: String?
-            var afterCut = false
-            try read(RecordingStore.wine, limit: 384 << 20, includePartial: false) { line in
-                if line.wholeMatch(of: /\[… [0-9]+ bytes (?:left out|dropped by recorder) …\]/) != nil {
-                    previous = nil
-                    afterCut = true
-                } else if afterCut { afterCut = false }
-                else {
-                    if let previous { wine.consume(previous) }
-                    previous = line
+            do {
+                if let size = try fs.size(at: RecordingStore.wine, requiringSingleLink: true) {
+                    guard size <= 384 << 20 else { throw LauncherError.io("Summary input exceeds size limit") }
+                    let input = try fs.openForReading(at: RecordingStore.wine)
+                    defer { try? input.close() }
+                    try sanitizer.records(from: input, size: size, deadline: deadline, retainedBytes: retainedBytes) {
+                        wine.consume($0)
+                    }
                 }
+            } catch {
+                try Task.checkCancellation()
+                failures.append("wine.log: could not summarize")
             }
-            if let previous { wine.consume(previous) }
         }
         try read(RecordingStore.hud, limit: 65 << 20) { hud.consume($0) }
 
+        let crashes = crashEvidence ?? storedCrashes(in: fs, manifest: manifest)
         let launch = manifest.launch
         let hardware = SystemInfo.current(appVersion: launch?.environment?.appVersion ?? "unknown")
         let game = [manifest.game, launch?.build].compactMap { $0 }.joined(separator: " ")
@@ -94,7 +102,7 @@ enum RecordingSummary {
         var rows = [
             "MacGacha recording",
             "Game            \(game)",
-            "Result          \(result(manifest, wine: wine, timeline: timeline, hasLateCrash: hasLateCrash))",
+            "Result          \(result(manifest, wine: wine, timeline: timeline, crashes: crashes))",
             "Duration        \(duration.map(elapsed) ?? "unknown")\(ready)",
             "Profile         \(manifest.profile)\(manifest.reducedForSpace ? " (reduced for free space)" : "")",
             "Wine offset     \(manifest.uptimeOffset) s",
@@ -114,15 +122,22 @@ enum RecordingSummary {
                 rows.append("Memory          \(memory.first)/\(memory.highest)/\(memory.last) MB (first/highest/last)")
             }
         }
-        section("Heat", values: timeline.thermal, rows: &rows)
-        section("Freeze captures", values: timeline.freezes, rows: &rows)
+        rows = rows.map(sanitizer.sanitize)
+        section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
+        section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
+        var observations: [String] = []
+        if !crashes.isEmpty {
+            observations.append("\(crashes.count) matched macOS crash reports (\(crashes.filter(\.game).count) game)")
+        }
+        if let last = wine.lastUnhandled { observations.append("Observed \(last.description) at Wine time \(last.tick)") }
+        section("Crash observations", values: observations, rows: &rows)
         section("First errors", values: wine.firstErrors, rows: &rows)
         section("Last lines", values: wine.lastLines, rows: &rows)
         let frequent = wine.repeats.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map { "\($0.key) \($0.value)" }
         section("Most repeated", values: Array(frequent), rows: &rows)
         let outcomes = manifest.collected ?? [:]
         let collected = ["game.log", "system.log", "crash/"].map { "\($0): \(outcomes[$0] ?? "collection pending")" }
-        section("Collected", values: collected + failures, rows: &rows)
+        section("Collected", values: (collected + failures).map(sanitizer.sanitize), rows: &rows)
         rows.append("Check this archive for private details before you share it.")
         return rows.joined(separator: "\n") + "\n"
     }
@@ -133,14 +148,31 @@ enum RecordingSummary {
         rows.append(contentsOf: values.map { "    " + $0 })
     }
 
+    private static func storedCrashes(in fs: ContainedFileSystem, manifest: RecordingManifest) -> [CrashEvidence] {
+        guard let evidence = try? RecordingCollectors.timelineEvidence(in: fs, manifest: manifest), !evidence.names.isEmpty,
+            let folder = try? fs.pinDirectoryIfPresent(at: RecordingCollectors.crash),
+            let entries = try? folder.contentsOfRootDirectory(maximumEntries: 10) else { return [] }
+        return entries.compactMap { path in
+            guard path.description.wholeMatch(of: /(?:[1-9]|10)\.ips/) != nil,
+                (try? folder.size(at: path, requiringSingleLink: true)) != nil,
+                let data = try? folder.readFile(at: path, maxBytes: 8 << 20),
+                let report = RecordingCrashReport(data),
+                let id = report.identity(in: evidence.identities, names: evidence.names) else { return nil }
+            return CrashEvidence(time: report.exitTime, game: evidence.games.contains(id))
+        }
+    }
+
     private static func result(_ manifest: RecordingManifest, wine: Wine, timeline: Timeline,
-        hasLateCrash: Bool) -> String {
-        if hasLateCrash || manifest.collected?["crash/"]?.hasPrefix("collected ") == true { return "macOS crash report" }
-        if let unhandled = wine.unhandled { return unhandled.description }
-        if let dispatch = wine.dispatch, let end = manifest.estimatedExit ?? manifest.endedAt,
+        crashes: [CrashEvidence]) -> String {
+        if let end = manifest.estimatedExit ?? manifest.endedAt,
             manifest.stopReason == "ended" || manifest.stopReason == "before ready" {
-            let difference = end.timeIntervalSince1970 - (manifest.uptimeOffset + dispatch.tick)
-            if (0...2).contains(difference) { return dispatch.description }
+            if crashes.contains(where: { $0.game && ($0.time.map { abs(end.timeIntervalSince($0)) <= 2 } ?? false) }) {
+                return "macOS crash report"
+            }
+            for exception in [wine.unhandled, wine.dispatch].compactMap({ $0 }) {
+                let difference = end.timeIntervalSince1970 - (manifest.uptimeOffset + exception.tick)
+                if (0...2).contains(difference) { return exception.description }
+            }
         }
         if let stage = timeline.failureStage,
             ["startupFailure", "startup failure", "before ready", "interrupted"].contains(manifest.stopReason ?? ""),
@@ -185,6 +217,9 @@ enum RecordingSummary {
     }
 
     private struct Wine {
+        let executable: String?
+        var gamePIDs: Set<Substring> = []
+        var lastUnhandled: Exception?
         var firstErrors: [String] = []
         var lastLines: [String] = []
         var repeats: [String: UInt64] = [:]
@@ -192,6 +227,8 @@ enum RecordingSummary {
         var dispatch: Exception?
         var slowest = Slowest()
         private var errorKeys = Set<String>()
+
+        init(executable: String?) { self.executable = executable }
 
         mutating func consume(_ line: String) {
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),
@@ -209,10 +246,18 @@ enum RecordingSummary {
                 let message = line.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).last.map(String.init) ?? line
                 if errorKeys.insert(message).inserted { firstErrors.append(line) }
             }
-            guard header.key.hasPrefix("trace:seh:") || header.key.hasPrefix("err:seh:") else { return }
+            let isLoader = header.key.hasPrefix("trace:loaddll:")
+            guard isLoader || header.key.hasPrefix("trace:seh:") || header.key.hasPrefix("err:seh:") else { return }
             let message = line.lowercased()
             let parts = message.split(separator: ":", maxSplits: 3)
             guard parts.count == 4 else { return }
+            if isLoader {
+                if let image = message.firstMatch(of: /\bloaded l?"(?:[^"]*[\\\/])?([a-z0-9_.-]+\.exe)"/) {
+                    if String(image.1) == executable, gamePIDs.count < 256 { gamePIDs.insert(parts[1]) }
+                    else { gamePIDs.remove(parts[1]) }
+                }
+                return
+            }
             let thread = "\(parts[1]):\(parts[2])"
             let handled = message.contains("exceptioncontinueexecution") || message.contains("exception handled")
                 || ((header.key == "trace:seh:call_seh_handlers" || header.key == "trace:seh:call_stack_handlers")
@@ -228,6 +273,11 @@ enum RecordingSummary {
             guard let code else { return }
             let module = line.firstMatch(of: /\bin ([a-zA-Z0-9_.-]{1,96}\.(?:dll|exe|dylib))\b/).map { String($0.1) }
             let evidence = Exception(tick: header.seconds, code: code, module: module, thread: thread)
+            if unhandledMessage { lastUnhandled = evidence }
+            let moduleName = module?.lowercased()
+            let identifiedGame = moduleName != nil && moduleName == executable
+                || (moduleName?.hasSuffix(".exe") != true && gamePIDs.contains(parts[1]))
+            guard identifiedGame else { return }
             if unhandledMessage { unhandled = evidence }
             else { dispatch = code == "c0000005" ? evidence : nil }
         }

@@ -111,17 +111,19 @@ struct RecordingCollectorsTests {
         let root = try ContainedFileSystem(root: temp.url)
         let reports = try root.createExclusiveDirectory(at: SafeRelativePath("reports"))
         let folder = try root.createExclusiveDirectory(at: SafeRelativePath("recording"))
-        func report(_ name: String, _ pid: Int, _ launch: String) throws {
+        func report(_ name: String, _ pid: Int, _ launch: String, process: String = "Game.exe") throws {
             let text = """
                 {"app_name":"Game"}
-                {"pid":\(pid),"procLaunch":"\(launch)"}
+                {"pid":\(pid),"procName":"\(process)","procLaunch":"\(launch)"}
                 """
             try reports.writeLaunchAtomically(Data(text.utf8), to: SafeRelativePath(name))
         }
         let start = try Date.ISO8601FormatStyle().parse("2027-01-15T08:00:00Z")
         let identity = ProcessIdentity(pid: 42, startTime: UInt64(start.timeIntervalSince1970) * 1_000_000)
-        try report("good.ips", 42, "2027-01-15 09:00:01.999 +0100")
-        try report("reused.ips", 42, "2027-01-15 09:00:03.000 +0100")
+        try report("good.ips", 42, "2027-01-15 09:00:00.000 +0100")
+        try report("reused.ips", 42, "2027-01-15 09:00:00.021 +0100"
+        )
+        try report("wrong-name.ips", 42, "2027-01-15 09:00:00.000 +0100", process: "Replacement.exe")
         try report("wrong.ips", 43, "2027-01-15 09:00:00.000 +0100")
         try report("unreadable.ips", 42, "2027-01-15 09:00:00.000 +0100")
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: temp.url.appendingPathComponent("reports/unreadable.ips").path)
@@ -130,7 +132,7 @@ struct RecordingCollectorsTests {
         let oversized = try reports.openForWriting(at: SafeRelativePath("oversized.ips"), truncate: false)
         try oversized.truncate(atOffset: (8 << 20) + 1)
         try oversized.close()
-        let found = try RecordingCollectors.copyCrashReports(from: reports, to: folder, identities: [identity])
+        let found = try RecordingCollectors.copyCrashReports(from: reports, to: folder, identities: [identity], names: [identity: "Game.exe"])
         #expect(found == 1)
         #expect(try folder.contentsOfDirectory(at: SafeRelativePath("crash")).map(\.description) == ["crash/1.ips"])
     }

@@ -19,6 +19,18 @@ public struct LogSanitizer: Sendable {
     private static let url = try! NSRegularExpression(
         pattern: #"(?i)(\b[a-z][a-z0-9+.-]{1,20}:(?://|\\/\\/)[^\s"'<>?#]*?)(?:[?#]|%3f|%23)[^\s"'<>]*"#)
     private static let userInfo = try! NSRegularExpression(pattern: #"(?i)(\b[a-z][a-z0-9+.-]{1,20}://)[^/\s"'<>@]+@"#)
+    private static let target = try! NSRegularExpression(
+        pattern: #"(?i)(?<![a-z0-9:/])(/[^\s"'<>?#]*?)(?:[?#]|%3f|%23)[^\s"'<>]*"#)
+    private static let requestTarget = try! NSRegularExpression(
+        pattern: #"(?i)(\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)[ \t]+[^\s"'<>?#]+?)(?:[?#]|%3f|%23)[^\s"'<>]*"#)
+    private static let volume = try! NSRegularExpression(pattern: #"(?i)/Volumes/[^/\\\r\n"'<>]+"#)
+    private static let endpoint = try! NSRegularExpression(
+        pattern: #"(?i)(\{0\.0\.[01]\.00000000\}\.?\s*)\{?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?"#)
+    private static let guid = try! NSRegularExpression(pattern: #"(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"#)
+    private static let systemProcess = try! NSRegularExpression(pattern: #"(?i)\b(?:coreaudiod|thermalmonitord)\b"#)
+    private static let quoted = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*+(?:"|$)|(?<![a-zA-Z])'(?:\\.|[^'\\])*+(?:'|$)"#)
+    private static let nslog = try! NSRegularExpression(
+        pattern: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:[0-9]{3})?(?:[+-][0-9:]{4,5}|Z)? "#)
     private static let home = try! NSRegularExpression(pattern: #"(?i)(?:/|\\+/)(?:Users|home)(?:/|\\+/)[^/\\\r\n"'<>]+"#)
     private static let windowsHome = try! NSRegularExpression(pattern: #"(?i)(?:[a-z]:)?\\+Users\\+[^\\/\r\n"'<>]+"#)
     private static let ipv4 = try! NSRegularExpression(pattern: #"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])"#)
@@ -36,14 +48,25 @@ public struct LogSanitizer: Sendable {
     /// Redacts one complete text line. The streaming interface additionally
     /// protects cut boundaries and multiline values.
     public func sanitize(_ line: String) -> String {
+        if line.utf8.withContiguousStorageIfAvailable({ Self.safeWine(UnsafeRawBufferPointer($0)) }) == true { return line }
+        return sanitizeSlow(line)
+    }
+
+    package func sanitizeSlow(_ line: String) -> String {
         guard line.utf8.count <= Self.lineLimit else { return "[omitted line of \(line.utf8.count) bytes]" }
-        var text = line
-        if text.contains("://") || text.contains(#":\/\/"#) {
-            text = Self.replace(Self.url, in: text, with: "$1")
-            text = Self.replace(Self.userInfo, in: text, with: "$1")
+        let header = Self.wineHeader(line) ?? line.startIndex
+        let prefix = line[..<header]
+        var text = Self.stripURLSecrets(String(line[header...]))
+        if text.contains("%") { text = Self.stripURLSecrets(Self.decodePercent(text)) }
+        if text.contains("/") {
+            if text.localizedCaseInsensitiveContains("/Volumes/") { text = Self.replace(Self.volume, in: text, with: "/Volumes/<volume>") }
+            text = Self.replace(Self.home, in: text, with: "~")
         }
-        if text.contains("/") { text = Self.replace(Self.home, in: text, with: "~") }
         if text.contains("\\") { text = Self.replace(Self.windowsHome, in: text, with: "~") }
+        if text.contains("{0.0.") { text = Self.replace(Self.endpoint, in: text, with: "$1<redacted>") }
+        if Self.matches(Self.systemProcess, text), text.contains("\"") || text.contains("'") {
+            text = Self.replace(Self.quoted, in: text, with: "<redacted>")
+        }
         if text.utf8.contains(where: { byte in
             switch byte {
             case 34, 39, 58, 61, 64, 92: true
@@ -52,7 +75,7 @@ public struct LogSanitizer: Sendable {
         }) || text.contains("eyJ") || text.contains("v2_") {
             text = Redactor.redactLog(text)
         }
-        if text.contains("://") { text = Self.replace(Self.url, in: text, with: "$1") }
+        if text.contains("?") || text.contains("#") { text = Self.stripURLSecrets(text) }
         if text.contains(":") {
             text = Self.transform(Self.ipv6, in: text) { value in
                 let address = value.split(separator: "%", maxSplits: 1).first.map(String.init) ?? value
@@ -72,8 +95,177 @@ public struct LogSanitizer: Sendable {
                 return octets.count == 4 && octets.first != 127 ? "<redacted>" : nil
             }
         }
-        guard text.utf8.count >= 24 else { return text }
-        return Self.transform(Self.opaque, in: text) { digests.contains($0.lowercased()) ? nil : "<redacted>" }
+        guard text.utf8.count >= 24 else { return prefix + text }
+        let cleaned = Self.transform(Self.opaque, in: text, contextual: { value, range in
+            if digests.contains(value.lowercased()) || Self.isWord(value.utf8)
+                || (value.hasPrefix("D3D12_") && Self.isWord(value.utf8.dropFirst(6))) { return nil }
+            if range.lowerBound > text.startIndex, range.upperBound < text.endIndex,
+                text[text.index(before: range.lowerBound)] == "{", text[range.upperBound] == "}",
+                Self.matches(Self.guid, value) { return nil }
+            return "<redacted>"
+        })
+        return prefix + cleaned
+    }
+
+    private static func stripURLSecrets(_ input: String) -> String {
+        var text = input
+        if text.contains("://") || text.contains(#":\/\/"#) {
+            text = replace(url, in: text, with: "$1")
+            text = replace(userInfo, in: text, with: "$1")
+        }
+        if text.contains("?") || text.contains("#") || text.contains("%") {
+            text = replace(requestTarget, in: text, with: "$1")
+            if text.contains("/") { text = replace(target, in: text, with: "$1") }
+        }
+        return text
+    }
+
+    private static func decodePercent(_ original: String) -> String {
+        var bytes = Array(original.utf8)
+        for _ in 0..<4 {
+            var decoded: [UInt8] = []
+            var index = 0
+            while index < bytes.count {
+                if bytes[index] == 37, index + 2 < bytes.count,
+                    let high = hex(bytes[index + 1]), let low = hex(bytes[index + 2]) {
+                    // Normalize encoded content without opening a new quoted
+                    // field or injecting a line break into a structured log.
+                    switch high << 4 | low {
+                    case 0, 10, 13, 34, 39: decoded.append(95)
+                    case 92: decoded.append(contentsOf: [92, 92])
+                    case let value: decoded.append(value)
+                    }
+                    index += 3
+                } else {
+                    decoded.append(bytes[index])
+                    index += 1
+                }
+            }
+            if decoded.count == bytes.count { return String(decoding: decoded, as: UTF8.self) }
+            bytes = decoded
+        }
+        return "<redacted>"
+    }
+
+    private static func hex(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 55
+        case 97...102: byte - 87
+        default: nil
+        }
+    }
+
+    private static func isWord(_ bytes: some Collection<UInt8>) -> Bool {
+        var separator = false
+        var lower = false
+        var camel = false
+        var letters = 0
+        for byte in bytes {
+            switch byte {
+            case 65...90:
+                camel = camel || lower
+                lower = false
+                letters += 1
+            case 97...122:
+                lower = true
+                letters += 1
+            case 95:
+                if letters > 0 { separator = true }
+                letters = 0
+                lower = false
+            default: return false
+            }
+        }
+        return letters > 0 && (separator || camel)
+    }
+
+    private static func wineHeader(_ line: String) -> String.Index? {
+        guard let offset = line.utf8.withContiguousStorageIfAvailable({ wineHeader(UnsafeRawBufferPointer($0)) }) ?? nil else { return nil }
+        return line.utf8.index(line.utf8.startIndex, offsetBy: offset)
+    }
+
+    private static func wineHeader(_ bytes: UnsafeRawBufferPointer) -> Int? {
+        var i = 0
+        while i < bytes.count, i < 4, bytes[i] == 32 { i += 1 }
+        let timeStart = i
+        while i < bytes.count, i - timeStart < 13, (48...57).contains(bytes[i]) { i += 1 }
+        guard i > timeStart, i + 4 < bytes.count, bytes[i] == 46,
+            (48...57).contains(bytes[i + 1]), (48...57).contains(bytes[i + 2]), (48...57).contains(bytes[i + 3]),
+            bytes[i + 4] == 58 else { return nil }
+        i += 5
+        for _ in 0..<2 {
+            let start = i
+            while i < bytes.count, i - start < 8, hex(bytes[i]) != nil { i += 1 }
+            guard i > start, i < bytes.count, bytes[i] == 58 else { return nil }
+            i += 1
+        }
+        let level = i
+        while i < bytes.count, i - level < 5, (97...122).contains(bytes[i]) { i += 1 }
+        guard i < bytes.count, bytes[i] == 58,
+            ["trace", "warn", "err", "fixme"].contains(where: { bytes[level..<i].elementsEqual($0.utf8) }) else { return nil }
+        i += 1
+        let channel = i
+        while i < bytes.count, i - channel < 128, identifier(bytes[i]) { i += 1 }
+        guard i > channel, i < bytes.count, bytes[i] == 58 else { return nil }
+        i += 1
+        let function = i
+        while i < bytes.count, i - function < 256, identifier(bytes[i]) || [36, 45, 46, 58, 63, 64].contains(bytes[i]) { i += 1 }
+        guard i > function, i == bytes.count || bytes[i] == 32 || bytes[i] == 9 else { return nil }
+        return i
+    }
+
+    private static func identifier(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 48...57, 65...90, 95, 97...122: true
+        default: false
+        }
+    }
+
+    // Reject punctuation that opens an address, quoted string, assignment or
+    // path. Check the remaining words for opaque and structured token shapes.
+    private static func safeWine(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard bytes.count <= lineLimit, let header = wineHeader(bytes) else { return false }
+        var run = header
+        var dots = 0
+        var i = header
+        while i < bytes.count {
+            let byte = bytes[i]
+            if byte == 61 {
+                guard ["code", "flags", "hr", "pid", "tid", "size", "frames"]
+                    .contains(where: { bytes[run..<i].elementsEqual($0.utf8) }) else { return false }
+                var end = i + 1
+                if end + 1 < bytes.count, bytes[end] == 48, bytes[end + 1] == 120 { end += 2 }
+                let number = end
+                while end < bytes.count, hex(bytes[end]) != nil { end += 1 }
+                guard end > number, end - i < 24,
+                    end == bytes.count || bytes[end] == 32 || bytes[end] == 44 || bytes[end] == 41 else { return false }
+                i = end
+                run = end
+                dots = 0
+                continue
+            }
+            if identifier(byte) || byte == 45 || byte == 43 {
+                if byte == 101, i + 2 < bytes.count, bytes[i + 1] == 121, bytes[i + 2] == 74 { return false }
+                if byte == 118, i + 2 < bytes.count, bytes[i + 1] == 50, bytes[i + 2] == 95 { return false }
+            } else {
+                if i - run >= 24, !isWord(bytes[run..<i]) { return false }
+                run = i + 1
+                switch byte {
+                case 46:
+                    dots += 1
+                    if dots >= 3 { return false }
+                case 9, 32, 40, 41, 42, 44, 59, 91, 93: dots = 0
+                default: return false
+                }
+            }
+            i += 1
+        }
+        return i - run < 24 || isWord(bytes[run..<i])
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     public struct CopyResult: Sendable {
@@ -90,6 +282,21 @@ public struct LogSanitizer: Sendable {
     /// partial line and an unterminated last line is discarded at every cut.
     public func copy(from input: FileHandle, to output: FileHandle, range: Range<Int64>, outputLimit: Int,
         dropFirst: Bool = false, includeFinalLine: Bool = false) throws -> CopyResult {
+        try process(from: input, to: output, range: range, outputLimit: outputLimit,
+            dropFirst: dropFirst, includeFinalLine: includeFinalLine)
+    }
+
+    package func records(from input: FileHandle, size: Int64, deadline: ContinuousClock.Instant,
+        retainedBytes: (Int) -> Void = { _ in }, consume: (String) throws -> Void) throws {
+        try withoutActuallyEscaping(retainedBytes) { observer in
+            _ = try process(from: input, to: nil, range: 0..<size, outputLimit: .max, deadline: deadline,
+                retainedBytes: observer, consume: consume)
+        }
+    }
+
+    private func process(from input: FileHandle, to output: FileHandle?, range: Range<Int64>, outputLimit: Int,
+        dropFirst: Bool = false, includeFinalLine: Bool = false, deadline: ContinuousClock.Instant? = nil,
+        retainedBytes: ((Int) -> Void)? = nil, consume: (String) throws -> Void = { _ in }) throws -> CopyResult {
         guard range.lowerBound >= 0, outputLimit >= 0 else { throw LauncherError.io("Invalid log selection") }
         var partial = dropFirst
         if range.lowerBound > 0, !partial {
@@ -98,11 +305,12 @@ public struct LogSanitizer: Sendable {
         }
         try input.seek(toOffset: UInt64(range.lowerBound))
         var remaining = range.upperBound - range.lowerBound
-        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: partial)
+        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: partial, seekingRecord: range.lowerBound > 0 || dropFirst)
         var line = Data()
         var lineBytes = 0
         while remaining > 0, !stream.exhausted {
             try Task.checkCancellation()
+            if let deadline, ContinuousClock.now >= deadline { throw LauncherError.io("Recording text scan timed out") }
             guard let chunk = try input.read(upToCount: Int(min(64 << 10, remaining))), !chunk.isEmpty else {
                 throw LauncherError.io("Log changed during sanitization")
             }
@@ -112,8 +320,10 @@ public struct LogSanitizer: Sendable {
                 let end = chunk[start...].firstIndex(of: 10) ?? chunk.endIndex
                 lineBytes += end - start
                 if lineBytes <= Self.lineLimit { line.append(chunk[start..<end]) }
+                if let retainedBytes { retainedBytes(line.count + chunk.count + stream.retainedBytes) }
                 guard end < chunk.endIndex else { break }
                 try stream.accept(line, length: lineBytes)
+                if output == nil { try stream.deliver(consume) }
                 lineBytes = 0
                 line.removeAll(keepingCapacity: true)
                 start = end + 1
@@ -121,30 +331,16 @@ public struct LogSanitizer: Sendable {
         }
         if includeFinalLine, lineBytes > 0, !stream.exhausted { try stream.accept(line, length: lineBytes) }
         try stream.flush()
-        return CopyResult(bytes: stream.written, exhaustedBudget: stream.exhausted)
-    }
-
-    /// Crash reports are already read into bounded memory for identity checks.
-    /// Sanitize them directly so temporary storage never contains a raw copy.
-    package func copy(report data: Data, to output: FileHandle, outputLimit: Int) throws -> CopyResult {
-        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: false)
-        var start = data.startIndex
-        while start < data.endIndex, !stream.exhausted {
-            try Task.checkCancellation()
-            let end = data[start...].firstIndex(of: 10) ?? data.endIndex
-            let line = data[start..<end]
-            try stream.accept(line, length: line.count)
-            start = end + 1
-        }
-        try stream.flush()
+        if output == nil { try stream.deliver(consume) }
         return CopyResult(bytes: stream.written, exhaustedBudget: stream.exhausted)
     }
 
     private struct Stream {
         let sanitizer: LogSanitizer
-        let output: FileHandle
+        let output: FileHandle?
         let limit: Int
         var skipFirst: Bool
+        var seekingRecord: Bool
         var written = 0
         var exhausted = false
         private var pending: String?
@@ -153,12 +349,20 @@ public struct LogSanitizer: Sendable {
         private var compositeDepth = 0
         private var quotedContinuation = false
         private var outputBuffer = Data()
+        private var records: [String] = []
+        var retainedBytes: Int { (pending?.utf8.count ?? 0) + outputBuffer.count + records.reduce(0) { $0 + $1.utf8.count } }
 
-        init(sanitizer: LogSanitizer, output: FileHandle, limit: Int, skipFirst: Bool) {
+        mutating func deliver(_ consume: (String) throws -> Void) throws {
+            for record in records { try consume(record) }
+            records.removeAll(keepingCapacity: true)
+        }
+
+        init(sanitizer: LogSanitizer, output: FileHandle?, limit: Int, skipFirst: Bool, seekingRecord: Bool = false) {
             self.sanitizer = sanitizer
             self.output = output
             self.limit = limit
             self.skipFirst = skipFirst
+            self.seekingRecord = seekingRecord
         }
 
         mutating func accept(_ data: Data, length: Int) throws {
@@ -174,11 +378,23 @@ public struct LogSanitizer: Sendable {
             if raw.hasPrefix("[… "), Self.matches(LogSanitizer.gap, raw) {
                 pending = nil
                 try emit(raw)
-                skipFirst = true
+                seekingRecord = true
                 continued = false
                 mayFold = false
                 compositeDepth = 0
                 quotedContinuation = false
+                return
+            }
+            if seekingRecord {
+                guard Self.independentRecord(raw) else { return }
+                seekingRecord = false
+            }
+            // A complete Wine header cannot be part of the preceding opaque word.
+            let fast = raw.utf8.withContiguousStorageIfAvailable({ LogSanitizer.safeWine(UnsafeRawBufferPointer($0)) }) == true
+            if fast, !continued, !quotedContinuation, compositeDepth <= 0 {
+                if let pending { try emit(pending) }
+                pending = raw
+                mayFold = false
                 return
             }
             let next = try emitPending(before: raw)
@@ -231,6 +447,25 @@ public struct LogSanitizer: Sendable {
             return next
         }
 
+        private static func independentRecord(_ line: String) -> Bool {
+            if let header = LogSanitizer.wineHeader(line) {
+                return hasBody(line[header...].dropFirst())
+            }
+            for format in [LogSanitizer.receipt, LogSanitizer.nslog] {
+                if let match = format.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                    let range = Range(match.range, in: line) {
+                    let body = line[range.upperBound...]
+                    return hasBody(body) && !Self.matches(LogSanitizer.bareValue, String(body))
+                }
+            }
+            return false
+        }
+
+        private static func hasBody(_ text: Substring) -> Bool {
+            guard let first = text.first else { return false }
+            return !first.isWhitespace && first != "\\" && first != "\"" && first != "'"
+        }
+
         private static func receiptBody(_ line: String) -> Substring {
             guard line.hasPrefix("~"), let match = LogSanitizer.receipt.firstMatch(in: line,
                 range: NSRange(line.startIndex..., in: line)), let range = Range(match.range, in: line) else { return line[...] }
@@ -245,15 +480,16 @@ public struct LogSanitizer: Sendable {
         mutating func flush() throws {
             if let pending, !exhausted { try emit(pending) }
             pending = nil
-            if !outputBuffer.isEmpty { try output.write(contentsOf: outputBuffer) }
+            if let output, !outputBuffer.isEmpty { try output.write(contentsOf: outputBuffer) }
         }
 
         private mutating func emit(_ line: String) throws {
             let count = line.utf8.count + 1
             guard count <= limit - written else { exhausted = true; return }
+            written += count
+            guard let output else { records.append(line); return }
             outputBuffer.append(contentsOf: line.utf8)
             outputBuffer.append(10)
-            written += count
             if outputBuffer.count >= 64 << 10 {
                 try output.write(contentsOf: outputBuffer)
                 outputBuffer.removeAll(keepingCapacity: true)
@@ -279,12 +515,17 @@ public struct LogSanitizer: Sendable {
     }
 
     private static func transform(_ regex: NSRegularExpression, in text: String, replacement: (String) -> String?) -> String {
+        transform(regex, in: text, contextual: { value, _ in replacement(value) })
+    }
+
+    private static func transform(_ regex: NSRegularExpression, in text: String,
+        contextual replacement: (String, Range<String.Index>) -> String?) -> String {
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         guard !matches.isEmpty else { return text }
         var output = ""
         var cursor = text.startIndex
         for match in matches {
-            guard let range = Range(match.range, in: text), let value = replacement(String(text[range])) else { continue }
+            guard let range = Range(match.range, in: text), let value = replacement(String(text[range]), range) else { continue }
             output += text[cursor..<range.lowerBound]
             output += value
             cursor = range.upperBound

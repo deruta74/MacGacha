@@ -3,10 +3,25 @@
 import Foundation
 import LauncherCore
 import Synchronization
+import TestSupport
 import Testing
 @testable import Launch
 
 struct RecordingEventsTests {
+    @MainActor @Test func hardwareObserverIsOffMainWhileRefreshIsBlocked() async throws {
+        let started = TestEvent(), release = TestEvent()
+        let task = SystemRecordingEvents.startHardwareObserver {
+            #expect(pthread_main_np() == 0)
+            started.signal()
+            try? await release.wait()
+        }
+        defer { release.signal(); task.cancel() }
+        try await started.wait()
+        #expect(pthread_main_np() != 0)
+        release.signal()
+        await task.value
+    }
+
     @Test func recordsInitialStateAndChangesOnce() {
         let lines = Mutex<[String]>([])
         let events = RecordingEvents(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { line in lines.withLock { $0.append(line) } }

@@ -75,6 +75,9 @@ struct FreezeCapture: Sendable {
         isAlive: @escaping @Sendable (ProcessIdentity) -> Bool, isRecording: @escaping @Sendable () -> Bool) async -> Bool {
         do {
             return try await BlockingIO.run {
+                // sample takes a numeric PID. Reuse between this check and
+                // attachment remains possible. The final check discards output
+                // if the kernel start identity changed during that window.
                 guard isRecording(), isAlive(identity) else { return false }
                 // Route sample's report through the capped process pipe. No
                 // report path is published until the second identity check.

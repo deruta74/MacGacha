@@ -3,6 +3,7 @@
 import AppKit
 import CoreAudio
 import CoreGraphics
+import Dispatch
 import IOKit.ps
 import LauncherCore
 import Synchronization
@@ -74,6 +75,21 @@ final class RecordingEvents: Sendable {
         }
     }
 
+    /// WINEPREFIX is a discovery hint. Only a recorded generation or an
+    /// executable contained by one of the session's roots is eligible.
+    static func eligible(_ processes: [InspectedProcess], session: LaunchSession, runtimes: URL) -> [InspectedProcess] {
+        guard !processes.isEmpty else { return [] }
+        let owned = Set(session.processes)
+        let roots = [runtimes, session.installRoot].map { $0.resolvingSymlinksInPath().standardizedFileURL.pathComponents }
+        return processes.filter { process in
+            if owned.contains(process.identity) { return true }
+            guard process.executablePath.hasPrefix("/"), !process.executablePath.utf8.contains(0) else { return false }
+            let components = URL(fileURLWithPath: process.executablePath)
+                .resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            return roots.contains { components.count > $0.count && components.starts(with: $0) }
+        }
+    }
+
     /// Only pass the watcher's prefix and identity verified process set.
     func observe(_ processes: [InspectedProcess], games: Set<ProcessIdentity>, at date: Date? = nil) {
         let seenAt = date ?? now()
@@ -100,10 +116,17 @@ final class RecordingEvents: Sendable {
 }
 
 enum SystemRecordingEvents {
-    private enum Signal: Sendable { case refresh, asleep, awake }
+    private enum Signal: Sendable { case refresh, asleep, awake, focus }
+
+    private static let hardwareQueue = DispatchQueue(label: "MacGacha.recording.hardware", qos: .utility)
+
+    static func startHardwareObserver(_ observe: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        Task.detached(executorPreference: hardwareQueue, priority: .utility) { await observe() }
+    }
 
     @MainActor static func observe(_ emit: @escaping @Sendable (RecordingEvent) -> Void) async {
         let (signals, continuation) = AsyncStream.makeStream(of: Signal.self, bufferingPolicy: .bufferingNewest(64))
+        let (hardwareUpdates, requestHardware) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         let workspace = NSWorkspace.shared
         let workspaceCenter = workspace.notificationCenter
         let center = NotificationCenter.default
@@ -111,14 +134,38 @@ enum SystemRecordingEvents {
             (center, ProcessInfo.thermalStateDidChangeNotification, .refresh),
             (center, .NSProcessInfoPowerStateDidChange, .refresh),
             (center, NSApplication.didChangeScreenParametersNotification, .refresh),
-            (workspaceCenter, NSWorkspace.didActivateApplicationNotification, .refresh),
+            (workspaceCenter, NSWorkspace.didActivateApplicationNotification, .focus),
             (workspaceCenter, NSWorkspace.screensDidSleepNotification, .asleep),
             (workspaceCenter, NSWorkspace.screensDidWakeNotification, .awake),
         ]
         let observers = registrations.map { center, name, signal in
             (center, center.addObserver(forName: name, object: nil, queue: nil) { _ in continuation.yield(signal) })
         }
-        let refresh: @Sendable () -> Void = { continuation.yield(.refresh) }
+        let hardware = startHardwareObserver {
+            await observeHardware(hardwareUpdates, request: requestHardware, emit: emit)
+        }
+        defer {
+            for (center, observer) in observers { center.removeObserver(observer) }
+            requestHardware.finish()
+            hardware.cancel()
+        }
+
+        emit(.frontmost(workspace.frontmostApplication?.processIdentifier))
+        requestHardware.yield(())
+        for await signal in signals {
+            guard !Task.isCancelled else { break }
+            switch signal {
+            case .asleep: emit(.displayAsleep(true))
+            case .awake: emit(.displayAsleep(false))
+            case .refresh: requestHardware.yield(())
+            case .focus: emit(.frontmost(workspace.frontmostApplication?.processIdentifier))
+            }
+        }
+    }
+
+    private static func observeHardware(_ updates: AsyncStream<Void>, request: AsyncStream<Void>.Continuation,
+        emit: @escaping @Sendable (RecordingEvent) -> Void) async {
+        let refresh: @Sendable () -> Void = { request.yield(()) }
         let powerCallback = Unmanaged.passRetained(PowerCallback(refresh))
         let powerSource = IOPSNotificationCreateRunLoopSource({ context in
             if let context { Unmanaged<PowerCallback>.fromOpaque(context).takeUnretainedValue().refresh() }
@@ -129,27 +176,20 @@ enum SystemRecordingEvents {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var defaultOutput = address(kAudioHardwarePropertyDefaultOutputDevice)
         var streamConfig = address(kAudioDevicePropertyStreamConfiguration, scope: kAudioDevicePropertyScopeOutput)
-        AudioObjectAddPropertyListenerBlock(system, &defaultOutput, .main, audioBlock)
+        AudioObjectAddPropertyListenerBlock(system, &defaultOutput, hardwareQueue, audioBlock)
         var observedDevice = AudioObjectID(kAudioObjectUnknown)
         defer {
-            AudioObjectRemovePropertyListenerBlock(system, &defaultOutput, .main, audioBlock)
+            AudioObjectRemovePropertyListenerBlock(system, &defaultOutput, hardwareQueue, audioBlock)
             if observedDevice != kAudioObjectUnknown {
-                AudioObjectRemovePropertyListenerBlock(observedDevice, &streamConfig, .main, audioBlock)
+                AudioObjectRemovePropertyListenerBlock(observedDevice, &streamConfig, hardwareQueue, audioBlock)
             }
             if let powerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes) }
             powerCallback.release()
-            for (center, observer) in observers { center.removeObserver(observer) }
         }
 
         emit(.displayAsleep(CGDisplayIsAsleep(CGMainDisplayID()) != 0))
-        continuation.yield(.refresh)
-        for await signal in signals {
+        for await _ in updates {
             guard !Task.isCancelled else { break }
-            switch signal {
-            case .asleep: emit(.displayAsleep(true))
-            case .awake: emit(.displayAsleep(false))
-            case .refresh: break
-            }
             let thermal = switch ProcessInfo.processInfo.thermalState {
             case .nominal: "nominal"
             case .fair: "fair"
@@ -175,15 +215,14 @@ enum SystemRecordingEvents {
             let device = audioValue(system, &defaultOutput) ?? kAudioObjectUnknown
             if device != observedDevice {
                 if observedDevice != kAudioObjectUnknown {
-                    AudioObjectRemovePropertyListenerBlock(observedDevice, &streamConfig, .main, audioBlock)
+                    AudioObjectRemovePropertyListenerBlock(observedDevice, &streamConfig, hardwareQueue, audioBlock)
                 }
                 observedDevice = device
                 if device != kAudioObjectUnknown {
-                    AudioObjectAddPropertyListenerBlock(device, &streamConfig, .main, audioBlock)
+                    AudioObjectAddPropertyListenerBlock(device, &streamConfig, hardwareQueue, audioBlock)
                 }
             }
             emit(.audio(audioDescription(device, streamConfig: &streamConfig)))
-            emit(.frontmost(workspace.frontmostApplication?.processIdentifier))
         }
     }
 

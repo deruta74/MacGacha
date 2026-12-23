@@ -35,6 +35,108 @@ struct LogSanitizerTests {
         }
     }
 
+    @Test func recordingPrivacyPreservesWineVocabulary() {
+        let sanitizer = LogSanitizer()
+        let names = ["client_GetCurrentPadding", "NtQueryInformationProcess", "EnumProcessModulesEx",
+            "SAORS_BeginUpdatingAudioObjects", "EXCEPTION_WINE_CXX_EXCEPTION",
+            "D3D12_SHADER_CACHE_SUPPORT_AUTOMATIC_DISK_CACHE", "UnitySubsystemManifest.json"]
+        for given in names {
+            let line = "109.900:0010:0012:trace:seh:dispatch_exception code=e06d7363 (\(given))"
+            #expect(sanitizer.sanitize(line).contains(given))
+            #expect(sanitizer.sanitize("token=\(given)") == "token=<redacted>")
+        }
+        let key = "{a45c254e-df1c-4efd-8020-67d146a850e0}"
+        let endpoint = "{f5d89104-03b8-4a7e-86e1-4113b77a4060}"
+        let output = sanitizer.sanitize("109.900:0010:0012:trace:mmdevapi:read key \(key),14 endpoint {0.0.0.00000000}.\(endpoint)")
+        #expect(output.contains(key))
+        #expect(output.contains("{0.0.0.00000000}"))
+        #expect(!output.contains(endpoint))
+        let function = "abcdef1234567890abcdef1234567890"
+        #expect(sanitizer.sanitize("109.900:0010:0012:trace:seh:\(function) ()").contains(function))
+        let corpus = [
+            #"109.900:0010:0012:trace:wininet:HttpSendRequestW L"GET /oauth/callback?code=R4x9Qe.7pZ HTTP/1.1""#,
+            "GET /cb%3fother%3dencoded-plain%23private-fragment HTTP/1.1",
+            "POST callback?anything=relative-token#relative-fragment HTTP/1.1",
+            "Login failed for alice%40example.test",
+            #"{"device%5fid":"prefix%22hidden-quote-tail"}"#,
+            "Path: /Volumes/Alice%20SSD/Games/Game.exe",
+            #"coreaudiod: Default output changed "Alice's AirPods Pro""#,
+            #"thermalmonitord: State changed "Alice's private label""#,
+        ]
+        let result = corpus.map(sanitizer.sanitize).joined(separator: "\n")
+        for secret in ["R4x9Qe", "encoded-plain", "private-fragment", "relative-token", "relative-fragment", "alice%40", "alice@", "Alice", "private label", "hidden-quote-tail"] {
+            #expect(!result.contains(secret))
+        }
+        #expect(result.contains("/oauth/callback HTTP"))
+        #expect(result.contains("/Volumes/<volume>/Games/Game.exe"))
+    }
+
+    @Test func selectedTailWaitsForAnIndependentRecord() throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let prefix = "Authorization: Bearer\n"
+        let tail = "  first-fragment\n~2026-12-23T17:58:34.057+01:00   second-fragment\n~2026-12-23T17:58:34.058+01:00 bare-fragment\nthird-fragment\n109.900:0010:0012:trace:seh:keep ()\n"
+        let inputPath = try SafeRelativePath("input"), outputPath = try SafeRelativePath("output")
+        try fs.writeLaunchAtomically(Data((prefix + tail).utf8), to: inputPath)
+        let input = try fs.openForReading(at: inputPath)
+        let output = try fs.openForWriting(at: outputPath, truncate: true)
+        _ = try LogSanitizer().copy(from: input, to: output,
+            range: Int64(prefix.utf8.count)..<Int64(prefix.utf8.count + tail.utf8.count), outputLimit: 1024)
+        try output.close()
+        let result = String(decoding: try fs.readFile(at: outputPath, maxBytes: 1024), as: UTF8.self)
+        #expect(result == "109.900:0010:0012:trace:seh:keep ()\n")
+    }
+
+    @Test func fastPathMatchesFullSanitization() {
+        let sanitizer = LogSanitizer()
+        let messages = [
+            "client_GetCurrentPadding (0x0000000112345000, 480)",
+            "NtQueryInformationProcess (0x0000000123456789, 0x00000000)",
+            "active module UnitySubsystemManifest.json",
+            "code=e06d7363 (EXCEPTION_WINE_CXX_EXCEPTION)", "flags=0x01 status=0",
+            "code=192.0.2.4", "code=deadbeefdeadbeefdeadbeef", "uid=1504875130", "emitted qwertyuiopasdfghjklzxcvbnm987654",
+            "peer 192.0.2.4.", "peer ::ffff:192.0.2.4", "contact alice%40example.test",
+            "token: EXCEPTION_WINE_CXX_EXCEPTION", "JWT eyJsecret.fragment.signature",
+            "access v2_abcdefghijklm12345", "path /Volumes/Private/Games/game.exe"
+        ]
+        for index in 0..<3000 {
+            let line = "\(100 + index).001:0010:0012:trace:seh:dispatch_exception " + messages[index % messages.count]
+            #expect(sanitizer.sanitize(line) == sanitizer.sanitizeSlow(line))
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SANITIZER_BENCHMARK"] == "1"))
+    func syntheticWineTraceThroughput() throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let path = try SafeRelativePath("input"), archive = try SafeRelativePath("output")
+        let sample = """
+            109.001:0010:0012:trace:mmdevapi:client_GetCurrentPadding (0x0000000112345000, 480)
+            109.002:0010:0012:trace:seh:dispatch_exception code=e06d7363 (EXCEPTION_WINE_CXX_EXCEPTION)
+            109.003:0010:0012:trace:ntdll:NtQueryInformationProcess (0x0000000123456789, 0x00000000)
+            109.004:0010:0012:trace:module:EnumProcessModulesEx (0x0000000123456789, 32)
+            109.005:0010:0012:trace:mmdevapi:SAORS_BeginUpdatingAudioObjects (0x0000000123456789)
+
+            """
+        let block = Data(String(repeating: sample, count: 2048).utf8)
+        let file = try fs.openForWriting(at: path, truncate: true)
+        let copies = 40
+        for _ in 0..<copies { try file.write(contentsOf: block) }
+        try file.close()
+        let input = try fs.openForReading(at: path)
+        let output = try fs.openForWriting(at: archive, truncate: true)
+        defer { try? input.close(); try? output.close() }
+        let size = copies * block.count
+        let start = ContinuousClock.now
+        let result = try LogSanitizer().copy(from: input, to: output, range: 0..<Int64(size), outputLimit: size)
+        let elapsed = start.duration(to: .now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        let speed = Double(size) / 1e6 / seconds
+        print("Wine sanitizer: \(size) bytes in \(seconds) s (\(speed) MB/s)")
+        #expect(result.bytes == size)
+        #expect(speed >= 20)
+    }
+
     @Test func drainsFragmentedLinesAndDropsBothSidesOfCuts() throws {
         let temp = try TempDir()
         let fs = try ContainedFileSystem(root: temp.url)
@@ -45,7 +147,7 @@ struct LogSanitizerTests {
                 folded-value
             [… 431 bytes left out …]
             tail-secret-fragment
-            stable
+            ~2026-12-23T17:58:34.056+01:00 stable
             ~2026-12-23T17:58:34.057+01:00 Authorization: Bearer fragmentA
             ~2026-12-23T17:58:34.058+01:00 fragmentB
             raw-secret aBcDeFgHiJkLm

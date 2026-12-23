@@ -80,6 +80,12 @@ struct FreezeCaptureTests {
 
     @Test func reattachmentRejectsConcurrentCaptureWithoutDelayingRestore() async throws {
         let f = try await ManagerFixture.make()
+        let foreign = InspectedProcess(identity: ProcessIdentity(pid: 7319, startTime: 1),
+            executablePath: "/usr/bin/zsh", arguments: [])
+        f.inspector.update {
+            $0.processes.append(foreign)
+            $0.alive.insert(foreign.identity)
+        }
         let paths = f.paths
         let name = try await BlockingIO.run { try makeRecorder(paths.root, game: f.game.id).name }
         var snapshot = try await f.saveSnapshot(state: .running, processes: [f.gameProcess.identity])
@@ -106,6 +112,7 @@ struct FreezeCaptureTests {
         try await f.assertOriginalRestored()
         release.signal()
         #expect(try await capture.value.processes == 0)
+        #expect(runner.invocations.map { $0.arguments.first } == [String(f.gameProcess.identity.pid)])
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LIVE_FREEZE_TEST"] == "1"))

@@ -13,31 +13,45 @@ package struct RecordingCollectors: Sendable {
     let paths: AppPaths
     let runner: any ProcessRunner
     let crashRoot: URL?
+    let disk: any DiskSpaceProbe
     let timeoutWait: @Sendable (Duration) async throws -> Void
 
     static let gameLog = try! SafeRelativePath("game.log")
     static let systemLog = try! SafeRelativePath("system.log")
     static let crash = try! SafeRelativePath("crash")
     static let systemLimit = 32 << 20
+    static let minimumFreeBytes: Int64 = 2 << 30
+    static let summaryReservation: Int64 = 1 << 20
+    private static let receiptLimits: [String: Int64] = ["game.log": 32 << 20, "system.log": 32 << 20, "crash/": 80 << 20]
+
+    static func reservation(for manifest: RecordingManifest) -> Int64 {
+        receiptLimits.reduce(0) { total, entry in
+            manifest.collected?[entry.key] == nil ? total + entry.value : total
+        }
+    }
     private static let maxIdentities = 256
 
-    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?,
+    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, disk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
         timeoutWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.paths = paths
         self.runner = runner
         self.crashRoot = crashRoot
+        self.disk = disk
         self.timeoutWait = timeoutWait
     }
 
     /// The recording lock spans these per-file, durable receipts. Reopening
     /// after interruption repeats only work whose receipt did not publish.
     func collect(in folder: ContainedFileSystem, manifest: RecordingManifest) async throws -> RecordingManifest {
-        guard let endedAt = manifest.endedAt, endedAt >= manifest.startedAt else { return manifest }
+        let reservation = Self.reservation(for: manifest)
+        guard reservation > 0, let endedAt = manifest.endedAt, endedAt >= manifest.startedAt,
+            try hasRoom(in: folder, keeping: reservation) else { return manifest }
         let interval = manifest.startedAt...endedAt
         var result = manifest
         var collected = manifest.collected ?? [:]
-        let evidence = (try? Self.timelineEvidence(in: folder, manifest: manifest)) ?? TimelineEvidence()
-        if collected["game.log"] == nil {
+        let needsEvidence = collected["system.log"] == nil || collected["crash/"] == nil
+        let evidence = needsEvidence ? (try? Self.timelineEvidence(in: folder, manifest: manifest)) ?? TimelineEvidence() : TimelineEvidence()
+        if collected["game.log"] == nil, try hasRoom(in: folder, keeping: 32 << 20) {
             do {
                 if let prefix = manifest.prefix, let root = try openPrefix(prefix),
                     try Self.copyPlayerLog(game: manifest.game, prefix: root, to: folder, interval: interval) {
@@ -46,7 +60,7 @@ package struct RecordingCollectors: Sendable {
             } catch { collected["game.log"] = "could not copy Player.log" }
             try Self.checkpoint(collected, manifest: &result, in: folder)
         }
-        if collected["system.log"] == nil {
+        if collected["system.log"] == nil, try hasRoom(in: folder, keeping: 32 << 20) {
             do {
                 let limited = try await collectSystemLog(to: folder, interval: interval, identities: evidence.identities,
                     freezes: evidence.freezes, confirmedThrough: evidence.confirmedThrough)
@@ -56,14 +70,18 @@ package struct RecordingCollectors: Sendable {
             catch { collected["system.log"] = "could not collect system log" }
             try Self.checkpoint(collected, manifest: &result, in: folder)
         }
-        if collected["crash/"] == nil {
+        if collected["crash/"] == nil, try hasRoom(in: folder, keeping: 80 << 20) {
             do {
-                let count = try copyCrashReports(to: folder, identities: evidence.identities)
+                let count = try copyCrashReports(to: folder, identities: evidence.identities, names: evidence.names)
                 collected["crash/"] = count == 0 ? "no matching crash report" : "collected \(count)"
             } catch { collected["crash/"] = "could not read or copy crash reports" }
             try Self.checkpoint(collected, manifest: &result, in: folder)
         }
         return result
+    }
+
+    func hasRoom(in folder: ContainedFileSystem, keeping payload: Int64) throws -> Bool {
+        try folder.availableBytes(using: disk) >= Self.minimumFreeBytes + Self.summaryReservation + payload
     }
 
     private static func checkpoint(_ collected: [String: String], manifest: inout RecordingManifest,
@@ -235,29 +253,27 @@ package struct RecordingCollectors: Sendable {
         return clauses.joined(separator: " OR ")
     }
 
-    func copyCrashReports(to folder: ContainedFileSystem, identities: [ProcessIdentity]) throws -> Int {
+    func copyCrashReports(to folder: ContainedFileSystem, identities: [ProcessIdentity], names: [ProcessIdentity: String]) throws -> Int {
         guard let crashRoot, !identities.isEmpty else { return 0 }
         let parent = try ContainedFileSystem(root: crashRoot.deletingLastPathComponent())
         guard let source = try parent.pinDirectoryIfPresent(at: SafeRelativePath(crashRoot.lastPathComponent)) else { return 0 }
-        return try Self.copyCrashReports(from: source, to: folder, identities: identities)
+        return try Self.copyCrashReports(from: source, to: folder, identities: identities, names: names)
     }
 
     static func copyCrashReports(from source: ContainedFileSystem, to folder: ContainedFileSystem,
-        identities: [ProcessIdentity]) throws -> Int {
+        identities: [ProcessIdentity], names: [ProcessIdentity: String]) throws -> Int {
         var count = 0
-        try visitCrashReports(in: source, identities: identities) { data in
+        try visitCrashReports(in: source, identities: identities, names: names) { data, _, _ in
             count += 1
             try folder.writeLaunchAtomically(data, to: SafeRelativePath("crash/\(count).ips"))
         }
         return count
     }
 
-    static func visitCrashReports(in source: ContainedFileSystem, identities: [ProcessIdentity],
-        consume: (Data) throws -> Void) throws {
+    static func visitCrashReports(in source: ContainedFileSystem, identities: [ProcessIdentity], names: [ProcessIdentity: String],
+        consume: (Data, RecordingCrashReport, ProcessIdentity) throws -> Void) throws {
         guard !identities.isEmpty else { return }
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
         let candidates = try source.contentsOfRootDirectory(maximumEntries: 2048).sorted { $0.description > $1.description }
         var examinedBytes: Int64 = 0
         var count = 0
@@ -270,29 +286,17 @@ package struct RecordingCollectors: Sendable {
             examinedBytes += size
             guard let data = try? input.read(upToCount: (8 << 20) + 1), data.count == size,
                 (try? metadata(input).size) == size,
-                reportMatches(data, identities: identities, formatter: formatter) else { continue }
-            try consume(data)
+                let report = RecordingCrashReport(data),
+                let identity = report.identity(in: identities, names: names) else { continue }
+            try consume(data, report, identity)
             count += 1
         }
     }
 
-    private static func reportMatches(_ data: Data, identities: [ProcessIdentity], formatter: DateFormatter) -> Bool {
-        let records: [Data]
-        if let lineEnd = data.firstIndex(of: 10), data.index(after: lineEnd) < data.endIndex {
-            records = [data, data.prefix(upTo: lineEnd), data.suffix(from: data.index(after: lineEnd))]
-        } else { records = [data] }
-        for record in records {
-            guard let fields = (try? JSONSerialization.jsonObject(with: record)) as? [String: Any],
-                let pid = fields["pid"] as? Int32, pid > 0, let start = fields["procLaunch"] as? String, start.utf8.count <= 64 else { continue }
-            formatter.dateFormat = start.contains(".") ? "yyyy-MM-dd HH:mm:ss.SSS Z" : "yyyy-MM-dd HH:mm:ss Z"
-            guard let date = formatter.date(from: start) else { continue }
-            if identities.contains(where: { $0.pid == pid && abs(Double($0.startTime) / 1e6 - date.timeIntervalSince1970) <= 2 }) { return true }
-        }
-        return false
-    }
-
     struct TimelineEvidence {
         var identities: [ProcessIdentity] = []
+        var names: [ProcessIdentity: String] = [:]
+        var games: Set<ProcessIdentity> = []
         var freezes: [Date] = []
         var confirmedThrough: [ProcessIdentity: Date] = [:]
     }
@@ -324,6 +328,12 @@ package struct RecordingCollectors: Sendable {
                     guard !exited, result.identities.count < maxIdentities else { return }
                     seen.insert(identity)
                     result.identities.append(identity)
+                    let description = entry[1]
+                    if let boundary = description.range(of: " pid=", options: .backwards) {
+                        let name = description[..<boundary.lowerBound].dropFirst("process appeared ".count)
+                        if !name.isEmpty { result.names[identity] = String(name) }
+                    }
+                    if fields.dropFirst(2).first == "game=yes" { result.games.insert(identity) }
                 }
                 // Older timelines can verify crash identities but lack a pre-scan time bound.
                 if hasSeen {

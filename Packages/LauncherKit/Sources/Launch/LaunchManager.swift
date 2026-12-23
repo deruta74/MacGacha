@@ -907,8 +907,9 @@ public actor LaunchManager {
         do {
             let observedAt = now()
             let processes = try await BlockingIO.run {
-                try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
+                let matches = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                     scope: session.inspectionScope(runtimesRoot: root))
+                return session.recording == nil ? matches : RecordingEvents.eligible(matches, session: session, runtimes: root)
             }
             guard contexts[game] === context, !context.hasEnded, !Task.isCancelled else { return false }
             let games = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
@@ -1093,8 +1094,9 @@ public actor LaunchManager {
         defer { if !recorder.isCapturing { scheduleRecordingMaintenance() } }
         return try await recorder.captureFreeze(using: FreezeCapture(runner: freezeRunner), scan: {
             let observedAt = now()
-            let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
+            let matches = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                 scope: session.inspectionScope(runtimesRoot: root))
+            let processes = RecordingEvents.eligible(matches, session: session, runtimes: root)
             let game = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
             recorder.observeProcesses(processes, games: game, at: observedAt)
             return (processes.map(\.identity), Set(game))
@@ -1487,17 +1489,20 @@ public actor LaunchManager {
     }
 
     private func presence(_ session: LaunchSession,
-        observed: @escaping @Sendable ([InspectedProcess], [ProcessIdentity], Date) -> Void = { _, _, _ in }) async throws
+        observed: (@Sendable ([InspectedProcess], [ProcessIdentity], Date) -> Void)? = nil) async throws
         -> (alive: Bool, gameRunning: Bool) {
-        let inspector = inspector, scope = session.inspectionScope(runtimesRoot: paths.runtimes)
+        let inspector = inspector, runtimes = paths.runtimes
+        let scope = session.inspectionScope(runtimesRoot: runtimes)
         let name = Self.executable(session).map(Self.executableLeaf), now = now
         return try await BlockingIO.run {
             let observedAt = now()
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path, scope: scope)
             // A helper or reused recovery watcher does not prove a live game.
             // Only positive executable observations authorize an unbounded end.
-            let games = name.map { name in processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity) } ?? []
-            observed(processes, games, observedAt)
+            let eligible = observed == nil || session.recording == nil ? processes :
+                RecordingEvents.eligible(processes, session: session, runtimes: runtimes)
+            let games = name.map { name in eligible.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity) } ?? []
+            observed?(eligible, games, observedAt)
             let gameRunning = !games.isEmpty
             let present = session.processes.contains(where: { inspector.isAlive($0) }) || !processes.isEmpty
             return (present, gameRunning)

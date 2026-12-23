@@ -41,6 +41,31 @@ struct RecordingMaintenanceTests {
         await running.waitUntilFinished()
     }
 
+    @Test func backfillDefersPayloadWithoutSpaceAndCapsEachPass() async throws {
+        let temp = try TempDir()
+        let paths = AppPaths(root: temp.url), store = RecordingStore(paths: paths)
+        let recorder = try makeRecorder(temp.url, game: "zzz", at: 1_800_000_000)
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let runner = FakeProcessRunner()
+        let low = RecordingCollectors(paths: paths, runner: runner, crashRoot: nil, disk: CollectorTestDisk(bytes: 2 << 30))
+        try await store.maintain(finalize: true, running: [], collectors: low)
+        #expect(runner.invocations.isEmpty)
+        let folder = try ContainedFileSystem(root: recorder.directory)
+        #expect(try folder.size(at: RecordingCollectors.systemLog) == nil)
+
+        for index in 1...8 {
+            let other = try makeRecorder(temp.url, game: "zzz", at: 1_800_000_000 + Double(index))
+            other.finish(reason: "ended")
+            await other.waitUntilFinished()
+        }
+        let ample = RecordingCollectors(paths: paths, runner: runner, crashRoot: nil, disk: CollectorTestDisk(bytes: 5 << 30))
+        try await store.maintain(finalize: true, keepingPerGame: 10, running: [], collectors: ample)
+        #expect(runner.invocations.count == 8)
+        try await store.maintain(finalize: true, keepingPerGame: 10, running: [], collectors: ample)
+        #expect(runner.invocations.count == 9)
+    }
+
     @Test func interruptedRecordingQueriesThroughItsOriginalLastActivity() async throws {
         let temp = try TempDir()
         let paths = AppPaths(root: temp.url), store = RecordingStore(paths: paths)
@@ -93,4 +118,10 @@ struct RecordingMaintenanceTests {
         try await summary.wait()
         #expect(runner.invocations.count == 1)
     }
+}
+
+
+private struct CollectorTestDisk: DiskSpaceProbe {
+    let bytes: Int64
+    func availableBytes(at url: URL) throws -> Int64 { bytes }
 }

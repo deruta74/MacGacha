@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
-import Darwin
 import Foundation
 import LauncherCore
 import TestSupport
@@ -12,12 +11,15 @@ struct RecordingSummaryTests {
         ("ended", "", "", false, "ended, cause unknown"),
         ("interrupted", "", "", false, "ended, cause unknown"),
         ("startupFailure", "", "2027-01-15T08:00:01.000+00:00 launch failed during prepare\n", false, "startup failed at prepare"),
-        ("ended", "109.900:0001:0002:err:seh:raise_exception Unhandled exception code c0000005 in game.dll", "", false, "Windows exception c0000005 in game.dll"),
-        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0", "", false, "Windows exception c0000005"),
+        ("ended", "109.900:0001:0002:err:seh:raise_exception Unhandled exception code c0000005 in ZenlessZoneZero.exe", "", false, "Windows exception c0000005 in ZenlessZoneZero.exe"),
+        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0 in ZenlessZoneZero.exe", "", false, "Windows exception c0000005 in ZenlessZoneZero.exe"),
+        ("ended", "101.900:0001:0002:err:seh:raise_exception Unhandled exception code c0000005 in ZenlessZoneZero.exe", "", false, "ended, cause unknown"),
+        ("ended", "109.900:0001:0002:err:seh:raise_exception Unhandled exception code c0000005 in Helper.exe", "", false, "ended, cause unknown"),
+        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0", "", false, "ended, cause unknown"),
         ("ended", "107.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0", "", false, "ended, cause unknown"),
-        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0\n109.901:0001:0002:trace:seh:call_handler handler returned ExceptionContinueExecution", "", false, "ended, cause unknown"),
-        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0\n109.901:0001:0002:trace:seh:call_seh_handlers handler at 0x01 returned 0", "", false, "ended, cause unknown"),
-        ("ended", "", "", true, "macOS crash report"),
+        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0 in ZenlessZoneZero.exe\n109.901:0001:0002:trace:seh:call_handler handler returned ExceptionContinueExecution", "", false, "ended, cause unknown"),
+        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0 in ZenlessZoneZero.exe\n109.901:0001:0002:trace:seh:call_seh_handlers handler at 0x01 returned 0", "", false, "ended, cause unknown"),
+        ("ended", "", "", true, "ended, cause unknown"),
     ])
     func resultUsesOnlyEvidence(reason: String, wine: String, timeline: String, crash: Bool, result: String) throws {
         let temp = try TempDir()
@@ -32,6 +34,22 @@ struct RecordingSummaryTests {
         #expect(summary.contains("system.log: log show unavailable"))
         #expect(!summary.contains("FPS "))
         #expect(summary.contains("Check this archive for private details before you share it."))
+    }
+
+    @Test func summaryUsesSourceOrderForSecretContinuations() throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let lines = """
+            100.000:1:2:trace:wininet:request Authorization: Bearer
+            100.001:1:2:err:wininet:reply folded-value-canary
+            100.002:1:2:err:seh:open useful message
+
+            """
+        try fs.writeLaunchAtomically(Data(lines.utf8), to: RecordingStore.wine)
+        try RecordingSummary.write(in: fs, manifest: fixture())
+        let summary = try readSummary(fs)
+        #expect(!summary.contains("folded-value-canary"))
+        #expect(summary.contains("useful message"))
     }
 
     @Test func listsDistinctErrorsBoundedTailRepeatsAndHUD() throws {
@@ -71,11 +89,10 @@ struct RecordingSummaryTests {
         try log.seek(toOffset: 300 << 20)
         try log.write(contentsOf: Data("\n110.000:1:2:warn:test:close last\n".utf8))
         try log.close()
-        var before = rusage(), after = rusage()
-        #expect(getrusage(RUSAGE_SELF, &before) == 0)
-        try RecordingSummary.write(in: fs, manifest: fixture())
-        #expect(getrusage(RUSAGE_SELF, &after) == 0)
-        #expect(after.ru_maxrss - before.ru_maxrss < 128 << 20)
+        var peak = 0
+        try RecordingSummary.write(in: fs, manifest: fixture(), retainedBytes: { peak = max(peak, $0) })
+        #expect(peak >= 64 << 10)
+        #expect(peak <= 192 << 10)
         let summary = try readSummary(fs)
         #expect(summary.contains("err:test:open first"))
         #expect(summary.contains("warn:test:close last"))

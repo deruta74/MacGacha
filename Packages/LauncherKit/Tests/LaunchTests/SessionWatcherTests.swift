@@ -9,6 +9,28 @@ import TestSupport
 @testable import Launch
 
 @Suite(.timeLimit(.minutes(1))) struct SessionWatcherTests {
+    @Test func recordingObservationExcludesForeignPrefixMatches() async throws {
+        let clock = WatchClock()
+        var session = try watchSession()
+        let roots = URL(fileURLWithPath: "/runtime")
+        let game = watchProcess(2, session.installRoot.appendingPathComponent("StarRail.exe").path)
+        let helper = watchProcess(3, roots.appendingPathComponent("GameMode/Helper.app/Contents/MacOS/wine").path)
+        let terminal = watchProcess(4, "/usr/bin/zsh")
+        let formerWrapper = watchProcess(5, "/synthetic/wrapper")
+        let sibling = watchProcess(6, "/runtime-other/wine")
+        session.processes = [formerWrapper.identity]
+        session.recording = "starrail-20261223-170000"
+        let inspector = WatchInspector {
+            clock.elapsed < .seconds(3) ? [game, helper, terminal, formerWrapper, sibling] : []
+        }
+        let seen = Mutex<[[ProcessIdentity]]>([])
+        try await SessionWatcher(runtimesRoot: roots, inspector: inspector, runner: WatchRunner(), clock: clock)
+            .watch(session: session, executable: "StarRail.exe", observedProcesses: { processes, _, _ in
+                seen.withLock { $0.append(processes.map(\.identity)) }
+            }) { _ in }
+        #expect(seen.withLock { $0.first } == [game.identity, helper.identity, formerWrapper.identity])
+    }
+
     @Test func ownedWrapperReaperNeverWaitsOnRetiredPIDAgain() async throws {
         let calls = Mutex(0)
         let reaper = OwnedWrapperReaper(identity: .init(pid: 4321, startTime: 1)) { pid in
