@@ -41,23 +41,58 @@ import Testing
         await live.waitUntilFinished()
     }
 
-    @Test func busyStoreLockSkipsPruningUntilTheNextPass() async throws {
+    @Test func repeatedBusyPassesCoalesceIntoATrailingPrune() async throws {
+        let temp = try TempDir(), root = temp.url
+        let old = try await BlockingIO.run { try makeRecorder(root) }
+        let newest = try await BlockingIO.run { try makeRecorder(root, at: 1_800_000_010) }
+        for recorder in [old, newest] {
+            recorder.finish(reason: "ended")
+            await recorder.waitUntilFinished()
+        }
+        let paths = AppPaths(root: root), gate = BlockingTestGate()
+        let firstOps = MaintenanceTestOps(stallRemoving: old.name, gate: gate)
+        let bypassed = MaintenanceTestOps()
+        let trailing = MaintenanceTestOps()
+        let first = Task {
+            try await BlockingIO.run {
+                try RecordingStore(paths: paths, fileOps: firstOps).prune(keepingPerGame: 1, running: [])
+            }
+        }
+        defer { gate.release() }
+        try await gate.entered.wait()
+        try await BlockingIO.run {
+            let directory = try ContainedFileSystem(root: paths.logs.appendingPathComponent("Recordings"))
+            let contention = try directory.withRootDirectoryDescriptor { fd in
+                let result = flock(fd, LOCK_EX | LOCK_NB), code = errno
+                if result == 0 { _ = flock(fd, LOCK_UN) }
+                return result == -1 && (code == EWOULDBLOCK || code == EAGAIN)
+            }
+            #expect(contention)
+            try RecordingStore(paths: paths, fileOps: bypassed).prune(keepingPerGame: 0, running: [])
+            try RecordingStore(paths: paths, fileOps: trailing).prune(keepingPerGame: 0, running: [])
+            #expect(try RecordingStore(paths: paths).list().count == 2)
+        }
+        gate.release()
+        try await first.value
+        let remaining = try await BlockingIO.run { try RecordingStore(paths: paths).list() }
+        #expect(remaining.isEmpty)
+        #expect(firstOps.removed.withLock { $0 } == [old.name])
+        #expect(bypassed.removed.withLock { $0 }.isEmpty)
+        #expect(trailing.removed.withLock { $0 } == [newest.name])
+    }
+
+    @Test func fullDiskPruneDoesNotCreateAStoreLockFile() async throws {
         let temp = try TempDir(), root = temp.url
         let recorder = try await BlockingIO.run { try makeRecorder(root) }
         recorder.finish(reason: "ended")
         await recorder.waitUntilFinished()
         try await BlockingIO.run {
-            let paths = AppPaths(root: root), store = RecordingStore(paths: paths)
-            let fs = try ContainedFileSystem(root: paths.logs.appendingPathComponent("Recordings"))
-            do {
-                let lock = try InstallLock(fs: fs, path: SafeRelativePath(".maintenance.lock"))
-                try withExtendedLifetime(lock) {
-                    try store.prune(keepingPerGame: 0, running: [])
-                    #expect(try store.list().map(\.name) == [recorder.name])
-                }
-            }
+            let paths = AppPaths(root: root), ops = MaintenanceTestOps(refuseNewLock: true)
+            let store = RecordingStore(paths: paths, fileOps: ops)
             try store.prune(keepingPerGame: 0, running: [])
             #expect(try store.list().isEmpty)
+            let fs = try ContainedFileSystem(root: paths.logs)
+            #expect(try fs.itemType(at: SafeRelativePath("Recordings/.maintenance.lock")) == nil)
         }
     }
 
@@ -131,6 +166,55 @@ import Testing
     }
 }
 
+
+private final class MaintenanceTestOps: AllocationFileOps, Sendable {
+    private let system = SystemFileOps()
+    private let stallRemoving: String?
+    private let gate: BlockingTestGate?
+    private let refuseNewLock: Bool
+    let removed = Mutex<[String]>([])
+
+    init(stallRemoving: String? = nil, gate: BlockingTestGate? = nil, refuseNewLock: Bool = false) {
+        self.stallRemoving = stallRemoving
+        self.gate = gate
+        self.refuseNewLock = refuseNewLock
+    }
+
+    func beginAllocation() {}
+    func endAllocation() {}
+    func openedForWriting(_ descriptor: Int32) throws {
+        guard refuseNewLock else { return }
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let name = path.withUnsafeMutableBufferPointer { buffer -> String? in
+            guard fcntl(descriptor, F_GETPATH, buffer.baseAddress!) == 0 else { return nil }
+            return String(cString: buffer.baseAddress!)
+        }
+        if name?.hasSuffix("/.maintenance.lock") == true {
+            throw LauncherError.fileSystemFailure("Simulated disk full creating store lock", code: ENOSPC)
+        }
+    }
+
+    func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int { try system.write(descriptor, bytes: bytes) }
+    func synchronize(_ descriptor: Int32, durable: Bool) throws { try system.synchronize(descriptor, durable: durable) }
+
+    func rename(from source: String, in sourceDirectory: Int32, to destination: String,
+        in destinationDirectory: Int32, exclusive: Bool) throws {
+        try system.rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
+    }
+
+    func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
+        if name == "manifest.json", let stallRemoving {
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            let matches = path.withUnsafeMutableBufferPointer { buffer in
+                fcntl(directory, F_GETPATH, buffer.baseAddress!) == 0 &&
+                    String(cString: buffer.baseAddress!).hasSuffix("/" + stallRemoving)
+            }
+            if matches { gate?.block() }
+        }
+        try system.unlink(name, in: directory, isDirectory: isDirectory)
+        if isDirectory { removed.withLock { $0.append(name) } }
+    }
+}
 
 private final class MergeAfterPruneFault: FileOps, Sendable {
     private let system = SystemFileOps()

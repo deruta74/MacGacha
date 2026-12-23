@@ -127,6 +127,66 @@ import Testing
         #expect(try manifest(ContainedFileSystem(root: recorder.directory)).endedAt != nil)
     }
 
+    @Test(arguments: [(0, 12_345.0), (1, 12_345.0), (3, 12_345.0), (3, 0.0), (0, 4_294_967_295.0)])
+    func graphicsSpawnerUsesDXMTConsoleAndWrappedWineTick(wraps: Int, tick: Double) async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false)
+        let prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)
+        let wall = Date(timeIntervalSince1970: 2_100_000_000)
+        let uptime = (Double(wraps) * 4_294_967_296 + tick) / 1000
+        try await BlockingIO.run {
+            try GlobalLaunchSettingsStore(paths: f.paths).save(GlobalLaunchSettings(sessionLogsEnabled: false,
+                debugMode: DebugModeSettings(enabled: true, profile: .graphics)))
+            let settings = LaunchSettingsStore(paths: f.paths)
+            var launch = try settings.load(f.game.id)
+            launch.backend = .dxmt
+            try settings.save(launch, for: f.game.id)
+        }
+        let manager = f.manager(playTimeInstant: { (ManagerFixture.bootSessionUUID, uptime) }, now: { wall },
+            inspectHostsFile: { _ in try? await prepared.wait(); return nil },
+            recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
+                capture.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        try await f.end(manager)
+        await consumer.value
+        let recorder = try #require(capture.withLock { $0 })
+        await recorder.waitUntilFinished()
+        let call = try #require(f.spawner.calls.first)
+        #expect(call.environment["DXMT_LOG_LEVEL"] == "debug")
+        #expect(call.environment["DXMT_LOG_PATH"] == "none")
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        let recorded = try manifest(fs)
+        #expect(abs(recorded.uptimeOffset - (wall.timeIntervalSince1970 - tick / 1000)) < 0.000_001)
+    }
+
+    @Test(arguments: [false, true])
+    func resumeSkipsTimelineWithoutTheManifestIdentity(replaced: Bool) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir()
+            let store = RecordingStore(paths: AppPaths(root: temp.url))
+            let (name, fs) = try abandonedTimeline(in: temp.url)
+            if replaced {
+                try fs.rename(from: RecordingStore.timeline, to: SafeRelativePath("old-timeline.log"))
+                let replacement = try #require(try fs.createOwnedFile(at: RecordingStore.timeline))
+                try replacement.append(Data("unowned timeline".utf8))
+            } else {
+                var oldManifest = try manifest(fs)
+                oldManifest.logIdentities = nil
+                try RecordingStore.write(oldManifest, fs: fs)
+            }
+            let recorder = try LaunchRecorder.resume(store: store, name: name, game: "genshin",
+                clock: ContinuousClock(), disk: LaunchTestDisk(bytes: 10 << 30), now: { Date() }, failure: { _ in })
+            #expect(recorder == nil)
+        }
+    }
+
+    private func abandonedTimeline(in root: URL) throws -> (String, ContainedFileSystem) {
+        let recorder = try makeRecorder(root)
+        return (recorder.name, try ContainedFileSystem(root: recorder.directory))
+    }
+
     @Test func reattachmentKeepsOriginalChildOutputAndAddsAGap() async throws {
         let f = try await ManagerFixture.make()
         let paths = f.paths, prepared = TestEvent(), capture = Mutex<LaunchRecorder?>(nil)

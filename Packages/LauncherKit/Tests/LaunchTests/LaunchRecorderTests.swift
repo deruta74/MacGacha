@@ -38,7 +38,8 @@ import Testing
     @Test(arguments: [false, true])
     func overflowMarkersSitBetweenIntactChunksWithAStalledWriter(packetLimit: Bool) async throws {
         let temp = try TempDir(), root = temp.url
-        let gate = DispatchSemaphore(value: 0), entered = TestEvent()
+        let gate = BlockingTestGate()
+        defer { gate.release() }
         let first = Mutex(true)
         let recorder = try await BlockingIO.run {
             try makeRecorder(root, limits: .init(bufferBytes: packetLimit ? 32 << 20 : 12,
@@ -47,17 +48,14 @@ import Testing
                     defer { state = false }
                     return state
                 }
-                if shouldWait {
-                    entered.signal()
-                    _ = gate.wait(timeout: .now() + .seconds(5))
-                }
+                if shouldWait { gate.block() }
             })
         }
         recorder.receiveForTesting(Data("first\n".utf8))
-        try await entered.wait()
+        try await gate.entered.wait()
         recorder.receiveForTesting(Data("lost one\n".utf8))
         recorder.receiveForTesting(Data("lost two\n".utf8))
-        gate.signal()
+        gate.release()
         try await BlockingIO.run {
             recorder.drainForTesting()
             recorder.receiveForTesting(Data("last\n".utf8))
@@ -94,7 +92,8 @@ import Testing
     @Test func untimedChildLinesUseTheirFirstReceiptAndLongLinesAreStampedOnce() async throws {
         let temp = try TempDir(), root = temp.url
         let time = Mutex(Date(timeIntervalSince1970: 0))
-        let gate = DispatchSemaphore(value: 0), entered = TestEvent()
+        let gate = BlockingTestGate()
+        defer { gate.release() }
         let first = Mutex(true)
         let recorder = try await BlockingIO.run {
             try makeRecorder(root, now: { time.withLock { $0 } }, beforeWrite: {
@@ -102,21 +101,20 @@ import Testing
                     defer { value = false }
                     return value
                 }
-                if stall { entered.signal(); _ = gate.wait(timeout: .now() + .seconds(5)) }
+                if stall { gate.block() }
             })
         }
-        defer { gate.signal() }
         let wine = "1000.382:00e8:00ec:warn:d3d:example\n"
         let nslog = "2026-12-23 14:41:25.170 wine[1:2] ordinary\n"
         recorder.receiveForTesting(Data((wine + nslog + "start").utf8))
-        try await entered.wait()
+        try await gate.entered.wait()
         time.withLock { $0 = Date(timeIntervalSince1970: 2) }
         let long = String(repeating: "a", count: 70 << 10)
         recorder.receiveForTesting(Data((" end\n" + long).utf8))
         time.withLock { $0 = Date(timeIntervalSince1970: 3) }
         recorder.receiveForTesting(Data(" tail\nnew line".utf8))
         time.withLock { $0 = Date(timeIntervalSince1970: 59) }
-        gate.signal()
+        gate.release()
         recorder.finish(reason: "ended")
         await recorder.waitUntilFinished()
         let fs = try ContainedFileSystem(root: recorder.directory)

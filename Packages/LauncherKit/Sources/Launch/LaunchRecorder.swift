@@ -158,9 +158,9 @@ package final class LaunchRecorder: Sendable {
     static func resume(store: RecordingStore, name: String, game: String, clock: any Clock<Duration>,
         disk: any DiskSpaceProbe, now: @escaping @Sendable () -> Date, failure: @escaping @Sendable (String) -> Void) throws -> LaunchRecorder? {
         guard let (fs, lock, manifest) = try store.claim(name), manifest.game == game, manifest.endedAt == nil,
+            let identity = manifest.logIdentities?.timeline,
             try fs.size(at: RecordingStore.timeline, requiringSingleLink: true) != nil,
-            let timeline = try fs.openOwnedFile(at: RecordingStore.timeline,
-                matching: fs.regularFileIdentity(at: RecordingStore.timeline)) else { return nil }
+            let timeline = try fs.openOwnedFile(at: RecordingStore.timeline, matching: identity) else { return nil }
         return LaunchRecorder(fs: fs, directory: RecordingStore.root.resolved(against: store.paths.root).appendingPathComponent(name), lock: lock, manifest: manifest, plan: nil, socket: nil, wine: nil,
             hud: nil, timeline: timeline, clock: clock, disk: disk,
             now: now, limits: Limits(), failure: failure, beforeWrite: {})

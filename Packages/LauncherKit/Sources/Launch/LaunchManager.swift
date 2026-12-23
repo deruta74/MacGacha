@@ -1059,9 +1059,11 @@ public actor LaunchManager {
             do {
                 let recorder = try await BlockingIO.run {
                     let time = now(), monotonic = try instant()
+                    let milliseconds = (monotonic.seconds * 1000).rounded(.down)
+                    let wineTick = milliseconds.truncatingRemainder(dividingBy: Double(UInt64(1) << 32))
                     return try LaunchRecorder.start(paths: paths, game: game, settings: settings,
                         startedAt: time, bootSessionUUID: monotonic.bootSessionUUID,
-                        uptimeOffset: time.timeIntervalSince1970 - monotonic.seconds, disk: disk, clock: clock,
+                        uptimeOffset: time.timeIntervalSince1970 - wineTick / 1000, disk: disk, clock: clock,
                         now: now, failure: { notice.post($0) })
                 }
                 attempt.opened(recorder)

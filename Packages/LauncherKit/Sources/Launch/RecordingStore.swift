@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
 import DownloadEngine
 import Foundation
 import LauncherCore
+import Synchronization
 
 package struct RecordingManifest: Codable, Sendable {
     struct LogIdentities: Codable, Sendable {
@@ -14,6 +16,8 @@ package struct RecordingManifest: Codable, Sendable {
     package let game: String
     package let startedAt: Date
     package let bootSessionUUID: String
+    /// Unix seconds minus Wine's starting tick in seconds, modulo 2^32 milliseconds.
+    /// Wine timestamps can wrap again during a recording.
     package let uptimeOffset: Double
     package let profile: String
     package let topics: [String]
@@ -31,8 +35,20 @@ package struct RecordingStore: Sendable {
     static let wineMerge = try! SafeRelativePath("wine.log.tail-state")
     static let timeline = try! SafeRelativePath("timeline.log")
     static let hud = try! SafeRelativePath("metal-hud.csv")
-    static let maintenanceLock = try! SafeRelativePath(".maintenance.lock")
     static let lock = try! SafeRelativePath(".recording.lock")
+
+    private typealias MaintenancePass = @Sendable () throws -> Void
+
+    private struct DirectoryID: Hashable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    private struct MaintenanceState {
+        var trailing: MaintenancePass?
+    }
+
+    private static let activeMaintenance = Mutex<[DirectoryID: MaintenanceState]>([:])
 
     package struct Entry: Sendable {
         package let name: String
@@ -81,12 +97,61 @@ package struct RecordingStore: Sendable {
         try ContainedFileSystem(root: paths.root, fileOps: fileOps).pinDirectoryIfPresent(at: Self.root)
     }
 
-    private func withMaintenanceLock(_ perform: (ContainedFileSystem) throws -> Void) throws {
+    private func withMaintenanceLock(_ perform: @escaping @Sendable (ContainedFileSystem) throws -> Void) throws {
         guard let root = try openRoot() else { return }
-        let lock: InstallLock
-        do { lock = try InstallLock(fs: root, path: Self.maintenanceLock) }
-        catch LauncherError.busy { return }
-        try withExtendedLifetime(lock) { try perform(root) }
+        let id = try root.withRootDirectoryDescriptor { descriptor -> DirectoryID? in
+            var volume = statfs()
+            guard fstatfs(descriptor, &volume) == 0 else {
+                throw LauncherError.fileSystemFailure("Cannot inspect recording volume")
+            }
+            // Directory flock is not a reliable cross-client barrier on SMB.
+            // Keep recordings on network volumes when maintenance cannot prove exclusivity.
+            guard volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return nil }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0 else {
+                throw LauncherError.fileSystemFailure("Cannot inspect recording directory")
+            }
+            return DirectoryID(device: info.st_dev, inode: info.st_ino)
+        }
+        guard let id else { return }
+        let pass: MaintenancePass = {
+            try root.withRootDirectoryDescriptor { descriptor in
+                // The caller runs on BlockingIO. A different process releasing the
+                // directory lock wakes this worker, without a timer or lock file.
+                while flock(descriptor, LOCK_EX) != 0 {
+                    guard errno == EINTR else { throw LauncherError.fileSystemFailure("Cannot lock recording directory") }
+                }
+                defer {
+                    while flock(descriptor, LOCK_UN) != 0 && errno == EINTR {}
+                }
+                try perform(root)
+            }
+        }
+        let leading = Self.activeMaintenance.withLock { active in
+            if active[id] != nil {
+                active[id]?.trailing = pass
+                return false
+            }
+            active[id] = MaintenanceState()
+            return true
+        }
+        guard leading else { return }
+
+        var next: MaintenancePass? = pass
+        var firstError: (any Error)?
+        while let current = next {
+            do { try current() }
+            catch { if firstError == nil { firstError = error } }
+            next = Self.activeMaintenance.withLock { active in
+                if let trailing = active[id]?.trailing {
+                    active[id]?.trailing = nil
+                    return trailing
+                }
+                active[id] = nil
+                return nil
+            }
+        }
+        if let firstError { throw firstError }
     }
 
     private func list(in root: ContainedFileSystem) throws -> [Entry] {
