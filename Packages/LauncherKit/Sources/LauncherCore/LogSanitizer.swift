@@ -6,6 +6,8 @@ import Foundation
 /// Streaming sanitization for private diagnostic recordings.
 public struct LogSanitizer: Sendable {
     private static let lineLimit = 64 << 10
+    private static let multipartLineLimit = 64
+    private static let multipartLookbehindLimit = 8 << 20
     private let digests: Set<String>
 
     public init(knownDigests: Set<String> = []) {
@@ -29,6 +31,13 @@ public struct LogSanitizer: Sendable {
     private static let guid = try! NSRegularExpression(pattern: #"(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"#)
     private static let systemProcess = try! NSRegularExpression(pattern: #"(?i)\b(?:coreaudiod|thermalmonitord)\b"#)
     private static let quoted = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*+(?:"|$)|(?<![a-zA-Z])'(?:\\.|[^'\\])*+(?:'|$)"#)
+    private static let queryPair = try! NSRegularExpression(pattern: #"[?&#][^=&?#\s]+="#)
+    private static let crackArgument = try! NSRegularExpression(
+        pattern: #"(?i)L?"(?:\\.|[^"\\])*+(?:"|$)|'(?:\\.|[^'\\])*+(?:'|$)|\b(?:extra|user(?:name)?|pass(?:word)?)[ \t]*\([ \t]*(?:L?"(?:\\.|[^"\\])*+(?:"|$)|'(?:\\.|[^'\\])*+(?:'|$)|\(nil\)|\(null\)|[^)\r\n]+)"#)
+    private static let multipartHeader = try! NSRegularExpression(
+        pattern: #"(?i)^[ \t]*Content-Disposition[ \t]*:[^;\r\n]*(?:;(?:"(?:\\.|[^"\\\r\n])*+"|[^;"\r\n])*+)*?;[ \t]*name[ \t]*="#)
+    private static let multipartBoundary = try! NSRegularExpression(
+        pattern: #"^[ \t]*--[a-zA-Z0-9'()+_,./:=?-][a-zA-Z0-9'()+_,./:=? -]{0,69}(?:--)?[ \t]*\r?$"#)
     private static let nslog = try! NSRegularExpression(
         pattern: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:[0-9]{3})?(?:[+-][0-9:]{4,5}|Z)? "#)
     private static let home = try! NSRegularExpression(pattern: #"(?i)(?:/|\\+/)(?:Users|home)(?:/|\\+/)[^/\\\r\n"'<>]+"#)
@@ -59,7 +68,8 @@ public struct LogSanitizer: Sendable {
 
     package func sanitizeSlow(_ line: String) -> String {
         guard line.utf8.count <= Self.lineLimit else { return "[omitted line of \(line.utf8.count) bytes]" }
-        let header = Self.wineHeader(line) ?? line.startIndex
+        let wineHeader = Self.wineHeader(line)
+        let header = wineHeader ?? line.startIndex
         let prefix = line[..<header]
         var text = String(line[header...])
         if let policy = line.utf8.withContiguousStorageIfAvailable({ bytes in
@@ -68,6 +78,15 @@ public struct LogSanitizer: Sendable {
             }
         }) ?? nil {
             text = Self.redactNetworkArguments(text, policy: policy)
+        }
+        if wineHeader != nil, text.contains("?") || text.contains("#") || text.contains("%") {
+            text = Self.transform(Self.quoted, in: text) { value in
+                let body = value.dropFirst()
+                let decoded = body.contains("%") ? Self.decodePercent(String(body)) : String(body)
+                guard decoded.hasPrefix("?") || decoded.hasPrefix("#"), Self.matches(Self.queryPair, decoded) else { return nil }
+                let quote = value.prefix(1)
+                return quote + "<redacted>" + quote
+            }
         }
         if text.contains("%") || text.contains("&") || text.hasPrefix("POST body:") {
             text = Self.redactFormFields(text)
@@ -166,6 +185,7 @@ public struct LogSanitizer: Sendable {
         case fromArgument(Int)
         case request
         case payload
+        case crackURL
     }
 
     private static func networkPolicy(_ bytes: UnsafeRawBufferPointer, header: WineHeader) -> NetworkPolicy? {
@@ -183,6 +203,8 @@ public struct LogSanitizer: Sendable {
             return .fromArgument(2)
         case "httpsendrequest", "httpsendrequestex", "winhttpsendrequest":
             return .request
+        case "internetcrackurl", "winhttpcrackurl":
+            return .crackURL
         default:
             if function.contains("cookie") || function.contains("header") || function.contains("option") || function.contains("queryinfo") {
                 return .payload
@@ -195,6 +217,14 @@ public struct LogSanitizer: Sendable {
         let index: Int
         switch policy {
         case .payload: return " <redacted>"
+        case .crackURL:
+            return transform(crackArgument, in: input) { argument in
+                // Consume other quoted components as units so their contents
+                // cannot be mistaken for a named argument.
+                guard let first = argument.first, first != "\"", first != "'", first != "L", first != "l",
+                    let open = argument.firstIndex(of: "(") else { return nil }
+                return argument[...open] + "<redacted>"
+            }
         case .fromArgument(let value): index = value
         case .request:
             // Some Wine builds print the HTTP request line as a single string.
@@ -405,15 +435,11 @@ public struct LogSanitizer: Sendable {
         dropFirst: Bool = false, includeFinalLine: Bool = false, unityTail: Bool = false, deadline: ContinuousClock.Instant? = nil,
         retainedBytes: ((Int) -> Void)? = nil, consume: (String) throws -> Void = { _ in }) throws -> CopyResult {
         guard range.lowerBound >= 0, outputLimit >= 0 else { throw LauncherError.io("Invalid log selection") }
-        var partial = dropFirst
-        if range.lowerBound > 0, !partial {
-            try input.seek(toOffset: UInt64(range.lowerBound - 1))
-            partial = try input.read(upToCount: 1) != Data([10])
-        }
-        try input.seek(toOffset: UInt64(range.lowerBound))
-        var remaining = range.upperBound - range.lowerBound
-        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: partial,
+        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: dropFirst,
             seekingRecord: range.lowerBound > 0 || dropFirst, unityTail: unityTail)
+        let start = try stream.prepareCut(in: input, at: range.lowerBound)
+        try input.seek(toOffset: UInt64(start))
+        var remaining = range.upperBound - start
         var line = Data()
         var lineBytes = 0
         while remaining > 0, !stream.exhausted {
@@ -458,6 +484,7 @@ public struct LogSanitizer: Sendable {
         private var mayFold = false
         private var compositeDepth = 0
         private var quotedContinuation = false
+        private var multipartRemaining = 0
         private var outputBuffer = Data()
         private var records: [String] = []
         var retainedBytes: Int { (pending?.utf8.count ?? 0) + outputBuffer.count + records.reduce(0) { $0 + $1.utf8.count } }
@@ -476,11 +503,64 @@ public struct LogSanitizer: Sendable {
             self.unityTail = unityTail
         }
 
+        /// Replay just enough preceding lines to recover a multipart part at
+        /// a cut. Read a partial first line whole so its header can be seen.
+        mutating func prepareCut(in input: FileHandle, at cut: Int64) throws -> Int64 {
+            guard cut > 0 else { return cut }
+            let limit = Int(min(cut, Int64(LogSanitizer.multipartLookbehindLimit)))
+            var count = min(64 << 10, limit)
+            while true {
+                try Task.checkCancellation()
+                let offset = cut - Int64(count)
+                try input.seek(toOffset: UInt64(offset))
+                guard let context = try input.read(upToCount: count), context.count == count else {
+                    throw LauncherError.io("Log changed during sanitization")
+                }
+                var start = context.endIndex
+                var firstSelectedLine = context.startIndex
+                var complete = false
+                for index in 0..<(LogSanitizer.multipartLineLimit + 2) {
+                    guard let newline = context[..<start].lastIndex(of: 10) else { break }
+                    if index == 0 { firstSelectedLine = newline + 1 }
+                    start = newline
+                    complete = index == LogSanitizer.multipartLineLimit + 1
+                }
+                if offset > 0, !complete, count < limit {
+                    count = min(count * 2, limit)
+                    continue
+                }
+                if !complete, offset > 0 {
+                    // An oversized line can exhaust the byte budget. Treat
+                    // the unknown prefix as a part until a safe restart.
+                    multipartRemaining = LogSanitizer.multipartLineLimit
+                    guard start < context.endIndex else {
+                        skipFirst = true
+                        return cut
+                    }
+                }
+                var cursor = complete || offset > 0 ? start + 1 : context.startIndex
+                while cursor < firstSelectedLine, let newline = context[cursor..<firstSelectedLine].firstIndex(of: 10) {
+                    if newline - cursor <= LogSanitizer.lineLimit {
+                        _ = dropsMultipart(String(decoding: context[cursor..<newline], as: UTF8.self))
+                    } else if multipartRemaining > 0 {
+                        multipartRemaining -= 1
+                    }
+                    cursor = newline + 1
+                }
+                let startOfLine = offset + Int64(firstSelectedLine)
+                skipFirst = skipFirst || startOfLine < cut
+                return startOfLine
+            }
+        }
+
         mutating func accept(_ data: Data, length: Int) throws {
             if skipFirst {
                 skipFirst = false
-                if unityTail, length <= LogSanitizer.lineLimit, let raw = String(data: data, encoding: .utf8) {
-                    continued = Self.opensValue(raw)
+                if length <= LogSanitizer.lineLimit, let raw = String(data: data, encoding: .utf8) {
+                    _ = dropsMultipart(raw)
+                    if unityTail { continued = Self.opensValue(raw) }
+                } else if multipartRemaining > 0 {
+                    multipartRemaining -= 1
                 }
                 return
             }
@@ -492,6 +572,7 @@ public struct LogSanitizer: Sendable {
                 }
                 raw = text
             }
+            let multipartBody = dropsMultipart(raw)
             if raw.hasPrefix("[… "), Self.matches(LogSanitizer.gap, raw) {
                 pending = nil
                 try emit(raw)
@@ -503,6 +584,7 @@ public struct LogSanitizer: Sendable {
                 quotedContinuation = false
                 return
             }
+            if multipartBody { return }
             if seekingRecord {
                 if unityTail {
                     let blank = raw.isEmpty || raw == "\r"
@@ -558,6 +640,32 @@ public struct LogSanitizer: Sendable {
             mayFold = changes
             continued = Self.opensValue(raw) || (changes && raw.hasSuffix("\\"))
             pending = safe
+        }
+
+        private mutating func dropsMultipart(_ raw: String) -> Bool {
+            let possibleHeader = raw.utf8.contains(59) && raw.utf8.contains(61)
+                && raw.range(of: "Content-Disposition", options: .caseInsensitive) != nil
+            guard possibleHeader || multipartRemaining > 0 else { return false }
+            let body = Self.multipartBody(raw)
+            if multipartRemaining > 0 {
+                guard Self.matches(LogSanitizer.multipartBoundary, String(body)) || Self.independentRecord(raw) else {
+                    multipartRemaining -= 1
+                    return true
+                }
+                multipartRemaining = 0
+            }
+            if possibleHeader, Self.matches(LogSanitizer.multipartHeader, String(body)) {
+                multipartRemaining = LogSanitizer.multipartLineLimit
+                afterBlank = false
+            }
+            return false
+        }
+
+        private static func multipartBody(_ raw: String) -> Substring {
+            if let header = LogSanitizer.wineHeader(raw) { return raw[header...] }
+            if let match = LogSanitizer.nslog.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+                let range = Range(match.range, in: raw) { return raw[range.upperBound...] }
+            return receiptBody(raw)
         }
 
         /// A wrapped opaque value can be below the per-line threshold on both

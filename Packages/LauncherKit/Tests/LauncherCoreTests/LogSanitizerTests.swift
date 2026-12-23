@@ -91,6 +91,85 @@ struct LogSanitizerTests {
         }
     }
 
+    @Test func redactsCrackUrlArgumentsAndDetachedWineQueries() {
+        let sanitizer = LogSanitizer()
+        let code = "G9aD4mP7sW2xV6jR3nQ8kL"
+        #expect(code.count == 22)
+        let traces = [
+            #"109.900:0010:0012:trace:wininet:InternetCrackUrlA "https://example.test/callback": host("example.test") extra("?code=\#(code)")"#,
+            #"109.900:0010:0012:trace:wininet:InternetCrackUrlW L"https://example.test/callback": path(L"/callback") extra(L"?code=\#(code)")"#,
+            #"109.900:0010:0012:trace:winhttp:WinHttpCrackUrl host(L"example.test") user(L"Alice Example") password(L"short)secret") extra(L"plainfragment")"#,
+            #"109.900:0010:0012:trace:seh:report L"?code=\#(code)&mode=on" "# + "'#state=\(code)' keep",
+        ]
+        for line in traces {
+            let result = sanitizer.sanitize(line)
+            for secret in [code, "Alice Example", "short)secret", "plainfragment", "mode=on"] {
+                #expect(!result.contains(secret))
+            }
+            #expect(result == sanitizer.sanitizeSlow(line))
+        }
+        #expect(sanitizer.sanitize(traces[2]).contains(#"host(L"example.test")"#))
+        #expect(sanitizer.sanitize(traces[3]).hasSuffix(" keep"))
+        let literal = #"109.900:0010:0012:trace:seh:report "?message" "# + "'#comment'"
+        #expect(sanitizer.sanitize(literal) == literal)
+    }
+
+    @Test func dropsNamedMultipartBodiesInWholeLogsAndAtCuts() throws {
+        let before = "Starting upload\n"
+        let header = "Content-Disposition: form-data; name=\"custom\"\r\n"
+        let body = "\r\nPrivate body value\nSecond private value\n"
+        let boundary = "--recorded-boundary--\n"
+        let wine = "109.900:0010:0012:trace:seh:keep ()\n"
+        let after = "\nUnity resumed here\n"
+        let log = before + header + body + boundary + wine + after
+        let cuts = [before.utf8.count, (before + header).utf8.count,
+            (before + header + "\r\n").utf8.count, before.utf8.count + 8]
+        let full = try copyLog(log)
+        #expect(full.contains(before))
+        #expect(full.contains(boundary))
+        #expect(full.contains(wine))
+        for cut in cuts {
+            let tail = try copyLog(log, cut: cut, unity: true)
+            #expect(tail.contains(after.dropFirst()))
+            #expect(!tail.contains("Private body value"))
+            #expect(!tail.contains("Second private value"))
+            #expect(try copyLog(log, cut: cut) == wine + after)
+        }
+        #expect(!full.contains("Private body value"))
+        #expect(!full.contains("Second private value"))
+
+        let capped = try copyLog(header + String(repeating: "Hidden value\n", count: 64) + "Visible after limit\n")
+        #expect(!capped.contains("Hidden value"))
+        #expect(capped.contains("Visible after limit"))
+        let restart = try copyLog(header + body + wine + "Visible after record\n")
+        #expect(restart.contains(wine + "Visible after record"))
+        #expect(!restart.contains("Private body value"))
+        let nested = try copyLog(header + "Content-Disposition: form-data; name=\"nested\"\n" + body + boundary)
+        #expect(!nested.contains("nested"))
+        #expect(nested.contains(boundary))
+        let unnamed = try copyLog("Content-Disposition: attachment; filename=\"demo\"\nVisible attachment detail\n")
+        #expect(unnamed.contains("Visible attachment detail"))
+    }
+
+    private func copyLog(_ log: String, cut: Int = 0, unity: Bool = false) throws -> String {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let source = try SafeRelativePath("input"), target = try SafeRelativePath("output")
+        let data = Data(log.utf8)
+        try fs.writeLaunchAtomically(data, to: source)
+        let input = try fs.openForReading(at: source)
+        let output = try fs.openForWriting(at: target, truncate: true)
+        defer { try? input.close() }
+        let range = Int64(cut)..<Int64(data.count)
+        if unity {
+            _ = try LogSanitizer().copyUnityTail(from: input, to: output, range: range, outputLimit: data.count)
+        } else {
+            _ = try LogSanitizer().copy(from: input, to: output, range: range, outputLimit: data.count)
+        }
+        try output.close()
+        return String(decoding: try fs.readFile(at: target, maxBytes: data.count), as: UTF8.self)
+    }
+
     @Test func findsRawFormFieldsBeforeDecodingValues() {
         let sanitizer = LogSanitizer()
         let line = "POST body: account=alice%40example.test&password=Blue%20Maple%212026%26color%3dblue&mode=on&%74%6fken=Last%20Private"
