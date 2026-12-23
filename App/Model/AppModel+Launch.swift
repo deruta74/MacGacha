@@ -53,7 +53,12 @@ import RuntimeManager
         set { setGlobalLaunchPreference(\.gameModeEnabled, to: newValue) }
     }
 
-    func setGlobalLaunchPreference(_ key: WritableKeyPath<GlobalLaunchSettings, Bool>, to value: Bool) {
+    var debugMode: DebugModeSettings {
+        get { globalLaunchSettings.debugMode }
+        set { setGlobalLaunchPreference(\.debugMode, to: newValue) }
+    }
+
+    func setGlobalLaunchPreference<Value>(_ key: WritableKeyPath<GlobalLaunchSettings, Value>, to value: Value) {
         var settings = globalLaunchSettings
         settings[keyPath: key] = value
         do { try saveGlobalLaunchSettings(settings) }
