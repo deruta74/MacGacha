@@ -264,7 +264,6 @@ struct RecordingCollectors: Sendable {
             try folder.privateContentModificationDate(at: RecordingStore.timeline, matching: identity) != nil else { return TimelineEvidence() }
         var result = TimelineEvidence()
         var seen = Set<ProcessIdentity>()
-        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         try RecordingText.lines(in: folder, path: RecordingStore.timeline) { line in
             if result.identities.count < maxIdentities, line.contains(" process appeared ") {
                 let fields = line.split(separator: " ").suffix(3)
@@ -275,7 +274,7 @@ struct RecordingCollectors: Sendable {
                 let identity = ProcessIdentity(pid: pid, startTime: start)
                 if seen.insert(identity).inserted { result.identities.append(identity) }
             } else if result.freezes.count < 10, line.hasSuffix("freeze capture started"),
-                let stamp = line.split(separator: " ").first, let date = try? style.parse(String(stamp)) {
+                let stamp = line.split(separator: " ").first, let date = RecordingText.timestamp(stamp) {
                 result.freezes.append(date)
             }
         }
@@ -293,12 +292,18 @@ struct RecordingCollectors: Sendable {
 }
 
 enum RecordingText {
+    static func timestamp(_ stamp: Substring) -> Date? {
+        let value = stamp.hasPrefix("~") ? stamp.dropFirst() : stamp
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(String(value))
+    }
+
     /// Bounded line assembly, including a line split across read blocks.
     static func lines(in fs: ContainedFileSystem, path: SafeRelativePath, maximumLine: Int = 64 << 10,
-        consume: (String) throws -> Void) throws {
+        deadline: ContinuousClock.Instant? = nil, consume: (String) throws -> Void) throws {
         var bytes = Data()
         var oversized = false
         try fs.readFile(at: path) { chunk in
+            if let deadline, ContinuousClock.now >= deadline { throw LauncherError.io("Recording text scan timed out") }
             var start = chunk.startIndex
             while start < chunk.endIndex {
                 let end = chunk[start...].firstIndex(of: 10) ?? chunk.endIndex

@@ -602,7 +602,8 @@ public actor LaunchManager {
             context.recordingPin = admission?.1
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
-            recorder?.capturePrefix(prefix, paths: paths)
+            let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
+            recorder?.captureLaunch(prefix, paths: paths, details: recordingDetails)
             let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.
@@ -985,7 +986,8 @@ public actor LaunchManager {
         defer {
             if context.hasEnded {
                 let reason = context.endOutcome == "normal" ? "ended" : context.endOutcome
-                context.recordingAttempt?.finish(reason: reason)
+                context.recordingAttempt?.finish(reason: reason, at: context.session.verifiedEndedAt,
+                    playSeconds: context.session.supervisedPlaySeconds)
             }
         }
         do { try await verifiedEnd(context) }

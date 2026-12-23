@@ -248,17 +248,21 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    func capturePrefix(_ prefix: URL, paths: AppPaths) {
-        guard prefix.deletingLastPathComponent().standardizedFileURL.path == paths.prefixes.standardizedFileURL.path else { return }
+    func captureLaunch(_ prefix: URL, paths: AppPaths, details: RecordingLaunchDetails?) {
         writer.async { [self] in
             do {
-                let name = try SafeRelativePath(prefix.lastPathComponent)
-                guard let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")),
-                    let pinned = try prefixes.pinDirectoryIfPresent(at: name) else { return }
-                let value = RecordingPrefix(name: name, identity: try pinned.rootIdentity())
+                var value: RecordingPrefix?
+                if prefix.deletingLastPathComponent().standardizedFileURL.path == paths.prefixes.standardizedFileURL.path {
+                    let name = try SafeRelativePath(prefix.lastPathComponent)
+                    if let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")),
+                        let pinned = try prefixes.pinDirectoryIfPresent(at: name) {
+                        value = RecordingPrefix(name: name, identity: try pinned.rootIdentity())
+                    }
+                }
                 try manifest.withLock {
                     guard $0.endedAt == nil else { return }
                     $0.prefix = value
+                    $0.launch = details
                     try RecordingStore.write($0, fs: fs)
                 }
             } catch { /* Missing metadata is reported by the collector. */ }
@@ -288,7 +292,7 @@ package final class LaunchRecorder: Sendable {
     }
 
     /// Closing is ordered behind the reader and the writer. The launch owner never waits for disk.
-    package func finish(reason: String) {
+    package func finish(reason: String, at end: Date? = nil, playSeconds: Double? = nil) {
         let requested = pending.withLock { pending in
             guard pending.reason == nil else { return false }
             pending.reason = reason
@@ -305,9 +309,9 @@ package final class LaunchRecorder: Sendable {
             socket.queue.async { [self] in
                 drain(turns: 128)
                 socket.source.cancel()
-                endInput(reason: reason)
+                endInput(reason: reason, at: end, playSeconds: playSeconds)
             }
-        } else { endInput(reason: reason) }
+        } else { endInput(reason: reason, at: end, playSeconds: playSeconds) }
     }
 
     package func waitUntilFinished() async {
@@ -469,7 +473,7 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    private func endInput(reason: String) {
+    private func endInput(reason: String, at end: Date?, playSeconds: Double?) {
         frame.withLock { frame in
             if let receivedAt = frame.receivedAt {
                 enqueue(frame.data, source: .child(Receipt(startsLine: frame.startsLine, first: receivedAt, remaining: receivedAt)))
@@ -503,7 +507,8 @@ package final class LaunchRecorder: Sendable {
                 }
                 do {
                     try manifest.withLock {
-                        $0.endedAt = now()
+                        $0.endedAt = max($0.startedAt, end ?? now())
+                        $0.playSeconds = playSeconds
                         $0.stopReason = endReason
                         try RecordingStore.write($0, fs: fs)
                     }

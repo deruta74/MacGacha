@@ -28,6 +28,8 @@ package struct RecordingManifest: Codable, Sendable {
     package var endedAt: Date?
     package var stopReason: String?
     var prefix: RecordingPrefix?
+    var launch: RecordingLaunchDetails?
+    var playSeconds: Double?
     package var collected: [String: String]?
 }
 
