@@ -37,6 +37,7 @@ struct SessionWatcher: Sendable {
 
     func watch(session: LaunchSession, executable: String, ownedWrapper: ProcessIdentity? = nil,
         ownedReaper: OwnedWrapperReaper? = nil, childrenEnded: @escaping @Sendable () async throws -> Bool = { true },
+        observedProcesses: @escaping @Sendable ([InspectedProcess], [ProcessIdentity]) -> Void = { _, _ in },
         observed: @escaping @Sendable ([ProcessIdentity]) async throws -> Void) async throws {
         // Only a fresh spawn belongs to this process. Reattached processes
         // are not our children, so they are never waited on or signalled.
@@ -51,6 +52,7 @@ struct SessionWatcher: Sendable {
                 try Task.checkCancellation()
                 _ = try await reaper?.poll()
                 let scan = try await inspect(session: session, gameName: gameName)
+                observedProcesses(scan.processes, scan.games)
                 if !scan.games.isEmpty {
                     try await observed(scan.games)
                     break
@@ -80,13 +82,14 @@ struct SessionWatcher: Sendable {
             try await clock.sleep(for: .seconds(3))
             _ = try await reaper?.poll()
             let scan = try await inspect(session: session, gameName: gameName)
+            observedProcesses(scan.processes, scan.games)
             try await observed(scan.games)
             if scan.games.isEmpty && !scan.serverAlive, try await childrenEnded() { return }
         }
     }
 
     private func inspect(session: LaunchSession, gameName: String) async throws
-        -> (games: [ProcessIdentity], serverAlive: Bool, wrapperAlive: Bool) {
+        -> (games: [ProcessIdentity], serverAlive: Bool, wrapperAlive: Bool, processes: [InspectedProcess]) {
         try await BlockingIO.run {
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                 scope: session.inspectionScope(runtimesRoot: runtimesRoot))
@@ -95,7 +98,7 @@ struct SessionWatcher: Sendable {
             // Prefix-matching wrappers/helpers can survive the crash before their
             // identity write. Readable steam.exe/jadeite.exe are starting too.
             let wrapper = !processes.isEmpty || (session.processes.first.map { inspector.isAlive($0) } ?? false)
-            return (games, server, wrapper)
+            return (games, server, wrapper, processes)
         }
     }
 

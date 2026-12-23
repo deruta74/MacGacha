@@ -22,6 +22,7 @@ public actor LaunchManager {
     package typealias ProxyFactory = @Sendable ([String], @escaping @Sendable (String) -> Void) async throws -> any LaunchSessionProxy
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
+    private let recordingEvents: RecordingEventSource
     private let recordingDisk: any DiskSpaceProbe
     private let didPrepareRecording: @Sendable (LaunchRecorder?) -> Void
     private let eventLog: EventLog
@@ -118,6 +119,7 @@ public actor LaunchManager {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
+        self.recordingEvents = SystemRecordingEvents.observe
         self.recordingDisk = SystemDiskSpaceProbe()
         self.didPrepareRecording = { _ in }
         self.now = now
@@ -155,8 +157,10 @@ public actor LaunchManager {
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil, recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        recordingEvents: @escaping RecordingEventSource = { _ in },
         didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) {
         self.environment = environment
+        self.recordingEvents = recordingEvents
         self.recordingDisk = recordingDisk
         self.didPrepareRecording = didPrepareRecording
         self.keepsFileIdentity = keepsFileIdentity
@@ -679,10 +683,13 @@ public actor LaunchManager {
             do {
                 try await prepareRecoveredLog(context)
                 if context.session.state == .running { await startQualificationMonitor(context) }
+                let attempt = context.recordingAttempt, source = recordingEvents
+                attempt?.startEvents(source)
                 var watching = context.session
                 watching.state = context.watchPhase
                 try await watcher.watch(session: watching, executable: executable, ownedWrapper: context.ownedWrapper, ownedReaper: reaper,
-                    childrenEnded: { try await self.fpsChildHasEnded(game: game) }) { processes in
+                    childrenEnded: { try await self.fpsChildHasEnded(game: game) },
+                    observedProcesses: { attempt?.observeProcesses($0, games: $1, source: source) }) { processes in
                     try await self.observed(game: game, processes: processes)
                 }
                 context.hasEnded = true
@@ -881,11 +888,13 @@ public actor LaunchManager {
         let session = context.session, inspector = inspector, root = paths.runtimes
         let name = executable.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map { $0.lowercased() } ?? ""
         do {
-            let games = try await BlockingIO.run {
+            let processes = try await BlockingIO.run {
                 try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
-                    scope: session.inspectionScope(runtimesRoot: root)).filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
+                    scope: session.inspectionScope(runtimesRoot: root))
             }
             guard contexts[game] === context, !context.hasEnded, !Task.isCancelled else { return false }
+            let games = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
+            context.recordingAttempt?.observeProcesses(processes, games: games, source: recordingEvents)
             guard !games.isEmpty else { context.runningTimer = nil; context.lastConfirmedElapsed = .zero; return false }
             try await observed(game: game, processes: games)
             return true

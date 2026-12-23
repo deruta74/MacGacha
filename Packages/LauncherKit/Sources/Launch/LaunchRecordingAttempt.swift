@@ -83,6 +83,18 @@ final class LaunchRecordingAttempt: Sendable {
         return admitted
     }
 
+    func startEvents(_ source: @escaping RecordingEventSource) {
+        state.withLock { $0.recorder?.startEvents(source) }
+    }
+
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], source: @escaping RecordingEventSource) {
+        state.withLock { state in
+            guard let recorder = state.recorder, state.endReason == nil else { return }
+            recorder.startEvents(source)
+            recorder.observeProcesses(processes, games: games)
+        }
+    }
+
     var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
 
     func finish(reason: String) {

@@ -93,6 +93,7 @@ package final class LaunchRecorder: Sendable {
     private let frame = Mutex(Frame())
     private let childWriter: Mutex<ChildWriterState>
     private let timestampStyle: Date.ISO8601FormatStyle
+    private let eventObservation = Mutex<(RecordingEvents, Task<Void, Never>)?>(nil)
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
     private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .utility)
@@ -213,7 +214,24 @@ package final class LaunchRecorder: Sendable {
         } }
     }
 
-    deinit { monitor.withLock { $0?.cancel() } }
+    deinit {
+        monitor.withLock { $0?.cancel() }
+        eventObservation.withLock { $0?.1.cancel() }
+    }
+
+    func startEvents(_ source: @escaping RecordingEventSource) {
+        eventObservation.withLock { observation in
+            guard observation == nil, isCapturing else { return }
+            let events = RecordingEvents { [weak self] in self?.append(line: $0) }
+            observation = (events, Task.detached(priority: .utility) {
+                await source { events.receive($0) }
+            })
+        }
+    }
+
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity]) {
+        eventObservation.withLock { $0?.0.observe(processes, games: Set(games)) }
+    }
 
     package func append(line: String) { append(line: line, at: now()) }
 
@@ -231,6 +249,11 @@ package final class LaunchRecorder: Sendable {
             return true
         }
         guard requested else { return }
+        eventObservation.withLock {
+            $0?.0.finish()
+            $0?.1.cancel()
+            $0 = nil
+        }
         monitor.withLock { $0?.cancel(); $0 = nil }
         if let socket {
             socket.queue.async { [self] in
