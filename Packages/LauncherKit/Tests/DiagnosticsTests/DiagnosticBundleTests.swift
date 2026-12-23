@@ -779,3 +779,34 @@ func optionalLogsCanVanishOrBecomeUnsafeAfterSelection(kind: String) async throw
         #expect(try fs.readFile(at: SafeRelativePath("outside.log"), maxBytes: 100) == Data("untouched".utf8))
     }
 }
+
+@Test
+func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
+    let temp = try TempDir()
+    let root = try ContainedFileSystem(root: temp.url)
+    let logs = try SafeRelativePath("Logs")
+    let folder = "zzz-20270115-080000"
+    try root.createDirectory(at: SafeRelativePath("Logs/Recordings"))
+    let recording = try root.createExclusiveDirectory(at: SafeRelativePath("Logs/Recordings/\(folder)"))
+    let wine = try #require(try recording.createOwnedFile(at: SafeRelativePath("wine.log")))
+    let timeline = try #require(try recording.createOwnedFile(at: SafeRelativePath("timeline.log")))
+    try wine.append(Data(("old wine beginning\n" + String(repeating: "line\n", count: 425_000) + "wine tail uid=1504875130\n").utf8))
+    try timeline.append(Data("timeline https://example.test/?private=query-secret\n".utf8))
+    try recording.writeLaunchAtomically(Data("summary device_id=planted-device\n".utf8), to: SafeRelativePath("summary.txt"))
+    let supplied = DiagnosticRecording(game: "zzz", folder: folder, wine: wine.identity, timeline: timeline.identity, digests: [])
+    let runner = DiagnosticTestRunner { arguments in
+        let fs = try ContainedFileSystem(root: URL(fileURLWithPath: arguments[3]))
+        for (file, value) in [("wine.log", "wine tail"), ("timeline.log", "timeline"), ("summary.txt", "summary")] {
+            let text = String(decoding: try fs.readFile(at: SafeRelativePath("recordings/zzz/\(file)"), maxBytes: 2 << 20), as: UTF8.self)
+            #expect(text.contains(value))
+            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device"] {
+                #expect(!text.contains(secret))
+            }
+        }
+        try Data("archive".utf8).write(to: URL(fileURLWithPath: arguments[4]))
+        return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+    try await DiagnosticBundle(logDirectory: logs.resolved(against: temp.url), runner: runner,
+        sessionLogsEnabled: false, recordings: [supplied]).export(to: temp.url.appendingPathComponent("bundle.zip"),
+        systemInfo: diagnosticFixtureInfo(), runtimes: [:], failureStage: nil)
+}

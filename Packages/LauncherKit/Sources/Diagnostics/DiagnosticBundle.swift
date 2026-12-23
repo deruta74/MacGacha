@@ -5,6 +5,7 @@ import Foundation
 import LauncherCore
 
 public struct DiagnosticBundle: Sendable {
+    private let recordings: [DiagnosticRecording]
     private let logDirectory: URL
     private let runner: any ProcessRunner
     private let beforeEventOpen: @Sendable (URL) -> Void
@@ -21,17 +22,18 @@ public struct DiagnosticBundle: Sendable {
     /// Failed discovery scopes are redacted and included in the bounded skip report.
     public init(logDirectory: URL, runner: any ProcessRunner, sessionLogURLs: [URL] = [],
         gameLogRoot: URL? = nil, gameLogCandidates: [String: [SafeRelativePath]] = [:], sessionLogsEnabled: Bool = true,
-        logDiscoveryFailures: [String] = []) {
+        logDiscoveryFailures: [String] = [], recordings: [DiagnosticRecording] = []) {
         self.init(logDirectory: logDirectory, runner: runner, logByteLimit: nil,
             sessionLogURLs: sessionLogURLs, gameLogRoot: gameLogRoot, gameLogCandidates: gameLogCandidates,
-            sessionLogsEnabled: sessionLogsEnabled, logDiscoveryFailures: logDiscoveryFailures)
+            sessionLogsEnabled: sessionLogsEnabled, logDiscoveryFailures: logDiscoveryFailures, recordings: recordings)
     }
 
     init(logDirectory: URL, runner: any ProcessRunner, logByteLimit: Int?,
         sessionLogURLs: [URL] = [], gameLogRoot: URL? = nil,
         gameLogCandidates: [String: [SafeRelativePath]] = [:], sessionLogsEnabled: Bool = true,
-        logDiscoveryFailures: [String] = [], beforeEventOpen: @escaping @Sendable (URL) -> Void = { _ in },
+        logDiscoveryFailures: [String] = [], recordings: [DiagnosticRecording] = [], beforeEventOpen: @escaping @Sendable (URL) -> Void = { _ in },
         beforeOptionalOpen: @escaping @Sendable (URL) -> Void = { _ in }) {
+        self.recordings = recordings
         self.beforeOptionalOpen = beforeOptionalOpen
         self.sessionLogURLs = sessionLogURLs
         self.gameLogRoot = gameLogRoot
@@ -206,6 +208,8 @@ public struct DiagnosticBundle: Sendable {
         let sessions = try suppliedSessionNames(report: &report)
         let pinnedLogs = try pinnedLogSource(report: &report)
         if let (source, paths) = pinnedLogs {
+            try copyRecordingExcerpts(source: source, to: destination.deletingLastPathComponent(),
+                bytes: &totalBytes, count: &count, report: &report)
             report.entries = min(paths.count, Self.entryLimit)
             report.enumerationStopped = paths.count > Self.entryLimit
             var files = paths.prefix(Self.entryLimit).map { $0.resolved(against: logDirectory) }
@@ -298,6 +302,64 @@ public struct DiagnosticBundle: Sendable {
         let reportData = Data(report.text.utf8)
         guard reportData.count <= Self.reportLimit else { throw LauncherError.io("Diagnostic report exceeds export budget") }
         try reportData.write(to: destination.deletingLastPathComponent().appendingPathComponent("skipped.txt"), options: .atomic)
+    }
+
+    private func copyRecordingExcerpts(source: ContainedFileSystem, to destination: URL,
+        bytes: inout Int, count: inout Int, report: inout CopyReport) throws {
+        guard !recordings.isEmpty,
+            let root = try optionalRead("Recordings", report: &report, body: {
+                try source.pinDirectoryIfPresent(at: SafeRelativePath("Recordings"))
+            }) ?? nil else { return }
+        let target = try ContainedFileSystem(root: destination)
+        for recording in recordings.prefix(LaunchLogFiles.games.count) {
+            guard LaunchLogFiles.games.contains(recording.game),
+                LaunchLogFiles.parseName(recording.folder + ".log")?.game == recording.game,
+                let folder = try optionalRead(recording.game, report: &report, body: {
+                    try root.pinDirectoryIfPresent(at: SafeRelativePath(recording.folder))
+                }) ?? nil else { continue }
+            let sanitizer = LogSanitizer(knownDigests: recording.digests)
+            let files: [(String, ContainedFileSystem.OwnedFileIdentity?, Int)] = [
+                ("summary.txt", nil, 512 << 10), ("timeline.log", recording.timeline, Self.fileLimit),
+                ("wine.log", recording.wine, 2 << 20),
+            ]
+            for (name, identity, limit) in files {
+                let available = min(limit, logByteLimit - bytes)
+                guard available > 0, count < Self.logLimit else { report.note(name, reason: "export budget"); continue }
+                let path = try SafeRelativePath(name)
+                let export = try SafeRelativePath("recordings/\(recording.game)/\(name)")
+                let copied = try optionalRead(export.description, report: &report) { () throws -> (Int, Bool)? in
+                    guard let size = try folder.size(at: path, requiringSingleLink: true), size > 0 else { return nil }
+                    if name != "summary.txt" {
+                        guard let identity, try folder.privateContentModificationDate(at: path, matching: identity) != nil else {
+                            throw LauncherError.io("Recording excerpt changed identity")
+                        }
+                    }
+                    let input = try folder.openForReading(at: path)
+                    defer { try? input.close() }
+                    let output = try target.openForWriting(at: export, truncate: true)
+                    do {
+                        defer { try? output.close() }
+                        var selected = min(size, Int64(available))
+                        while true {
+                            let result = try sanitizer.copy(from: input, to: output, range: (size - selected)..<size,
+                                outputLimit: available)
+                            if !result.exhaustedBudget { return (result.bytes, selected < size) }
+                            try output.truncate(atOffset: 0)
+                            try output.seek(toOffset: 0)
+                            selected /= 2
+                        }
+                    } catch {
+                        try? target.removeFile(at: export)
+                        throw error
+                    }
+                }
+                if let (written, truncated) = copied ?? nil {
+                    bytes += written
+                    count += 1
+                    if truncated { report.truncatedFiles += 1; report.note(export.description, reason: "truncated for export budget") }
+                }
+            }
+        }
     }
 
     private func pinnedLogSource(report: inout CopyReport) throws -> (ContainedFileSystem, [SafeRelativePath])? {

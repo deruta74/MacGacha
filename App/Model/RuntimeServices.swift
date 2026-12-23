@@ -5,6 +5,7 @@ import LauncherCore
 import DownloadEngine
 import RuntimeManager
 import Diagnostics
+import Launch
 
 struct DependencyStagingHandle: Sendable {
     let publish: @Sendable () async throws -> Void
@@ -265,9 +266,10 @@ final class LiveRuntimeServices: RuntimeServices, Sendable {
         let gameLogs = logsEnabled ? try discover("game logs") {
             try LaunchLogFiles.gameLogCandidates(in: paths.prefixes)
         } ?? [:] : [:]
+        let recordings = try discover("recordings") { try RecordingExport.diagnosticRecordings(paths: paths) } ?? []
         try await DiagnosticBundle(logDirectory: paths.logs, runner: SystemProcessRunner(), sessionLogURLs: sessionLogs,
             gameLogRoot: paths.prefixes, gameLogCandidates: gameLogs, sessionLogsEnabled: logsEnabled,
-            logDiscoveryFailures: discoveryFailures)
+            logDiscoveryFailures: discoveryFailures, recordings: recordings)
             .export(to: url, systemInfo: .current(appVersion: version), runtimes: runtimes, failureStage: nil)
     }
 

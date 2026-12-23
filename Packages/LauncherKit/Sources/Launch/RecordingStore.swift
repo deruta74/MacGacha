@@ -247,6 +247,14 @@ package struct RecordingStore: Sendable {
         return failures
     }
 
+    func openFinished(_ name: String) throws -> (ContainedFileSystem, RecordingManifest)? {
+        guard let game = Self.game(for: name), let root = try openRoot(),
+            let folder = try root.pinDirectoryIfPresent(at: SafeRelativePath(name)) else { return nil }
+        let manifest = try Self.read(folder)
+        guard manifest.game == game, manifest.endedAt != nil, try folder.itemType(at: Self.wineMerge) == nil else { return nil }
+        return (folder, manifest)
+    }
+
     func claim(_ name: String) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
         guard let root = try openRoot() else { return nil }
         return try claim(name, in: root)

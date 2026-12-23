@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
+import Diagnostics
+import Foundation
+import LauncherCore
+
+public struct RecordingExport: Sendable {
+    private static let maximumBytes = 200_000_000
+    private let paths: AppPaths
+    private let runner: any ProcessRunner
+    private let crashRoot: URL?
+    private let temporaryRoot: URL
+    private let byteLimit: Int
+
+    public init(paths: AppPaths) {
+        self.init(paths: paths, runner: SystemProcessRunner(stdoutLimit: 16 << 10, stderrLimit: 16 << 10),
+            crashRoot: Self.systemCrashRoot, temporaryRoot: FileManager.default.temporaryDirectory)
+    }
+
+    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, temporaryRoot: URL,
+        byteLimit: Int = Self.maximumBytes) {
+        self.paths = paths
+        self.runner = runner
+        self.crashRoot = crashRoot
+        self.temporaryRoot = temporaryRoot
+        self.byteLimit = min(Self.maximumBytes, max(1024, byteLimit))
+    }
+
+    static var systemCrashRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
+    }
+
+    public static func latest(for game: String, paths: AppPaths) async throws -> URL? {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            guard let entry = try store.list().reversed().first(where: { $0.manifest.game == game && $0.manifest.endedAt != nil }),
+                try store.openFinished(entry.name) != nil else { return nil }
+            return RecordingStore.root.resolved(against: paths.root).appendingPathComponent(entry.name, isDirectory: true)
+        }
+    }
+
+    /// The caller owns the private ZIP in the temporary directory.
+    public func make(recording: URL) async throws -> URL {
+        try await BlockingIO.run {
+            try await makeOnIO(recording: recording)
+        }
+    }
+
+    private func makeOnIO(recording: URL) async throws -> URL {
+        let recordings = RecordingStore.root.resolved(against: paths.root)
+        guard recording.isFileURL, recording.deletingLastPathComponent().standardizedFileURL.path == recordings.standardizedFileURL.path,
+            let (source, manifest) = try RecordingStore(paths: paths).openFinished(recording.lastPathComponent) else {
+            throw LauncherError.busy("Recording unavailable")
+        }
+        let temporary = try ContainedFileSystem(root: temporaryRoot)
+        let id = UUID().uuidString
+        let workName = try SafeRelativePath("macgacha-recording-\(id)")
+        let workURL = workName.resolved(against: temporaryRoot)
+        let work = try temporary.createExclusiveDirectory(at: workName)
+        defer { try? work.removePinnedRoot(onlyIfEmpty: false) }
+        let stagePath = try SafeRelativePath("archive")
+        let stage = try work.createExclusiveDirectory(at: stagePath)
+        let digests = Set([manifest.launch?.digest].compactMap { $0 })
+        let summaryBudget = min(512 << 10, byteLimit / 3)
+        let fileBudget = byteLimit - summaryBudget
+        var staging = Staging(fs: stage, sanitizer: LogSanitizer(knownDigests: digests),
+            wineReservation: min(2 << 20, fileBudget / 4), remaining: fileBudget)
+
+        let verifiedTimeline = try? source.privateContentModificationDate(at: RecordingStore.timeline, matching: manifest.logIdentities?.timeline)
+        if manifest.logIdentities?.timeline != nil, verifiedTimeline != nil {
+            try staging.add(RecordingStore.timeline, from: source)
+        } else { staging.omissions.append("timeline.log: omitted because ownership could not be verified") }
+        for path in [RecordingStore.hud, RecordingCollectors.gameLog, RecordingCollectors.systemLog] {
+            try staging.add(path, from: source)
+        }
+
+        let evidence = (try? RecordingCollectors.timelineEvidence(in: source, manifest: manifest)) ?? .init()
+        let late = try stageCrashes(source: source, work: work, evidence: evidence, staging: &staging)
+        try stageSamples(source: source, staging: &staging)
+
+        let verifiedWine = try? source.privateContentModificationDate(at: RecordingStore.wine, matching: manifest.logIdentities?.wine)
+        if manifest.logIdentities?.wine != nil, verifiedWine != nil {
+            try staging.addWine(from: source)
+        } else { staging.omissions.append("wine.log: omitted because ownership could not be verified") }
+
+        let report = try RecordingSummary.render(in: source, manifest: manifest, hasLateCrash: late,
+            allowTimeline: manifest.logIdentities?.timeline != nil && verifiedTimeline != nil,
+            allowWine: manifest.logIdentities?.wine != nil && verifiedWine != nil)
+        try staging.addSummary(report, budget: summaryBudget)
+        try Task.checkCancellation()
+
+        let archiveName = try SafeRelativePath("recording.zip")
+        let archive = archiveName.resolved(against: workURL)
+        let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/ditto"),
+            arguments: ["-c", "-k", stagePath.resolved(against: workURL).path, archive.path],
+            environment: [:], currentDirectory: nil, timeout: .seconds(120),
+            timeoutWait: { try await Task.sleep(for: $0) })
+        guard result.exitCode == 0,
+            let bytes = try work.size(at: archiveName, requiringSingleLink: true), bytes > 0, bytes <= Self.maximumBytes + (8 << 20) else {
+            throw LauncherError.io("Recording archive could not be created")
+        }
+        try Task.checkCancellation()
+        let file = try work.openForWriting(at: archiveName, truncate: false)
+        defer { try? file.close() }
+        guard fchmod(file.fileDescriptor, 0o600) == 0 else { throw LauncherError.fileSystemFailure("Cannot protect recording archive") }
+        let name = try SafeRelativePath("MacGacha-Recording-\(id).zip")
+        try temporary.rename(from: SafeRelativePath("\(workName)/\(archiveName)"), to: name)
+        return name.resolved(against: temporaryRoot)
+    }
+
+    private func stageCrashes(source: ContainedFileSystem, work: ContainedFileSystem,
+        evidence: RecordingCollectors.TimelineEvidence, staging: inout Staging) throws -> Bool {
+        var seen = Set<Digest>()
+        var count = 0
+        let input = try work.createExclusiveDirectory(at: SafeRelativePath("reports"))
+        if let crash = try? source.pinDirectoryIfPresent(at: RecordingCollectors.crash) {
+            let entries = try crash.contentsOfRootDirectory(maximumEntries: 10)
+            for entry in entries where entry.description.wholeMatch(of: /(?:[1-9]|10)\.ips/) != nil {
+                let path = try SafeRelativePath("crash/\(count + 1).ips")
+                if let size = try? crash.size(at: entry, requiringSingleLink: true), size <= 8 << 20,
+                    let data = try? crash.readFile(at: entry, maxBytes: 8 << 20) {
+                    seen.insert(Self.digest(data))
+                    count += 1
+                    try staging.add(entry, from: crash, as: path, completeLastLine: true)
+                } else { staging.omissions.append("\(path): omitted because it could not be opened safely") }
+            }
+        }
+        var late = false
+        guard let crashRoot, !evidence.identities.isEmpty else { return false }
+        do {
+            guard let reports = try ContainedFileSystem(root: crashRoot.deletingLastPathComponent())
+                .pinDirectoryIfPresent(at: SafeRelativePath(crashRoot.lastPathComponent)) else { return false }
+            let path = try SafeRelativePath("candidate.ips")
+            try RecordingCollectors.visitCrashReports(in: reports, identities: evidence.identities) { data in
+                guard count < 10, seen.insert(Self.digest(data)).inserted else { return }
+                count += 1
+                late = true
+                try input.writeLaunchAtomically(data, to: path)
+                try staging.add(path, from: input, as: SafeRelativePath("crash/\(count).ips"), completeLastLine: true)
+            }
+        } catch {
+            try Task.checkCancellation()
+            staging.omissions.append("late crash reports: could not check or sanitize")
+        }
+        return late
+    }
+
+    private static func digest(_ data: Data) -> Digest {
+        var hasher = StreamingHasher(.sha256)
+        hasher.update(data)
+        return hasher.finalize()
+    }
+
+    private func stageSamples(source: ContainedFileSystem, staging: inout Staging) throws {
+        guard let hang = try? source.pinDirectoryIfPresent(at: FreezeCapture.hang) else { return }
+        for name in try hang.contentsOfRootDirectory(maximumEntries: 10)
+            where name.description.wholeMatch(of: /[0-9]{6}(?:-[0-9]{1,2})?/) != nil {
+            guard let capture = try? hang.pinDirectoryIfPresent(at: name) else {
+                staging.omissions.append("hang/\(name): omitted because it could not be opened safely")
+                continue
+            }
+            for file in try capture.contentsOfRootDirectory(maximumEntries: 8)
+                where file.description.wholeMatch(of: /[0-9]{1,10}-[0-9]{1,20}\.sample/) != nil {
+                try staging.add(file, from: capture, as: SafeRelativePath("hang/\(name)/\(file)"))
+            }
+        }
+    }
+
+    public static func diagnosticRecordings(paths: AppPaths) throws -> [DiagnosticRecording] {
+        let store = RecordingStore(paths: paths)
+        var latest: [String: DiagnosticRecording] = [:]
+        for entry in try store.list().reversed() where entry.manifest.endedAt != nil && latest[entry.manifest.game] == nil {
+            guard let (_, manifest) = try? store.openFinished(entry.name) else { continue }
+            latest[manifest.game] = DiagnosticRecording(game: manifest.game, folder: entry.name,
+                wine: manifest.logIdentities?.wine, timeline: manifest.logIdentities?.timeline,
+                digests: Set([manifest.launch?.digest].compactMap { $0 }))
+        }
+        return latest.values.sorted { $0.game < $1.game }
+    }
+
+    private struct Staging {
+        let fs: ContainedFileSystem
+        let sanitizer: LogSanitizer
+        let wineReservation: Int
+        var remaining: Int
+        var omissions: [String] = []
+        private var ancillaryAllowance: Int { max(0, remaining - wineReservation) }
+
+        mutating func add(_ path: SafeRelativePath, from source: ContainedFileSystem,
+            as destination: SafeRelativePath? = nil, completeLastLine: Bool = false) throws {
+            let destination = destination ?? path
+            do {
+                guard let size = try source.size(at: path, requiringSingleLink: true) else { return }
+                let allowance = ancillaryAllowance
+                guard size <= 65 << 20, size <= allowance else {
+                    omissions.append("\(destination): omitted for archive size limit")
+                    return
+                }
+                let input = try source.openForReading(at: path)
+                defer { try? input.close() }
+                let output = try fs.openForWriting(at: destination, truncate: true)
+                defer { try? output.close() }
+                let result: LogSanitizer.CopyResult
+                if path == RecordingCollectors.gameLog, size == 32 << 20 {
+                    let head = try sanitizer.copy(from: input, to: output, range: 0..<(8 << 20), outputLimit: allowance)
+                    let tail = try sanitizer.copy(from: input, to: output, range: (8 << 20)..<size,
+                        outputLimit: allowance - head.bytes, dropFirst: true)
+                    result = .init(bytes: head.bytes + tail.bytes, exhaustedBudget: head.exhaustedBudget || tail.exhaustedBudget)
+                } else {
+                    result = try sanitizer.copy(from: input, to: output, range: 0..<size, outputLimit: allowance,
+                        includeFinalLine: completeLastLine)
+                }
+                guard !result.exhaustedBudget else { throw LauncherError.io("Sanitized file exceeds export size limit") }
+                remaining -= result.bytes
+            } catch {
+                try? fs.removeFile(at: destination)
+                try Task.checkCancellation()
+                omissions.append("\(destination): omitted because it could not be sanitized")
+            }
+        }
+
+        mutating func addWine(from source: ContainedFileSystem) throws {
+            let path = RecordingStore.wine
+            do {
+                guard let size = try source.size(at: path, requiringSingleLink: true), size <= 384 << 20 else {
+                    throw LauncherError.io("Invalid Wine log size")
+                }
+                let input = try source.openForReading(at: path)
+                defer { try? input.close() }
+                let output = try fs.openForWriting(at: path, truncate: true)
+                defer { try? output.close() }
+                if size <= remaining {
+                    let result = try sanitizer.copy(from: input, to: output, range: 0..<size, outputLimit: remaining)
+                    if !result.exhaustedBudget { remaining -= result.bytes; return }
+                    try output.truncate(atOffset: 0)
+                    try output.seek(toOffset: 0)
+                }
+                let marker = Data("[… Wine log shortened for archive size limit …]\n".utf8)
+                guard remaining > marker.count else { throw LauncherError.io("No space for Wine excerpts") }
+                let headBudget = min(64 << 20, (remaining - marker.count) / 3)
+                let head = try sanitizer.copy(from: input, to: output, range: 0..<min(size / 2, Int64(headBudget)),
+                    outputLimit: headBudget)
+                try output.write(contentsOf: marker)
+                let tailOffset = head.bytes + marker.count
+                let tailBudget = remaining - tailOffset
+                var tailBytes = min(size / 2, Int64(tailBudget))
+                while true {
+                    let tail = try sanitizer.copy(from: input, to: output, range: (size - tailBytes)..<size,
+                        outputLimit: tailBudget)
+                    if !tail.exhaustedBudget {
+                        remaining -= tailOffset + tail.bytes
+                        break
+                    }
+                    try output.truncate(atOffset: UInt64(tailOffset))
+                    try output.seek(toOffset: UInt64(tailOffset))
+                    tailBytes /= 2
+                }
+                omissions.append("wine.log: retained the beginning and end within the archive size limit")
+            } catch {
+                try? fs.removeFile(at: path)
+                try Task.checkCancellation()
+                omissions.append("wine.log: omitted because it could not be sanitized")
+            }
+        }
+
+        func addSummary(_ report: String, budget: Int) throws {
+            let notice = "Check this archive for private details before you share it.\n"
+            let notes = omissions.prefix(100).map { sanitizer.sanitize($0) }
+            let suffix = Data((notes.joined(separator: "\n") + (notes.isEmpty ? "" : "\n") + notice).utf8)
+            let output = try fs.openForWriting(at: RecordingSummary.path, truncate: true)
+            defer { try? output.close() }
+            var available = max(0, budget - suffix.count)
+            for line in report.split(separator: "\n") where line != notice.dropLast() {
+                let bytes = Data((sanitizer.sanitize(String(line)) + "\n").utf8)
+                if bytes.count > available { break }
+                try output.write(contentsOf: bytes)
+                available -= bytes.count
+            }
+            if suffix.count <= budget { try output.write(contentsOf: suffix) }
+            else { try output.write(contentsOf: Data(notice.utf8)) }
+        }
+    }
+}

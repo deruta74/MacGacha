@@ -1088,6 +1088,26 @@ final class AppModel {
 
     func refreshLogs() async { logLines = Array((await services.recentLogLines(limit: 200)).suffix(200)) }
 
+    func latestRecording(for id: String) async -> URL? {
+        try? await RecordingExport.latest(for: id, paths: paths)
+    }
+
+    func makeRecordingArchive(for id: String) async throws -> URL {
+        guard !isExporting else { throw LauncherError.busy("Diagnostics export already in progress") }
+        isExporting = true
+        defer { isExporting = false }
+        guard let source = try await RecordingExport.latest(for: id, paths: paths) else {
+            throw LauncherError.busy("Recording unavailable")
+        }
+        return try await RecordingExport(paths: paths).make(recording: source)
+    }
+
+    func canCaptureFreeze(for id: String) async -> Bool { await launchServices.canCaptureFreeze(game: id) }
+
+    func captureFreeze(for id: String) async throws -> FreezeCaptureResult {
+        try await launchServices.captureFreeze(game: id)
+    }
+
     /// Returns a complete temporary ZIP. The caller owns the returned file.
     func makeDiagnosticBundle() async throws -> URL {
         guard !isExporting else { throw LauncherError.busy("Diagnostics export already in progress") }

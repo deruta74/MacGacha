@@ -51,7 +51,7 @@ enum RecordingSummary {
     }
 
     static func render(in fs: ContainedFileSystem, manifest: RecordingManifest,
-        hasLateCrash: Bool = false, additionalOutcomes: [String] = []) throws -> String {
+        hasLateCrash: Bool = false, allowTimeline: Bool = true, allowWine: Bool = true, additionalOutcomes: [String] = []) throws -> String {
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         var timeline = Timeline()
         var wine = Wine()
@@ -67,8 +67,22 @@ enum RecordingSummary {
                 failures.append("\(path): could not summarize")
             }
         }
-        try read(RecordingStore.timeline, limit: 65 << 20) { timeline.consume($0) }
-        try read(RecordingStore.wine, limit: 384 << 20) { wine.consume($0) }
+        if allowTimeline { try read(RecordingStore.timeline, limit: 65 << 20) { timeline.consume($0) } }
+        if allowWine {
+            var previous: String?
+            var afterCut = false
+            try read(RecordingStore.wine, limit: 384 << 20) { line in
+                if line.wholeMatch(of: /\[… [0-9]+ bytes (?:left out|dropped by recorder) …\]/) != nil {
+                    previous = nil
+                    afterCut = true
+                } else if afterCut { afterCut = false }
+                else {
+                    if let previous { wine.consume(previous) }
+                    previous = line
+                }
+            }
+            if let previous { wine.consume(previous) }
+        }
         try read(RecordingStore.hud, limit: 65 << 20) { hud.consume($0) }
 
         let launch = manifest.launch

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Foundation
+import LauncherCore
+import TestSupport
+import Testing
+@testable import Launch
+
+struct RecordingExportTests {
+    @Test func makesBoundedRedactedArchiveWithoutChangingRecordingAndChecksLateReports() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let root = try ContainedFileSystem(root: temp.url)
+        let crashRoot = temp.url.appendingPathComponent("reports")
+        let crashes = try root.createExclusiveDirectory(at: SafeRelativePath("reports"))
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz", at: date, timeZone: .gmt)
+        defer { withExtendedLifetime(lock) {} }
+        let wine = try #require(try folder.createOwnedFile(at: RecordingStore.wine))
+        let timeline = try #require(try folder.createOwnedFile(at: RecordingStore.timeline))
+        let manifest = RecordingManifest(game: "zzz", startedAt: date, bootSessionUUID: UUID().uuidString,
+            uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false,
+            logIdentities: .init(wine: wine.identity, timeline: timeline.identity),
+            endedAt: date.addingTimeInterval(30), stopReason: "ended", collected: ["crash/": "no matching crash report"])
+        try RecordingStore.write(manifest, fs: folder)
+        let head = "KEEP HEAD uid=1504875130\n"
+        let tail = "KEEP TAIL https://example.test/game?custom=test-token\n"
+        try wine.append(Data((head + String(repeating: "padding line\n", count: 20_000) + tail).utf8))
+        try timeline.append(Data("~2027-01-15T08:00:02.000+00:00 process appeared Game.exe pid=42 start=1800000001000000 game=yes\n".utf8))
+        try crashes.writeLaunchAtomically(Data("""
+            {"name":"Game"}
+            {"pid":42,"procLaunch":"2027-01-15 08:00:01.000 +0000","account":"late-account"}
+            """.utf8), to: SafeRelativePath("late.ips"))
+        try folder.createSymbolicLink(at: SafeRelativePath("system.log"), target: crashRoot.appendingPathComponent("late.ips").path)
+        let before = try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20)
+        let beforeManifest = try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192)
+        let runner = FakeProcessRunner { call in
+            let stage = try ContainedFileSystem(root: URL(fileURLWithPath: call.arguments[2]))
+            let input = try stage.readFile(at: RecordingStore.wine, maxBytes: 8000)
+            let log = String(decoding: input, as: UTF8.self)
+            #expect(log.contains("KEEP HEAD"))
+            #expect(log.contains("KEEP TAIL"))
+            #expect(!log.contains("1504875130"))
+            #expect(!log.contains("test-token"))
+            let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 8000), as: UTF8.self)
+            #expect(summary.contains("macOS crash report"))
+            #expect(summary.contains("system.log: omitted"))
+            let crash = String(decoding: try stage.readFile(at: SafeRelativePath("crash/1.ips"), maxBytes: 8000), as: UTF8.self)
+            #expect(!crash.contains("late-account"))
+            #expect(try stage.allocatedBytes(maximumEntries: 128) <= 64 << 10)
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: crashRoot, temporaryRoot: temp.url,
+            byteLimit: 8000).make(recording: directory)
+        #expect(try Data(contentsOf: archive) == Data("zip".utf8))
+        #expect(try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20) == before)
+        #expect(try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192) == beforeManifest)
+        #expect(try folder.itemType(at: SafeRelativePath("crash")) == nil)
+    }
+}
