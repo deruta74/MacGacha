@@ -15,38 +15,15 @@ public struct SessionLog: Sendable {
     /// through finish() so its supervisor remains alive for the session.
     public var processOutput: ProcessOutput { storage.receiver?.output ?? .discard }
     private let storage: Storage
-    /// Unlike a pipe, SO_NOSIGPIPE protects a surviving child when the launcher
-    /// exits. Nonblocking writes may lose diagnostics under pressure, never stall play.
-    private final class Receiver: Sendable {
-        let output: ProcessOutput
-        let input: Int32
-        let source: any DispatchSourceRead
-
-        init?() {
-            var pair = [Int32](repeating: -1, count: 2)
-            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return nil }
-            var enabled: Int32 = 1
-            guard pair.allSatisfy({ fcntl($0, F_SETFD, FD_CLOEXEC) == 0 && fcntl($0, F_SETFL, O_NONBLOCK) == 0 }),
-                setsockopt(pair[1], SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0
-            else { close(pair[0]); close(pair[1]); return nil }
-            let fd = pair[0]
-            input = fd
-            output = .session(ProcessOutputStream(handle: FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)))
-            source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "MacGacha.session.output", qos: .utility))
-            source.setCancelHandler { close(fd) }
-        }
-        deinit { source.cancel() }
-    }
-
     private final class Storage: Sendable {
         struct State { var truncated = false; var finished = false }
         let fs: ContainedFileSystem, path: SafeRelativePath, file: ContainedFileSystem.OwnedRegularFile, limit: Int64
         let state = Mutex(State())
-        let receiver: Receiver?
+        let receiver: LogOutputSocket?
         let timer = Mutex<LogTickCancellation?>(nil)
         init(fs: ContainedFileSystem, path: SafeRelativePath, file: ContainedFileSystem.OwnedRegularFile, limit: Int64, capture: Bool = false) {
             self.fs = fs; self.path = path; self.file = file; self.limit = limit
-            receiver = capture ? Receiver() : nil
+            receiver = capture ? LogOutputSocket(label: "MacGacha.session.output", qos: .utility) : nil
             receiver?.source.setEventHandler { [weak self] in self?.drain() }
             receiver?.source.activate()
         }

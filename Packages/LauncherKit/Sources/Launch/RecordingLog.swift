@@ -80,17 +80,17 @@ package final class RecordingLog: Sendable {
         state.withLock { $0.takeWriteFailure() }
     }
 
-    package func finish() throws {
+    package func finish(durable: Bool = true) throws {
         try state.withLock { writer in
             writer.stopped = true
             writer.file = nil
-            try Self.finalize(files: files)
+            try Self.finalize(files: files, durable: durable)
             if let failure = writer.takeWriteFailure() { throw failure }
         }
     }
 
-    package static func finalize(fs: ContainedFileSystem, name: SafeRelativePath) throws {
-        try finalize(files: Files(fs: fs, name: name))
+    package static func finalize(fs: ContainedFileSystem, name: SafeRelativePath, durable: Bool = true) throws {
+        try finalize(files: Files(fs: fs, name: name), durable: durable)
     }
 
     private func append(_ data: Data, writer: inout Writer) throws {
@@ -106,10 +106,7 @@ package final class RecordingLog: Sendable {
             let segmentOffset = writer.tailWritten % limits.segment
             if segmentOffset == 0 {
                 if writer.tailWritten == 0, let head = writer.file {
-                    try head.fullSync()
                     try files.save(Journal(limits: limits, identity: head.identity))
-                } else {
-                    try writer.file?.fullSync()
                 }
                 writer.file = try files.fs.createOwnedFile(at: files.segment(writer.tailWritten / limits.segment + 1))
             }
@@ -122,7 +119,6 @@ package final class RecordingLog: Sendable {
             // Keep the byte before the cut to recognize a cut already at a line boundary.
             let oldest = max(0, writer.tailWritten - limits.tail - 1) / limits.segment + 1
             if writer.oldestSegment < oldest {
-                try tail.fullSync()
                 while writer.oldestSegment < oldest {
                     try files.fs.removeFile(at: files.segment(writer.oldestSegment))
                     writer.oldestSegment += 1
@@ -131,10 +127,10 @@ package final class RecordingLog: Sendable {
         }
     }
 
-    private static func finalize(files: Files) throws {
+    private static func finalize(files: Files, durable: Bool) throws {
         let fs = files.fs, name = files.name
         guard try fs.size(at: files.journal, requiringSingleLink: true) != nil else {
-            if try fs.size(at: name, requiringSingleLink: true) != nil { try fs.fullSync(at: name) }
+            if try fs.size(at: name, requiringSingleLink: true) != nil { try fs.synchronizeFile(at: name, durable: durable) }
             return
         }
         var journal = try JSONDecoder().decode(Journal.self, from: fs.readFile(at: files.journal, maxBytes: 4096))
@@ -166,7 +162,7 @@ package final class RecordingLog: Sendable {
                 try file.append(data)
                 return true
             }
-            try file.fullSync()
+            try fs.synchronizeFile(at: name, durable: durable)
             journal.complete = true
             try files.save(journal)
         }

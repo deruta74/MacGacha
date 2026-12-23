@@ -21,6 +21,9 @@ func bundleContainsExpectedFiles() async throws {
     for name in ["wine.log", "game.log", "macgacha-extra.log", "macgacha.bad.log", "macgacha.01.log"] {
         try Data("planted-secret\n".utf8).write(to: logs.appendingPathComponent(name))
     }
+    let logFS = try ContainedFileSystem(root: logs)
+    try logFS.writeLaunchAtomically(Data("recording-only\n".utf8),
+        to: SafeRelativePath("Recordings/genshin-20261223-144125/wine.log"))
     let outside = root.appendingPathComponent("outside.log")
     try Data("must not be copied".utf8).write(to: outside)
     try FileManager.default.createSymbolicLink(at: logs.appendingPathComponent("macgacha.2.log"), withDestinationURL: outside)
