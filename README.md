@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](readme/README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](readme/README.ja.md)
 
-> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) is out**: the install window finds games you already have in CrossOver, Whisky, Yaagl and Games folders or in any folder you choose, frame limits that don't divide the display refresh rate are left to the game so it runs at the limit you set, and Settings are grouped into pages. Already on 0.3.1 or later? MacGacha updates itself. Found something? Please [report it](#feedback).
+> ✨ **[MacGacha 0.5.2](https://github.com/deruta74/MacGacha/releases/tag/v0.5.2) is out**: a game can start by itself when its update finishes, Wine profiles have names and a switch next to Play, Report a Bug… fills in the GitHub form for you, and new Wine, DXMT and D3DMetal versions can arrive without a MacGacha update. Already on 0.3.1 or later? MacGacha updates itself. Found something? Please [report it](#feedback).
 
 A native macOS launcher for **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** and **Petit Planet** on Apple Silicon. It installs, updates and verifies the games from HoYoverse's official servers, manages Wine / DXMT / D3DMetal runtimes, and starts each game with one click.
 

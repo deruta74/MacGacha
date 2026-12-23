@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-0078D4?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) を公開しました**。インストール画面で、CrossOver、Whisky、Yaagl、Games の各フォルダや任意に選んだフォルダから既存のゲームを見つけられるようになりました。ディスプレイのリフレッシュレートを割り切れないフレームレート制限はゲーム側に任せ、設定どおりのフレームレートで動作します。設定はページごとに整理されました。すでに 0.3.1 以降をお使いの場合は、MacGacha が自動更新します。気になる点があれば[ご報告ください](#feedback)。
+> ✨ **[MacGacha 0.5.2](https://github.com/deruta74/MacGacha/releases/tag/v0.5.2) を公開しました**。アップデートの完了後にゲームを自動で起動できるようになりました。Wine プロファイルに名前を付け、プレイボタンの横で切り替えられます。「不具合を報告…」は GitHub のフォームを自動で入力します。Wine、DXMT、D3DMetal の新しいバージョンは、MacGacha のアップデートなしで届くようになりました。すでに 0.3.1 以降をお使いの場合は、MacGacha が自動更新します。気になる点があれば[ご報告ください](#feedback)。
 
 Apple Silicon で **『原神』**、**『崩壊：スターレイル』**、**『ゼンレスゾーンゼロ』**、**『崩壊3rd』**、**『プチプラネット』** を利用するための、macOS ネイティブのランチャーです。HoYoverse の公式サーバーからゲームをインストール、更新、検証し、Wine / DXMT / D3DMetal の実行環境を管理して、各ゲームをワンクリックで起動します。
 
