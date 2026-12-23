@@ -9,7 +9,7 @@ struct RecordingPrefix: Codable, Sendable {
     let identity: FileSystemIdentity
 }
 
-struct RecordingCollectors: Sendable {
+package struct RecordingCollectors: Sendable {
     let paths: AppPaths
     let runner: any ProcessRunner
     let crashRoot: URL?
@@ -48,9 +48,12 @@ struct RecordingCollectors: Sendable {
         }
         if collected["system.log"] == nil {
             do {
-                try await collectSystemLog(to: folder, interval: interval, identities: evidence.identities, freezes: evidence.freezes)
-                collected["system.log"] = "collected"
-            } catch { collected["system.log"] = "log show unavailable, failed or timed out" }
+                let limited = try await collectSystemLog(to: folder, interval: interval, identities: evidence.identities,
+                    freezes: evidence.freezes, confirmedThrough: evidence.confirmedThrough)
+                collected["system.log"] = limited ? "collected (32 MiB output limit)" : "collected"
+            } catch LauncherError.io("Process timed out") { collected["system.log"] = "log show timed out" }
+            catch LauncherError.io("log show failed") { collected["system.log"] = "log show unavailable (non-zero exit)" }
+            catch { collected["system.log"] = "could not collect system log" }
             try Self.checkpoint(collected, manifest: &result, in: folder)
         }
         if collected["crash/"] == nil {
@@ -131,23 +134,26 @@ struct RecordingCollectors: Sendable {
         }
     }
 
-    func collectSystemLog(to folder: ContainedFileSystem, interval: ClosedRange<Date>,
-        identities: [ProcessIdentity], freezes: [Date]) async throws {
+    @discardableResult func collectSystemLog(to folder: ContainedFileSystem, interval: ClosedRange<Date>,
+        identities: [ProcessIdentity], freezes: [Date], confirmedThrough: [ProcessIdentity: Date] = [:]) async throws -> Bool {
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(60))
         let segments = Self.windows(interval: interval, freezes: freezes)
-        let predicate = Self.predicate(pids: Set(identities.prefix(Self.maxIdentities).map(\.pid)).filter { $0 > 0 }.sorted())
+        let queries = segments.flatMap {
+            Self.verifiedQueries(in: $0, identities: identities.prefix(Self.maxIdentities),
+                confirmedThrough: confirmedThrough, limit: max(2, 24 / segments.count))
+        }
         let date = DateFormatter()
         date.locale = Locale(identifier: "en_US_POSIX")
         date.timeZone = .gmt
         date.dateFormat = "yyyy-MM-dd HH:mm:ssZ"
-        let temporary = try SafeRelativePath(".system-log-\(UUID().uuidString)")
+        let temporary = try SafeRelativePath(".system-log.collecting")
         let output = try folder.openForWriting(at: temporary, truncate: true)
         defer { try? output.close(); try? folder.removeFile(at: temporary) }
         var remaining = Self.systemLimit
-        for segment in segments where remaining > 0 {
+        for (segment, pids) in queries where remaining > 0 {
             let arguments = ["show", "--style", "compact", "--start", date.string(from: segment.lowerBound),
                 "--end", date.string(from: segment.upperBound), "--info", "--no-pager", "--color", "none",
-                "--predicate", predicate]
+                "--predicate", Self.predicate(pids: pids)]
             let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/log"), arguments: arguments,
                 environment: [:], currentDirectory: nil, timeout: clock.now.duration(to: deadline), timeoutWait: timeoutWait)
             guard result.exitCode == 0 else { throw LauncherError.io("log show failed") }
@@ -161,6 +167,7 @@ struct RecordingCollectors: Sendable {
         }
         try output.close()
         try folder.rename(from: temporary, to: Self.systemLog)
+        return remaining == 0
     }
 
     private static func windows(interval: ClosedRange<Date>, freezes: [Date]) -> [ClosedRange<Date>] {
@@ -179,6 +186,36 @@ struct RecordingCollectors: Sendable {
             } else { merged.append(window) }
         }
         return merged
+    }
+
+    /// Split the fixed collection windows so PID predicates only run between a
+    /// recorded kernel start and the last instant that identity was seen alive.
+    /// In a busy process tree, keep fixed macOS filters if subdivision exceeds
+    /// the command budget. The log tool dates have whole-second precision.
+    private static func verifiedQueries(in window: ClosedRange<Date>, identities: ArraySlice<ProcessIdentity>,
+        confirmedThrough: [ProcessIdentity: Date], limit: Int) -> [(ClosedRange<Date>, [Int32])] {
+        let lifetimes: [(Int32, ClosedRange<Date>)] = identities.compactMap { identity in
+            guard identity.pid > 0, let seen = confirmedThrough[identity] else { return nil }
+            let start = Date(timeIntervalSince1970: (Double(identity.startTime) / 1e6).rounded(.up))
+            let end = Date(timeIntervalSince1970: seen.timeIntervalSince1970.rounded(.down))
+            let windowStart = Date(timeIntervalSince1970: window.lowerBound.timeIntervalSince1970.rounded(.up))
+            let windowEnd = Date(timeIntervalSince1970: window.upperBound.timeIntervalSince1970.rounded(.down))
+            let lower = max(windowStart, start), upper = min(windowEnd, end)
+            return lower < upper ? (identity.pid, lower...upper) : nil
+        }
+        guard !lifetimes.isEmpty else { return [(window, [])] }
+        let points = Set([window.lowerBound, window.upperBound] + lifetimes.flatMap { [$0.1.lowerBound, $0.1.upperBound] }).sorted()
+        var queries: [(ClosedRange<Date>, [Int32])] = []
+        for (start, end) in zip(points, points.dropFirst()) {
+            let lower = Date(timeIntervalSince1970: start.timeIntervalSince1970.rounded(.down))
+            let upper = Date(timeIntervalSince1970: end.timeIntervalSince1970.rounded(.down))
+            let pids = Set(lifetimes.compactMap { pid, life in life.contains(lower) && life.contains(upper) ? pid : nil }).sorted()
+            if let previous = queries.last, previous.1 == pids {
+                queries[queries.count - 1] = (previous.0.lowerBound...end, pids)
+            } else { queries.append((start...end, pids)) }
+            if queries.count > limit { return [(window, [])] }
+        }
+        return queries
     }
 
     private static func predicate(pids: [Int32]) -> String {
@@ -257,22 +294,45 @@ struct RecordingCollectors: Sendable {
     struct TimelineEvidence {
         var identities: [ProcessIdentity] = []
         var freezes: [Date] = []
+        var confirmedThrough: [ProcessIdentity: Date] = [:]
     }
 
     static func timelineEvidence(in folder: ContainedFileSystem, manifest: RecordingManifest) throws -> TimelineEvidence {
         guard let identity = manifest.logIdentities?.timeline,
-            try folder.privateContentModificationDate(at: RecordingStore.timeline, matching: identity) != nil else { return TimelineEvidence() }
+            try folder.privateContentModificationDate(at: RecordingStore.timeline, matching: identity) != nil,
+            let bytes = try folder.size(at: RecordingStore.timeline), bytes <= 65 << 20 else { return TimelineEvidence() }
         var result = TimelineEvidence()
         var seen = Set<ProcessIdentity>()
-        try RecordingText.lines(in: folder, path: RecordingStore.timeline) { line in
-            if result.identities.count < maxIdentities, line.contains(" process appeared ") {
-                let fields = line.split(separator: " ").suffix(3)
+        try RecordingText.lines(in: folder, path: RecordingStore.timeline, deadline: ContinuousClock.now.advanced(by: .seconds(10))) { line in
+            if line.contains(" process appeared ") || line.contains(" process exited ") {
+                let entry = line.split(separator: " ", maxSplits: 1)
+                guard entry.count == 2, let timestamp = RecordingText.timestamp(entry[0]) else { return }
+                let exited = entry[1].hasPrefix("process exited ")
+                guard exited || entry[1].hasPrefix("process appeared ") else { return }
+                let words = line.split(separator: " ")
+                let hasSeen = words.last?.hasPrefix("seen=") == true
+                let fields = words.suffix(hasSeen ? 4 : 3)
                 guard let pidField = fields.first, pidField.hasPrefix("pid="),
                     let pid = Int32(pidField.dropFirst(4)), pid > 0,
                     let startField = fields.dropFirst().first, startField.hasPrefix("start="),
                     let start = UInt64(startField.dropFirst(6)) else { return }
+                let started = Double(start) / 1e6
+                guard started >= manifest.startedAt.timeIntervalSince1970 - 2,
+                    manifest.endedAt.map({ started <= $0.timeIntervalSince1970 + 2 }) ?? true else { return }
                 let identity = ProcessIdentity(pid: pid, startTime: start)
-                if seen.insert(identity).inserted { result.identities.append(identity) }
+                if !seen.contains(identity) {
+                    guard !exited, result.identities.count < maxIdentities else { return }
+                    seen.insert(identity)
+                    result.identities.append(identity)
+                }
+                // Older timelines can verify crash identities but lack a pre-scan time bound.
+                if hasSeen {
+                    guard let field = fields.last, field.hasPrefix("seen="), let seconds = Double(field.dropFirst(5)),
+                        seconds.isFinite else { return }
+                    let last = min(timestamp, Date(timeIntervalSince1970: seconds))
+                    guard last.timeIntervalSince1970 >= started else { return }
+                    result.confirmedThrough[identity] = max(result.confirmedThrough[identity] ?? last, last)
+                }
             } else if result.freezes.count < 10, line.hasSuffix("freeze capture started"),
                 let stamp = line.split(separator: " ").first, let date = RecordingText.timestamp(stamp) {
                 result.freezes.append(date)
@@ -282,7 +342,7 @@ struct RecordingCollectors: Sendable {
     }
 
     static func publish(_ path: SafeRelativePath, in folder: ContainedFileSystem, write: (FileHandle) throws -> Void) throws {
-        let temporary = try SafeRelativePath(".collection-\(UUID().uuidString)")
+        let temporary = try SafeRelativePath(".collection-working")
         let handle = try folder.openForWriting(at: temporary, truncate: true)
         defer { try? handle.close(); try? folder.removeFile(at: temporary) }
         try write(handle)
@@ -299,7 +359,7 @@ enum RecordingText {
 
     /// Bounded line assembly, including a line split across read blocks.
     static func lines(in fs: ContainedFileSystem, path: SafeRelativePath, maximumLine: Int = 64 << 10,
-        deadline: ContinuousClock.Instant? = nil, consume: (String) throws -> Void) throws {
+        deadline: ContinuousClock.Instant? = nil, includePartial: Bool = true, consume: (String) throws -> Void) throws {
         var bytes = Data()
         var oversized = false
         try fs.readFile(at: path) { chunk in
@@ -318,6 +378,6 @@ enum RecordingText {
                 start = end + 1
             }
         }
-        if !oversized, !bytes.isEmpty { try consume(String(decoding: bytes, as: UTF8.self)) }
+        if includePartial, !oversized, !bytes.isEmpty { try consume(String(decoding: bytes, as: UTF8.self)) }
     }
 }

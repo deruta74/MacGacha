@@ -9,7 +9,7 @@ import Testing
 struct RecordingEventsTests {
     @Test func recordsInitialStateAndChangesOnce() {
         let lines = Mutex<[String]>([])
-        let events = RecordingEvents { line in lines.withLock { $0.append(line) } }
+        let events = RecordingEvents(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { line in lines.withLock { $0.append(line) } }
         let signals: [RecordingEvent] = [
             .thermal("nominal"), .lowPower(false), .power("AC"), .displayAsleep(false),
             .display("1920x1080 60 Hz"), .audio("built-in 2 channels"), .frontmost(nil),
@@ -32,7 +32,7 @@ struct RecordingEventsTests {
 
     @Test func recordsOnlySessionProcessesAndGameFocus() {
         let lines = Mutex<[String]>([])
-        let events = RecordingEvents { line in lines.withLock { $0.append(line) } }
+        let events = RecordingEvents(now: { Date(timeIntervalSince1970: 1_800_000_000) }) { line in lines.withLock { $0.append(line) } }
         let game = ProcessIdentity(pid: 42, startTime: 123)
         let process = InspectedProcess(identity: game, executablePath: "/install/Game.exe",
             arguments: ["Game.exe", "private arguments"])
@@ -42,8 +42,8 @@ struct RecordingEventsTests {
         events.receive(.frontmost(42))
         events.observe([], games: [])
         #expect(lines.withLock { $0 } == [
-            "game frontmost no", "process appeared Game.exe pid=42 start=123 game=yes",
-            "game frontmost yes", "process exited Game.exe pid=42 start=123 game=yes", "game frontmost no",
+            "game frontmost no", "process appeared Game.exe pid=42 start=123 game=yes seen=1800000000.0",
+            "game frontmost yes", "process exited Game.exe pid=42 start=123 game=yes seen=1800000000.0", "game frontmost no",
         ])
     }
 }

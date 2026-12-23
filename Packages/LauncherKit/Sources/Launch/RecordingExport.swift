@@ -58,7 +58,18 @@ public struct RecordingExport: Sendable {
         let workName = try SafeRelativePath("macgacha-recording-\(id)")
         let workURL = workName.resolved(against: temporaryRoot)
         let work = try temporary.createExclusiveDirectory(at: workName)
-        defer { try? work.removePinnedRoot(onlyIfEmpty: false) }
+        let result: Result<URL, any Error>
+        do {
+            result = .success(try await buildArchive(from: source, manifest: manifest, work: work,
+                workURL: workURL, workName: workName, temporary: temporary, id: id))
+        } catch { result = .failure(error) }
+        try? await BlockingIO.finish { try work.removePinnedRoot(onlyIfEmpty: false) }
+        return try result.get()
+    }
+
+    private func buildArchive(from source: ContainedFileSystem, manifest: RecordingManifest,
+        work: ContainedFileSystem, workURL: URL, workName: SafeRelativePath, temporary: ContainedFileSystem,
+        id: String) async throws -> URL {
         let stagePath = try SafeRelativePath("archive")
         let stage = try work.createExclusiveDirectory(at: stagePath)
         let digests = Set([manifest.launch?.digest].compactMap { $0 })
@@ -76,7 +87,7 @@ public struct RecordingExport: Sendable {
         }
 
         let evidence = (try? RecordingCollectors.timelineEvidence(in: source, manifest: manifest)) ?? .init()
-        let late = try stageCrashes(source: source, work: work, evidence: evidence, staging: &staging)
+        let late = try stageCrashes(source: source, evidence: evidence, staging: &staging)
         try stageSamples(source: source, staging: &staging)
 
         let verifiedWine = try? source.privateContentModificationDate(at: RecordingStore.wine, matching: manifest.logIdentities?.wine)
@@ -109,11 +120,10 @@ public struct RecordingExport: Sendable {
         return name.resolved(against: temporaryRoot)
     }
 
-    private func stageCrashes(source: ContainedFileSystem, work: ContainedFileSystem,
+    private func stageCrashes(source: ContainedFileSystem,
         evidence: RecordingCollectors.TimelineEvidence, staging: inout Staging) throws -> Bool {
         var seen = Set<Digest>()
         var count = 0
-        let input = try work.createExclusiveDirectory(at: SafeRelativePath("reports"))
         if let crash = try? source.pinDirectoryIfPresent(at: RecordingCollectors.crash) {
             let entries = try crash.contentsOfRootDirectory(maximumEntries: 10)
             for entry in entries where entry.description.wholeMatch(of: /(?:[1-9]|10)\.ips/) != nil {
@@ -131,13 +141,11 @@ public struct RecordingExport: Sendable {
         do {
             guard let reports = try ContainedFileSystem(root: crashRoot.deletingLastPathComponent())
                 .pinDirectoryIfPresent(at: SafeRelativePath(crashRoot.lastPathComponent)) else { return false }
-            let path = try SafeRelativePath("candidate.ips")
             try RecordingCollectors.visitCrashReports(in: reports, identities: evidence.identities) { data in
                 guard count < 10, seen.insert(Self.digest(data)).inserted else { return }
                 count += 1
                 late = true
-                try input.writeLaunchAtomically(data, to: path)
-                try staging.add(path, from: input, as: SafeRelativePath("crash/\(count).ips"), completeLastLine: true)
+                try staging.addCrash(data, at: SafeRelativePath("crash/\(count).ips"))
             }
         } catch {
             try Task.checkCancellation()
@@ -217,6 +225,24 @@ public struct RecordingExport: Sendable {
                 try? fs.removeFile(at: destination)
                 try Task.checkCancellation()
                 omissions.append("\(destination): omitted because it could not be sanitized")
+            }
+        }
+
+        mutating func addCrash(_ data: Data, at path: SafeRelativePath) throws {
+            guard data.count <= ancillaryAllowance else {
+                omissions.append("\(path): omitted for archive size limit")
+                return
+            }
+            do {
+                let output = try fs.openForWriting(at: path, truncate: true)
+                defer { try? output.close() }
+                let result = try sanitizer.copy(report: data, to: output, outputLimit: ancillaryAllowance)
+                guard !result.exhaustedBudget else { throw LauncherError.io("Sanitized crash report exceeds archive size limit") }
+                remaining -= result.bytes
+            } catch {
+                try? fs.removeFile(at: path)
+                try Task.checkCancellation()
+                omissions.append("\(path): omitted because it could not be sanitized")
             }
         }
 

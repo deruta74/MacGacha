@@ -39,7 +39,7 @@ struct RecordingCollectorsTests {
         let end = start.addingTimeInterval(10_800)
         let freeze = start.addingTimeInterval(5000)
         let identities = [ProcessIdentity(pid: 42, startTime: 1)]
-        try await collectors.collectSystemLog(to: fs, interval: start...end, identities: identities, freezes: [freeze])
+        try await collectors.collectSystemLog(to: fs, interval: start...end, identities: identities, freezes: [freeze], confirmedThrough: [identities[0]: end])
         let calls = runner.invocations
         #expect(calls.count == 3)
         #expect(calls.map { $0.arguments[6] } == [
@@ -53,6 +53,24 @@ struct RecordingCollectorsTests {
             #expect(predicate.contains(term))
         }
         #expect(try fs.size(at: SafeRelativePath("system.log")) == 21)
+    }
+
+    @Test func processPredicatesNeverQueryAfterLastVerifiedIdentity() async throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let runner = FakeProcessRunner()
+        let collector = RecordingCollectors(paths: AppPaths(root: temp.url), runner: runner, crashRoot: nil)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let helper = ProcessIdentity(pid: 42, startTime: 1_800_000_005_250_000)
+        let lastSeen = start.addingTimeInterval(15.75)
+        try await collector.collectSystemLog(to: fs, interval: start...start.addingTimeInterval(60), identities: [helper],
+            freezes: [], confirmedThrough: [helper: lastSeen])
+        let processCalls = runner.invocations.filter { $0.arguments.last?.contains("processIdentifier") == true }
+        #expect(processCalls.count == 1)
+        #expect(processCalls.first?.arguments[4] == "2027-01-15 08:00:06+0000")
+        #expect(processCalls.first?.arguments[6] == "2027-01-15 08:00:15+0000")
+        #expect(runner.invocations.contains { $0.arguments[6] == "2027-01-15 08:01:00+0000"
+            && $0.arguments.last?.contains("processIdentifier") == false })
     }
 
     @Test(arguments: [false, true]) func systemLogFailureDoesNotPublish(timeout: Bool) async throws {

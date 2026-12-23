@@ -272,15 +272,15 @@ package final class LaunchRecorder: Sendable {
     func startEvents(_ source: @escaping RecordingEventSource) {
         eventObservation.withLock { observation in
             guard observation == nil, isCapturing else { return }
-            let events = RecordingEvents { [weak self] in self?.append(line: $0) }
+            let events = RecordingEvents(now: now) { [weak self] in self?.append(line: $0) }
             observation = (events, Task.detached(priority: .utility) {
                 await source { events.receive($0) }
             })
         }
     }
 
-    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity]) {
-        eventObservation.withLock { $0?.0.observe(processes, games: Set(games)) }
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], at date: Date) {
+        eventObservation.withLock { $0?.0.observe(processes, games: Set(games), at: date) }
     }
 
     package func append(line: String) { append(line: line, at: now()) }
@@ -292,7 +292,7 @@ package final class LaunchRecorder: Sendable {
     }
 
     /// Closing is ordered behind the reader and the writer. The launch owner never waits for disk.
-    package func finish(reason: String, at end: Date? = nil, playSeconds: Double? = nil) {
+    package func finish(reason: String, at end: Date? = nil, playSeconds: Double? = nil, estimatedExit: Date? = nil) {
         let requested = pending.withLock { pending in
             guard pending.reason == nil else { return false }
             pending.reason = reason
@@ -309,9 +309,9 @@ package final class LaunchRecorder: Sendable {
             socket.queue.async { [self] in
                 drain(turns: 128)
                 socket.source.cancel()
-                endInput(reason: reason, at: end, playSeconds: playSeconds)
+                endInput(reason: reason, at: end, playSeconds: playSeconds, estimatedExit: estimatedExit)
             }
-        } else { endInput(reason: reason, at: end, playSeconds: playSeconds) }
+        } else { endInput(reason: reason, at: end, playSeconds: playSeconds, estimatedExit: estimatedExit) }
     }
 
     package func waitUntilFinished() async {
@@ -473,7 +473,7 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    private func endInput(reason: String, at end: Date?, playSeconds: Double?) {
+    private func endInput(reason: String, at end: Date?, playSeconds: Double?, estimatedExit: Date?) {
         frame.withLock { frame in
             if let receivedAt = frame.receivedAt {
                 enqueue(frame.data, source: .child(Receipt(startsLine: frame.startsLine, first: receivedAt, remaining: receivedAt)))
@@ -509,6 +509,7 @@ package final class LaunchRecorder: Sendable {
                     try manifest.withLock {
                         $0.endedAt = max($0.startedAt, end ?? now())
                         $0.playSeconds = playSeconds
+                        $0.estimatedExit = estimatedExit
                         $0.stopReason = endReason
                         try RecordingStore.write($0, fs: fs)
                     }

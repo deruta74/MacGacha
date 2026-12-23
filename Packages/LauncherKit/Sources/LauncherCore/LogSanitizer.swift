@@ -21,13 +21,15 @@ public struct LogSanitizer: Sendable {
     private static let userInfo = try! NSRegularExpression(pattern: #"(?i)(\b[a-z][a-z0-9+.-]{1,20}://)[^/\s"'<>@]+@"#)
     private static let home = try! NSRegularExpression(pattern: #"(?i)(?:/|\\+/)(?:Users|home)(?:/|\\+/)[^/\\\r\n"'<>]+"#)
     private static let windowsHome = try! NSRegularExpression(pattern: #"(?i)(?:[a-z]:)?\\+Users\\+[^\\/\r\n"'<>]+"#)
-    private static let ipv4 = try! NSRegularExpression(pattern: #"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])"#)
+    private static let ipv4 = try! NSRegularExpression(pattern: #"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])"#)
     private static let ipv6 = try! NSRegularExpression(
         pattern: #"(?i)(?<![0-9a-z.:])(?=[0-9a-f:.]*:[0-9a-f:.]*:)[0-9a-f:.]+(?:%[0-9a-z_.-]+)?(?![0-9a-z.:])"#)
     private static let opaque = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9_+/-])[A-Za-z0-9_+/-]{24,}={0,2}(?![A-Za-z0-9_+/-])"#)
     private static let openValue = try! NSRegularExpression(
         pattern: #"(?i)(?:token|ticket|password|passwd|secret|session|cookie|auth_?key|authorization|uid|aid|mid|account|device_?id)["']?\s*[:=]\s*(?:(?:bearer|basic)\s*)?["']?\s*$"#)
+    private static let receipt = try! NSRegularExpression(
+        pattern: #"^~[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}(?:Z|[+-][0-9]{2}:[0-9]{2}) "#)
     private static let bareValue = try! NSRegularExpression(pattern: #"^[A-Za-z0-9+/=_-]{4,}$"#)
     private static let gap = try! NSRegularExpression(pattern: #"^\[… [0-9]+ bytes (?:left out|dropped by recorder) …\]$"#)
 
@@ -70,6 +72,7 @@ public struct LogSanitizer: Sendable {
                 return octets.count == 4 && octets.first != 127 ? "<redacted>" : nil
             }
         }
+        guard text.utf8.count >= 24 else { return text }
         return Self.transform(Self.opaque, in: text) { digests.contains($0.lowercased()) ? nil : "<redacted>" }
     }
 
@@ -121,6 +124,22 @@ public struct LogSanitizer: Sendable {
         return CopyResult(bytes: stream.written, exhaustedBudget: stream.exhausted)
     }
 
+    /// Crash reports are already read into bounded memory for identity checks.
+    /// Sanitize them directly so temporary storage never contains a raw copy.
+    package func copy(report data: Data, to output: FileHandle, outputLimit: Int) throws -> CopyResult {
+        var stream = Stream(sanitizer: self, output: output, limit: outputLimit, skipFirst: false)
+        var start = data.startIndex
+        while start < data.endIndex, !stream.exhausted {
+            try Task.checkCancellation()
+            let end = data[start...].firstIndex(of: 10) ?? data.endIndex
+            let line = data[start..<end]
+            try stream.accept(line, length: line.count)
+            start = end + 1
+        }
+        try stream.flush()
+        return CopyResult(bytes: stream.written, exhaustedBudget: stream.exhausted)
+    }
+
     private struct Stream {
         let sanitizer: LogSanitizer
         let output: FileHandle
@@ -152,7 +171,7 @@ public struct LogSanitizer: Sendable {
                 }
                 raw = text
             }
-            if Self.matches(LogSanitizer.gap, raw) {
+            if raw.hasPrefix("[… "), Self.matches(LogSanitizer.gap, raw) {
                 pending = nil
                 try emit(raw)
                 skipFirst = true
@@ -177,7 +196,8 @@ public struct LogSanitizer: Sendable {
                 continued = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 return
             }
-            if mayFold, raw.first?.isWhitespace == true || Self.matches(LogSanitizer.bareValue, raw) { return }
+            let body = Self.receiptBody(raw)
+            if mayFold, body.first?.isWhitespace == true || Self.matches(LogSanitizer.bareValue, String(body)) { return }
             mayFold = false
             let safe = sanitizer.sanitize(next)
             let changes = safe != raw && safe.contains("<redacted>")
@@ -189,7 +209,7 @@ public struct LogSanitizer: Sendable {
                 }
             }
             mayFold = changes
-            continued = Self.matches(LogSanitizer.openValue, raw)
+            continued = ((raw.contains(":") || raw.contains("=")) && Self.matches(LogSanitizer.openValue, raw))
                 || (changes && raw.hasSuffix("\\"))
             pending = safe
         }
@@ -199,14 +219,22 @@ public struct LogSanitizer: Sendable {
         private mutating func emitPending(before next: String) throws -> String {
             guard let pending else { return next }
             let suffix = pending.utf8.reversed().prefix(while: Self.isOpaqueByte).count
-            let prefix = next.utf8.prefix(while: Self.isOpaqueByte).count
-            let delimiter = next.utf8.dropFirst(prefix).first
+            let body = Self.receiptBody(next)
+            let prefix = body.utf8.prefix(while: Self.isOpaqueByte).count
+            let delimiter = body.utf8.dropFirst(prefix).first
             if suffix >= 8, prefix >= 8, suffix + prefix >= 24, delimiter != 58 {
                 try emit(String(decoding: pending.utf8.dropLast(suffix), as: UTF8.self) + "<redacted>")
-                return "<redacted>" + String(decoding: next.utf8.dropFirst(prefix), as: UTF8.self)
+                let receipt = next[..<body.startIndex]
+                return receipt + "<redacted>" + String(decoding: body.utf8.dropFirst(prefix), as: UTF8.self)
             }
             try emit(pending)
             return next
+        }
+
+        private static func receiptBody(_ line: String) -> Substring {
+            guard line.hasPrefix("~"), let match = LogSanitizer.receipt.firstMatch(in: line,
+                range: NSRange(line.startIndex..., in: line)), let range = Range(match.range, in: line) else { return line[...] }
+            return line[range.upperBound...]
         }
 
         private static func isOpaqueByte(_ byte: UInt8) -> Bool {

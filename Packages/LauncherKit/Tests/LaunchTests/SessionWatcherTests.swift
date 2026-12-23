@@ -76,6 +76,20 @@ import TestSupport
         #expect(observed.withLock { $0.contains([second.identity]) })
     }
 
+    @Test func verifiedEndRetainsTheLastServerWaitTimeBeforeTheGracePeriod() async throws {
+        let clock = WatchClock()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let game = watchProcess(2, "/games/StarRail.exe")
+        let inspector = WatchInspector { clock.elapsed <= .seconds(3) ? [game] : [] }
+        let watcher = SessionWatcher(runtimesRoot: URL(fileURLWithPath: "/runtime"), inspector: inspector,
+            runner: WatchRunner(), clock: clock, now: {
+                start.addingTimeInterval(Double(clock.elapsed.components.seconds))
+            })
+        let end = try await watcher.watch(session: watchSession(state: .running), executable: "StarRail.exe") { _ in }
+        #expect(clock.elapsed == .seconds(6))
+        #expect(end == start.addingTimeInterval(3))
+    }
+
     @Test func lingeringHelperKeepsSessionUntilWineserverExits() async throws {
         let clock = WatchClock()
         let server = watchProcess(4, "/runtime/bin/wineserver")
@@ -119,7 +133,7 @@ import TestSupport
         // Reaching this continuation with a width-one cooperative pool proves
         // synchronous Process.run startup occupies the blocking I/O executor.
         runner.release.signal()
-        try await task.value
+        _ = try await task.value
     }
 
     @Test func cancellationJoinsTheWineserverWait() async throws {

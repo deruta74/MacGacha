@@ -57,11 +57,11 @@ enum RecordingSummary {
         var wine = Wine()
         var hud = HUD()
         var failures = additionalOutcomes
-        func read(_ path: SafeRelativePath, limit: Int64, consume: (String) throws -> Void) throws {
+        func read(_ path: SafeRelativePath, limit: Int64, includePartial: Bool = true, consume: (String) throws -> Void) throws {
             do {
                 guard let size = try fs.size(at: path, requiringSingleLink: true) else { return }
                 guard size <= limit else { throw LauncherError.io("Summary input exceeds size limit") }
-                try RecordingText.lines(in: fs, path: path, deadline: deadline, consume: consume)
+                try RecordingText.lines(in: fs, path: path, deadline: deadline, includePartial: includePartial, consume: consume)
             } catch {
                 try Task.checkCancellation()
                 failures.append("\(path): could not summarize")
@@ -71,7 +71,7 @@ enum RecordingSummary {
         if allowWine {
             var previous: String?
             var afterCut = false
-            try read(RecordingStore.wine, limit: 384 << 20) { line in
+            try read(RecordingStore.wine, limit: 384 << 20, includePartial: false) { line in
                 if line.wholeMatch(of: /\[… [0-9]+ bytes (?:left out|dropped by recorder) …\]/) != nil {
                     previous = nil
                     afterCut = true
@@ -115,6 +115,7 @@ enum RecordingSummary {
             }
         }
         section("Heat", values: timeline.thermal, rows: &rows)
+        section("Freeze captures", values: timeline.freezes, rows: &rows)
         section("First errors", values: wine.firstErrors, rows: &rows)
         section("Last lines", values: wine.lastLines, rows: &rows)
         let frequent = wine.repeats.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map { "\($0.key) \($0.value)" }
@@ -136,7 +137,7 @@ enum RecordingSummary {
         hasLateCrash: Bool) -> String {
         if hasLateCrash || manifest.collected?["crash/"]?.hasPrefix("collected ") == true { return "macOS crash report" }
         if let unhandled = wine.unhandled { return unhandled.description }
-        if let dispatch = wine.dispatch, let end = manifest.endedAt,
+        if let dispatch = wine.dispatch, let end = manifest.estimatedExit ?? manifest.endedAt,
             manifest.stopReason == "ended" || manifest.stopReason == "before ready" {
             let difference = end.timeIntervalSince1970 - (manifest.uptimeOffset + dispatch.tick)
             if (0...2).contains(difference) { return dispatch.description }
@@ -158,12 +159,14 @@ enum RecordingSummary {
         var readyAt: Date?
         var failureStage: String?
         var thermal: [String] = []
+        var freezes: [String] = []
 
         mutating func consume(_ line: String) {
             guard let space = line.firstIndex(of: " ") else { return }
             let message = line[line.index(after: space)...]
             if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
             else if message.hasPrefix("thermal "), thermal.count < 256, line.utf8.count <= 256 { thermal.append(line) }
+            else if message.hasPrefix("freeze capture "), freezes.count < 20, line.utf8.count <= 256 { freezes.append(line) }
             else if message.hasPrefix("failed ") || message.hasPrefix("launch failed during ") {
                 let words = message.split(separator: " ")
                 let index = words[0] == "failed" ? 1 : 3
@@ -211,12 +214,14 @@ enum RecordingSummary {
             let parts = message.split(separator: ":", maxSplits: 3)
             guard parts.count == 4 else { return }
             let thread = "\(parts[1]):\(parts[2])"
-            if dispatch?.thread == thread,
-                message.contains("exceptioncontinueexecution") || message.contains("exception handled") {
+            let handled = message.contains("exceptioncontinueexecution") || message.contains("exception handled")
+                || ((header.key == "trace:seh:call_seh_handlers" || header.key == "trace:seh:call_stack_handlers")
+                    && message.firstMatch(of: /\breturned (?:0x)?0+\s*$/) != nil)
+            if dispatch?.thread == thread, handled {
                 dispatch = nil
             }
             let unhandledMessage = header.key.hasPrefix("err:seh:") &&
-                (message.contains("unhandled exception") || message.contains("unhandled page fault"))
+                (message.contains("unhandled exception code") || message.contains("unhandled page fault"))
             guard unhandledMessage || header.key == "trace:seh:dispatch_exception" else { return }
             let code = message.firstMatch(of: /\bcode[= ]+(?:0x)?([a-f0-9]{8})\b/).map { String($0.1) }
                 ?? (unhandledMessage && message.contains("unhandled page fault") ? "c0000005" : nil)

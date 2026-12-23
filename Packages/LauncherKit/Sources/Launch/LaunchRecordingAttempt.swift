@@ -39,6 +39,7 @@ final class LaunchRecordingAttempt: Sendable {
         let reason: String
         var at: Date? = nil
         var seconds: Double? = nil
+        var estimatedExit: Date? = nil
     }
 
     private struct State {
@@ -46,6 +47,8 @@ final class LaunchRecordingAttempt: Sendable {
         var opening = true
         var end: End?
         var lines: [Line] = []
+        var eventSource: RecordingEventSource?
+        var initialProcesses: ([InspectedProcess], [ProcessIdentity], Date)?
     }
 
     private let state = Mutex(State())
@@ -63,7 +66,17 @@ final class LaunchRecordingAttempt: Sendable {
         let end = state.withLock { state in
             state.opening = false
             state.recorder = recorder
-            if let recorder { for line in state.lines { line.post(to: recorder) } }
+            if let recorder {
+                for line in state.lines { line.post(to: recorder) }
+                if state.end == nil, let source = state.eventSource {
+                    recorder.startEvents(source)
+                    if let (processes, games, date) = state.initialProcesses {
+                        recorder.observeProcesses(processes, games: games, at: date)
+                    }
+                }
+            }
+            state.initialProcesses = nil
+            state.eventSource = nil
             state.lines.removeAll()
             return state.end
         }
@@ -90,14 +103,25 @@ final class LaunchRecordingAttempt: Sendable {
     }
 
     func startEvents(_ source: @escaping RecordingEventSource) {
-        state.withLock { $0.recorder?.startEvents(source) }
+        state.withLock { state in
+            guard state.end == nil else { return }
+            if let recorder = state.recorder { recorder.startEvents(source) }
+            else if state.opening { state.eventSource = source }
+        }
     }
 
-    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], source: @escaping RecordingEventSource) {
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], at date: Date, source: @escaping RecordingEventSource) {
         state.withLock { state in
-            guard let recorder = state.recorder, state.end == nil else { return }
-            recorder.startEvents(source)
-            recorder.observeProcesses(processes, games: games)
+            guard state.end == nil else { return }
+            if let recorder = state.recorder {
+                recorder.startEvents(source)
+                recorder.observeProcesses(processes, games: games, at: date)
+            } else if state.opening {
+                state.eventSource = source
+                state.initialProcesses = (processes.prefix(256).map {
+                    InspectedProcess(identity: $0.identity, executablePath: $0.executablePath, arguments: [])
+                }, Array(games.prefix(256)), date)
+            }
         }
     }
 
@@ -105,8 +129,8 @@ final class LaunchRecordingAttempt: Sendable {
 
     var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
 
-    func finish(reason: String, at: Date? = nil, playSeconds: Double? = nil) {
-        let end = End(reason: reason, at: at, seconds: playSeconds)
+    func finish(reason: String, at: Date? = nil, playSeconds: Double? = nil, estimatedExit: Date? = nil) {
+        let end = End(reason: reason, at: at, seconds: playSeconds, estimatedExit: estimatedExit)
         let recorder = state.withLock { state -> LaunchRecorder? in
             guard state.end == nil else { return nil }
             state.end = end
@@ -116,7 +140,7 @@ final class LaunchRecordingAttempt: Sendable {
     }
 
     private func finish(_ recorder: LaunchRecorder, end: End) {
-        recorder.finish(reason: end.reason, at: end.at, playSeconds: end.seconds)
+        recorder.finish(reason: end.reason, at: end.at, playSeconds: end.seconds, estimatedExit: end.estimatedExit)
         closed(recorder)
     }
 }

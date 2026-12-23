@@ -17,7 +17,7 @@ struct LogSanitizerTests {
             "uid=1504875130&aid=private-aid&authkey=form-auth-key&ltoken=form-token",
             "Authorization: Bearer header-secret",
             "e-mail private.person@example.test /Users/Jane Doe/folder C:\\Users\\Private User\\file",
-            "IPv4 9.8.7.6 IPv6 2001:db8::beef mapped ::ffff:9.8.7.6",
+            "IPv4 9.8.7.6. IPv6 2001:db8::beef mapped ::ffff:9.8.7.6",
             "raw qwertyuiopasdfghjklzxcvbnm987654 and deadbeefdeadbeefdeadbeef",
             "102.000:0010:0012:err:seh:raise_exception c0000005 in game.dll at 0x0000000123456789 \(digest)",
             "~2026-12-23T17:58:34.057+01:00 127.0.0.1 ::1 [::1] 66.67",
@@ -46,6 +46,8 @@ struct LogSanitizerTests {
             [… 431 bytes left out …]
             tail-secret-fragment
             stable
+            ~2026-12-23T17:58:34.057+01:00 Authorization: Bearer fragmentA
+            ~2026-12-23T17:58:34.058+01:00 fragmentB
             raw-secret aBcDeFgHiJkLm
             NoPqRsTuVwXyZ end-secret
             """ + "\n" + String(repeating: "x", count: 65_520) + " uid=hidden-fragment\n"
@@ -57,7 +59,7 @@ struct LogSanitizerTests {
         _ = try sanitizer.copy(from: input, to: output, range: 0..<Int64(data.count), outputLimit: data.count)
         try output.close()
         let text = String(decoding: try fs.readFile(at: SafeRelativePath("output"), maxBytes: data.count), as: UTF8.self)
-        for value in ["folded-value", "tail-secret-fragment", "aBcDeFgHiJkLm", "NoPqRsTuVwXyZ", "hidden-fragment", "final-fragment"] {
+        for value in ["folded-value", "tail-secret-fragment", "fragmentA", "fragmentB", "aBcDeFgHiJkLm", "NoPqRsTuVwXyZ", "hidden-fragment", "final-fragment"] {
             #expect(!text.contains(value))
         }
         #expect(text.contains("keep beginning"))

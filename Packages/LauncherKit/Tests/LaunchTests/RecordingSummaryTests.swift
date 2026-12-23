@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Darwin
 import Foundation
 import LauncherCore
 import TestSupport
@@ -15,6 +16,7 @@ struct RecordingSummaryTests {
         ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0", "", false, "Windows exception c0000005"),
         ("ended", "107.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0", "", false, "ended, cause unknown"),
         ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0\n109.901:0001:0002:trace:seh:call_handler handler returned ExceptionContinueExecution", "", false, "ended, cause unknown"),
+        ("ended", "109.900:0001:0002:trace:seh:dispatch_exception code=c0000005 flags=0\n109.901:0001:0002:trace:seh:call_seh_handlers handler at 0x01 returned 0", "", false, "ended, cause unknown"),
         ("ended", "", "", true, "macOS crash report"),
     ])
     func resultUsesOnlyEvidence(reason: String, wine: String, timeline: String, crash: Bool, result: String) throws {
@@ -41,7 +43,7 @@ struct RecordingSummaryTests {
             [… 900 more lines from trace:seh:foo between 100.000 and 109.999 …]
             2027-01-15 08:00:00.000 App[12:34] metal-HUD: 1,512,256,10,0,20,0
             """
-        try fs.writeLaunchAtomically(Data(wine.utf8), to: RecordingStore.wine)
+        try fs.writeLaunchAtomically(Data((wine + "\n").utf8), to: RecordingStore.wine)
         try fs.writeLaunchAtomically(Data("""
             time,first_frame,frames,fps,average_ms,worst_ms,memory_mb,process_memory_mb
             2027-01-15 08:00:00.000,1,2,66.67,15,20,512,256
@@ -69,7 +71,11 @@ struct RecordingSummaryTests {
         try log.seek(toOffset: 300 << 20)
         try log.write(contentsOf: Data("\n110.000:1:2:warn:test:close last\n".utf8))
         try log.close()
+        var before = rusage(), after = rusage()
+        #expect(getrusage(RUSAGE_SELF, &before) == 0)
         try RecordingSummary.write(in: fs, manifest: fixture())
+        #expect(getrusage(RUSAGE_SELF, &after) == 0)
+        #expect(after.ru_maxrss - before.ru_maxrss < 128 << 20)
         let summary = try readSummary(fs)
         #expect(summary.contains("err:test:open first"))
         #expect(summary.contains("warn:test:close last"))

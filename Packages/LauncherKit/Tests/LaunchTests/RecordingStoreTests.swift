@@ -28,9 +28,9 @@ import Testing
             try fs.createDirectory(at: invalid)
             try fs.createSymbolicLink(at: SafeRelativePath("Recordings/genshin-20270115-080011"),
                 target: latest.directory.lastPathComponent)
-            try store.prune(keepingPerGame: 2, totalBytes: .max, running: [])
+            try await store.prune(keepingPerGame: 2, totalBytes: .max, running: [])
             #expect(try store.list().map(\.name) == [live.name, latest.name, other.name])
-            try store.prune(keepingPerGame: 2, totalBytes: 0, running: [other.name])
+            try await store.prune(keepingPerGame: 2, totalBytes: 0, running: [other.name])
             #expect(try store.list().map(\.name) == [live.name, other.name])
             #expect(try fs.itemType(at: invalid) == .directory)
             try fs.writeLaunchAtomically(Data("nested transcript".utf8),
@@ -55,7 +55,7 @@ import Testing
         let trailing = MaintenanceTestOps()
         let first = Task {
             try await BlockingIO.run {
-                try RecordingStore(paths: paths, fileOps: firstOps).prune(keepingPerGame: 1, running: [])
+                try await RecordingStore(paths: paths, fileOps: firstOps).prune(keepingPerGame: 1, running: [])
             }
         }
         defer { gate.release() }
@@ -68,8 +68,8 @@ import Testing
                 return result == -1 && (code == EWOULDBLOCK || code == EAGAIN)
             }
             #expect(contention)
-            try RecordingStore(paths: paths, fileOps: bypassed).prune(keepingPerGame: 0, running: [])
-            try RecordingStore(paths: paths, fileOps: trailing).prune(keepingPerGame: 0, running: [])
+            try await RecordingStore(paths: paths, fileOps: bypassed).prune(keepingPerGame: 0, running: [])
+            try await RecordingStore(paths: paths, fileOps: trailing).prune(keepingPerGame: 0, running: [])
             #expect(try RecordingStore(paths: paths).list().count == 2)
         }
         gate.release()
@@ -89,7 +89,7 @@ import Testing
         try await BlockingIO.run {
             let paths = AppPaths(root: root), ops = MaintenanceTestOps(refuseNewLock: true)
             let store = RecordingStore(paths: paths, fileOps: ops)
-            try store.prune(keepingPerGame: 0, running: [])
+            try await store.prune(keepingPerGame: 0, running: [])
             #expect(try store.list().isEmpty)
             let fs = try ContainedFileSystem(root: paths.logs)
             #expect(try fs.itemType(at: SafeRelativePath("Recordings/.maintenance.lock")) == nil)
@@ -116,9 +116,9 @@ import Testing
             let fault = MergeAfterPruneFault(oldName: old.name, keepFailing: keepFailing)
             let store = RecordingStore(paths: paths, fileOps: fault)
             if keepFailing {
-                #expect(throws: LauncherError.self) { try store.maintain(finalize: true, keepingPerGame: 0, running: []) }
+                await #expect(throws: LauncherError.self) { try await store.maintain(finalize: true, keepingPerGame: 0, running: []) }
             } else {
-                try store.maintain(finalize: true, keepingPerGame: 0, running: [])
+                try await store.maintain(finalize: true, keepingPerGame: 0, running: [])
             }
             #expect(fault.attempts == 2)
             #expect(try store.list().map(\.name) == [name])
@@ -138,7 +138,7 @@ import Testing
             recorder = nil
             let end = Date(timeIntervalSince1970: 1_800_000_010)
             try RecordingStore.end(fs, manifest: manifest(fs), reason: "lowSpace", at: end)
-            try store.finalizeInterrupted(running: [])
+            try await store.finalizeInterrupted(running: [])
             #expect(try read(fs, "wine.log").hasSuffix("tuvwxyz\n"))
             #expect(try manifest(fs).stopReason == "lowSpace")
             #expect(try manifest(fs).endedAt == end)
@@ -156,11 +156,11 @@ import Testing
             recorder?.drainForTesting()
             recorder = nil
             let store = RecordingStore(paths: paths)
-            try store.finalizeInterrupted(running: [])
+            try await store.finalizeInterrupted(running: [])
             let completed = try manifest(fs)
             #expect(completed.stopReason == "interrupted")
             #expect(try read(fs, "wine.log") == "1000.\n[… 23 bytes left out …]\ntuvwxyz\n")
-            try store.finalizeInterrupted(running: [])
+            try await store.finalizeInterrupted(running: [])
             #expect(try manifest(fs).endedAt == completed.endedAt)
         }
     }

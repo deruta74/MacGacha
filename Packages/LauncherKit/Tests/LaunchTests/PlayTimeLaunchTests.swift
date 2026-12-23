@@ -132,7 +132,7 @@ import RuntimeManager
         #expect(captured?.sessionLogEvidenceAt == Date(timeIntervalSince1970: origin + 10_800))
         try await BlockingIO.run {
             let store = RecordingStore(paths: paths), fs = try ContainedFileSystem(root: directory)
-            try store.finalizeInterrupted(running: [])
+            try await store.finalizeInterrupted(running: [])
             #expect(try fs.itemType(at: SafeRelativePath("wine.log.tail-state")) == .regularFile)
             #expect(try fs.size(at: SafeRelativePath("timeline.log")) == 0)
             // A later edit cannot alter the first observation after a sync failure.

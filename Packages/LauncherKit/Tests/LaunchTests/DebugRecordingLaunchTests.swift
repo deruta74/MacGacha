@@ -203,7 +203,7 @@ import Testing
             try LaunchJournal(paths: paths).write(saved)
             let store = RecordingStore(paths: paths)
             // Simulate maintenance whose earlier scan did not know the journal name.
-            try store.finalizeInterrupted(running: [])
+            try await store.finalizeInterrupted(running: [])
             #expect(try store.list().first?.manifest.endedAt == nil)
         }
         let manager = f.manager(recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
@@ -222,7 +222,9 @@ import Testing
         try await BlockingIO.run {
             let fs = try ContainedFileSystem(root: recorder.directory)
             #expect(try read(fs, "wine.log") == "1000.382:00e8:00ec:warn:d3d:before relaunch\n")
-            #expect(try read(fs, "timeline.log").contains("recording gap"))
+            let timeline = try read(fs, "timeline.log")
+            #expect(timeline.contains("recording gap"))
+            #expect(timeline.contains("process appeared StarRail.exe pid=23456"))
             #expect(try manifest(fs).endedAt != nil)
         }
     }

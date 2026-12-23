@@ -18,9 +18,10 @@ final class RecordingEvents: Sendable {
     private struct Process {
         let name: String
         let isGame: Bool
+        let seenAt: Date
 
         func line(_ action: String, identity: ProcessIdentity) -> String {
-            "process \(action) \(name) pid=\(identity.pid) start=\(identity.startTime) game=\(isGame ? "yes" : "no")"
+            "process \(action) \(name) pid=\(identity.pid) start=\(identity.startTime) game=\(isGame ? "yes" : "no") seen=\(seenAt.timeIntervalSince1970)"
         }
     }
 
@@ -29,6 +30,7 @@ final class RecordingEvents: Sendable {
         var processes: [ProcessIdentity: Process] = [:]
         var frontmost: Int32?
         var focusKnown = false
+        var lastObservation: Date?
         var latest: [String: String] = [:]
 
         mutating func focus() -> String? {
@@ -45,8 +47,12 @@ final class RecordingEvents: Sendable {
 
     private let state = Mutex(State())
     private let post: @Sendable (String) -> Void
+    private let now: @Sendable () -> Date
 
-    init(post: @escaping @Sendable (String) -> Void) { self.post = post }
+    init(now: @escaping @Sendable () -> Date = Date.init, post: @escaping @Sendable (String) -> Void) {
+        self.now = now
+        self.post = post
+    }
 
     func receive(_ event: RecordingEvent) {
         state.withLock { state in
@@ -69,13 +75,15 @@ final class RecordingEvents: Sendable {
     }
 
     /// Only pass the watcher's prefix and identity verified process set.
-    func observe(_ processes: [InspectedProcess], games: Set<ProcessIdentity>) {
+    func observe(_ processes: [InspectedProcess], games: Set<ProcessIdentity>, at date: Date? = nil) {
+        let seenAt = date ?? now()
         state.withLock { state in
-            guard !state.finished else { return }
+            guard !state.finished, state.lastObservation.map({ $0 <= seenAt }) ?? true else { return }
+            state.lastObservation = seenAt
             let current = Dictionary(processes.prefix(256).map { process in
                 let leaf = process.executablePath.split(separator: "/").last ?? "unknown"
                 let name = String(leaf.prefix(128))
-                return (process.identity, Process(name: name, isGame: games.contains(process.identity)))
+                return (process.identity, Process(name: name, isGame: games.contains(process.identity), seenAt: seenAt))
             }, uniquingKeysWith: { first, _ in first })
             for (identity, process) in state.processes.sorted(by: { $0.key.pid < $1.key.pid }) where current[identity] == nil {
                 post(process.line("exited", identity: identity))

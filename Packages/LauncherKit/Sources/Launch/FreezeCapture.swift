@@ -81,7 +81,7 @@ struct FreezeCapture: Sendable {
                 let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/sample"),
                     arguments: [String(identity.pid), "3", "-mayDie", "-file", "/dev/stdout"],
                     environment: [:], currentDirectory: nil, timeout: .seconds(20), timeoutWait: timeoutWait)
-                guard isAlive(identity), result.exitCode == 0, !result.stdout.isEmpty,
+                guard isRecording(), isAlive(identity), result.exitCode == 0, !result.stdout.isEmpty,
                     result.stdout.count < Self.sampleLimit else { return false }
                 try output.writeLaunchAtomically(result.stdout, to: SafeRelativePath("\(identity.pid)-\(identity.startTime).sample"))
                 return true

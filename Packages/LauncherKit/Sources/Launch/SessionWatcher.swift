@@ -30,15 +30,17 @@ struct SessionWatcher: Sendable {
     private let inspector: any ProcessInspector
     private let runner: any ProcessRunner
     private let clock: AnyLaunchClock
+    private let now: @Sendable () -> Date
 
-    init(runtimesRoot: URL, inspector: any ProcessInspector, runner: any ProcessRunner, clock: any Clock<Duration>) {
-        self.runtimesRoot = runtimesRoot; self.inspector = inspector; self.runner = runner; self.clock = AnyLaunchClock(clock)
+    init(runtimesRoot: URL, inspector: any ProcessInspector, runner: any ProcessRunner, clock: any Clock<Duration>,
+        now: @escaping @Sendable () -> Date = Date.init) {
+        self.runtimesRoot = runtimesRoot; self.inspector = inspector; self.runner = runner; self.clock = AnyLaunchClock(clock); self.now = now
     }
 
-    func watch(session: LaunchSession, executable: String, ownedWrapper: ProcessIdentity? = nil,
+    @discardableResult func watch(session: LaunchSession, executable: String, ownedWrapper: ProcessIdentity? = nil,
         ownedReaper: OwnedWrapperReaper? = nil, childrenEnded: @escaping @Sendable () async throws -> Bool = { true },
-        observedProcesses: @escaping @Sendable ([InspectedProcess], [ProcessIdentity]) -> Void = { _, _ in },
-        observed: @escaping @Sendable ([ProcessIdentity]) async throws -> Void) async throws {
+        observedProcesses: @escaping @Sendable ([InspectedProcess], [ProcessIdentity], Date) -> Void = { _, _, _ in },
+        observed: @escaping @Sendable ([ProcessIdentity]) async throws -> Void) async throws -> Date {
         // Only a fresh spawn belongs to this process. Reattached processes
         // are not our children, so they are never waited on or signalled.
         let reaper = ownedReaper ?? ownedWrapper.map { OwnedWrapperReaper(identity: $0) }
@@ -52,7 +54,7 @@ struct SessionWatcher: Sendable {
                 try Task.checkCancellation()
                 _ = try await reaper?.poll()
                 let scan = try await inspect(session: session, gameName: gameName)
-                observedProcesses(scan.processes, scan.games)
+                observedProcesses(scan.processes, scan.games, scan.observedAt)
                 if !scan.games.isEmpty {
                     try await observed(scan.games)
                     break
@@ -79,18 +81,20 @@ struct SessionWatcher: Sendable {
                 // Do not expose arbitrary wineserver stderr (paths/account data).
                 throw LauncherError.processFailed(executable: "wineserver", exitCode: result.exitCode, stderrTail: "")
             }
+            let serverEnd = now()
             try await clock.sleep(for: .seconds(3))
             _ = try await reaper?.poll()
             let scan = try await inspect(session: session, gameName: gameName)
-            observedProcesses(scan.processes, scan.games)
+            observedProcesses(scan.processes, scan.games, scan.observedAt)
             try await observed(scan.games)
-            if scan.games.isEmpty && !scan.serverAlive, try await childrenEnded() { return }
+            if scan.games.isEmpty && !scan.serverAlive, try await childrenEnded() { return serverEnd }
         }
     }
 
     private func inspect(session: LaunchSession, gameName: String) async throws
-        -> (games: [ProcessIdentity], serverAlive: Bool, wrapperAlive: Bool, processes: [InspectedProcess]) {
+        -> (games: [ProcessIdentity], serverAlive: Bool, wrapperAlive: Bool, processes: [InspectedProcess], observedAt: Date) {
         try await BlockingIO.run {
+            let observedAt = now()
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                 scope: session.inspectionScope(runtimesRoot: runtimesRoot))
             let games = processes.filter { Self.isGame($0, name: gameName) }.map(\.identity)
@@ -98,7 +102,7 @@ struct SessionWatcher: Sendable {
             // Prefix-matching wrappers/helpers can survive the crash before their
             // identity write. Readable steam.exe/jadeite.exe are starting too.
             let wrapper = !processes.isEmpty || (session.processes.first.map { inspector.isAlive($0) } ?? false)
-            return (games, server, wrapper, processes)
+            return (games, server, wrapper, processes, observedAt)
         }
     }
 

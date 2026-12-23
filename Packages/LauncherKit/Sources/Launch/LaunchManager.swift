@@ -23,6 +23,7 @@ public actor LaunchManager {
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
     private let recordingEvents: RecordingEventSource
+    private let recordingCollectors: RecordingCollectors?
     private let freezeRunner: any ProcessRunner
     private let recordingDisk: any DiskSpaceProbe
     private let didPrepareRecording: @Sendable (LaunchRecorder?) -> Void
@@ -91,6 +92,7 @@ public actor LaunchManager {
         var observedGameInProcess = false
         var lifeObservationRevision: UInt64 = 0
         var endOutcome = "while MacGacha was closed"
+        var recordingExitEstimate: Date?
         var restoreEntryCount = 0
         var ownedWrapper: ProcessIdentity?
         var fpsInjector: ResolvedFpsInjector?
@@ -120,6 +122,9 @@ public actor LaunchManager {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
+        self.recordingCollectors = RecordingCollectors(paths: paths,
+            runner: SystemProcessRunner(stdoutLimit: RecordingCollectors.systemLimit, stderrLimit: 16 << 10),
+            crashRoot: RecordingExport.systemCrashRoot)
         self.freezeRunner = SystemProcessRunner(stdoutLimit: FreezeCapture.sampleLimit, stderrLimit: 16 << 10)
         self.recordingEvents = SystemRecordingEvents.observe
         self.recordingDisk = SystemDiskSpaceProbe()
@@ -159,9 +164,13 @@ public actor LaunchManager {
         now: @escaping @Sendable () -> Date = Date.init,
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil, recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
-        freezeRunner: (any ProcessRunner)? = nil, recordingEvents: @escaping RecordingEventSource = { _ in },
+        freezeRunner: (any ProcessRunner)? = nil, collectorRunner: (any ProcessRunner)? = nil,
+        crashReportDirectory: URL? = nil, recordingEvents: @escaping RecordingEventSource = { _ in },
         didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) {
         self.environment = environment
+        self.recordingCollectors = collectorRunner.map {
+            RecordingCollectors(paths: paths, runner: $0, crashRoot: crashReportDirectory)
+        }
         self.freezeRunner = freezeRunner ?? runner
         self.recordingEvents = recordingEvents
         self.recordingDisk = recordingDisk
@@ -629,6 +638,9 @@ public actor LaunchManager {
             context.ownedWrapper = process
             context.session.processes = [process]
             context.session.processGroupIDs = [process.pid]
+            recordingAttempt?.observeProcesses([InspectedProcess(identity: process,
+                executablePath: resolved.executable.path, arguments: [])], games: [],
+                at: Date(timeIntervalSince1970: Double(process.startTime) / 1e6), source: recordingEvents)
             try await persist(context.session)
             stage = .watch; events.yield(.stage(stage)); note(context, "stage watch")
             await watch(game: game.id, executable: recipe.executable.components.last!)
@@ -679,7 +691,7 @@ public actor LaunchManager {
 
     private func watch(game: String, executable: String) async {
         guard let context = contexts[game] else { return }
-        let watcher = SessionWatcher(runtimesRoot: paths.runtimes, inspector: inspector, runner: runner, clock: clock)
+        let watcher = SessionWatcher(runtimesRoot: paths.runtimes, inspector: inspector, runner: runner, clock: clock, now: now)
         let reaper = context.ownedWrapper.map { OwnedWrapperReaper(identity: $0) }
         let supervisionClock = clock
         let reaperClock = AnyLaunchClock(supervisionClock)
@@ -692,9 +704,9 @@ public actor LaunchManager {
                 attempt?.startEvents(source)
                 var watching = context.session
                 watching.state = context.watchPhase
-                try await watcher.watch(session: watching, executable: executable, ownedWrapper: context.ownedWrapper, ownedReaper: reaper,
+                context.recordingExitEstimate = try await watcher.watch(session: watching, executable: executable, ownedWrapper: context.ownedWrapper, ownedReaper: reaper,
                     childrenEnded: { try await self.fpsChildHasEnded(game: game) },
-                    observedProcesses: { attempt?.observeProcesses($0, games: $1, source: source) }) { processes in
+                    observedProcesses: { attempt?.observeProcesses($0, games: $1, at: $2, source: source) }) { processes in
                     try await self.observed(game: game, processes: processes)
                 }
                 context.hasEnded = true
@@ -893,13 +905,14 @@ public actor LaunchManager {
         let session = context.session, inspector = inspector, root = paths.runtimes
         let name = executable.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map { $0.lowercased() } ?? ""
         do {
+            let observedAt = now()
             let processes = try await BlockingIO.run {
                 try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                     scope: session.inspectionScope(runtimesRoot: root))
             }
             guard contexts[game] === context, !context.hasEnded, !Task.isCancelled else { return false }
             let games = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
-            context.recordingAttempt?.observeProcesses(processes, games: games, source: recordingEvents)
+            context.recordingAttempt?.observeProcesses(processes, games: games, at: observedAt, source: recordingEvents)
             guard !games.isEmpty else { context.runningTimer = nil; context.lastConfirmedElapsed = .zero; return false }
             try await observed(game: game, processes: games)
             return true
@@ -987,7 +1000,7 @@ public actor LaunchManager {
             if context.hasEnded {
                 let reason = context.endOutcome == "normal" ? "ended" : context.endOutcome
                 context.recordingAttempt?.finish(reason: reason, at: context.session.verifiedEndedAt,
-                    playSeconds: context.session.supervisedPlaySeconds)
+                    playSeconds: context.session.supervisedPlaySeconds, estimatedExit: context.recordingExitEstimate)
             }
         }
         do { try await verifiedEnd(context) }
@@ -1056,6 +1069,10 @@ public actor LaunchManager {
         if Self.resolved(outcome, session: session) {
             contexts[session.game] = nil
             if reservedGame == session.game && supervision[session.game] == nil { reservedGame = nil }
+            if session.recording != nil {
+                context.recordingPin = nil
+                scheduleRecordingMaintenance()
+            }
         }
         return outcome
     }
@@ -1072,13 +1089,14 @@ public actor LaunchManager {
             throw FreezeCapture.unavailable
         }
         let session = context.session, inspector = inspector, root = paths.runtimes
-        let name = Self.executableLeaf(executable)
+        let name = Self.executableLeaf(executable), now = now
         defer { if !recorder.isCapturing { scheduleRecordingMaintenance() } }
         return try await recorder.captureFreeze(using: FreezeCapture(runner: freezeRunner), scan: {
+            let observedAt = now()
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path,
                 scope: session.inspectionScope(runtimesRoot: root))
             let game = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
-            recorder.observeProcesses(processes, games: game)
+            recorder.observeProcesses(processes, games: game, at: observedAt)
             return (processes.map(\.identity), Set(game))
         }, isAlive: inspector.isAlive)
     }
@@ -1153,22 +1171,25 @@ public actor LaunchManager {
     }
 
     private func scheduleRecordingMaintenance() {
-        let paths = paths, log = eventLog, unresolved = unresolvedStartup
+        let paths = paths, log = eventLog, unresolved = unresolvedStartup, now = now, collectors = recordingCollectors
         let owned = Set(contexts.values.compactMap { $0.session.recording }).union(pendingRecordingResumes)
         Task.detached(priority: .background) {
             do {
-                try await BlockingIO.run {
-                    let fs = try ContainedFileSystem(root: paths.root)
-                    guard try fs.itemType(at: RecordingStore.root, allowingLeafSymlink: true) == .directory else { return }
-                    let store = RecordingStore(paths: paths)
-                    let journal = LaunchJournal(paths: paths)
-                    var running = owned, exclusions = unresolved
-                    for game in Recipes.games {
-                        do {
-                            if let name = try journal.read(game: game)?.recording { running.insert(name) }
-                        } catch { exclusions.insert(game) }
+                try await BlockingIO.$quality.withValue(.background) {
+                    try await BlockingIO.run {
+                        let fs = try ContainedFileSystem(root: paths.root)
+                        guard try fs.itemType(at: RecordingStore.root, allowingLeafSymlink: true) == .directory else { return }
+                        let store = RecordingStore(paths: paths)
+                        let journal = LaunchJournal(paths: paths)
+                        var running = owned, exclusions = unresolved
+                        for game in Recipes.games {
+                            do {
+                                if let name = try journal.read(game: game)?.recording { running.insert(name) }
+                            } catch { exclusions.insert(game) }
+                        }
+                        try await store.maintain(finalize: true, running: running, excludingGames: exclusions,
+                            now: now(), collectors: collectors)
                     }
-                    try store.maintain(finalize: true, running: running, excludingGames: exclusions)
                 }
             } catch {
                 log.post(.warning, "recording", "Recording maintenance unavailable", metadata: ["reason": "maintenanceFailed"])
@@ -1421,7 +1442,10 @@ public actor LaunchManager {
                     try await prepareRecoveredLog(context)
                     // Spawning without identities may precede a delayed Wine
                     // wrapper. Only startup's complete absence grace can end it.
-                    let present = try await presence(snapshot)
+                    let attempt = context.recordingAttempt, source = recordingEvents
+                    let present = try await presence(snapshot) {
+                        attempt?.observeProcesses($0, games: $1, at: $2, source: source)
+                    }
                     if present.gameRunning {
                         await checkpointPlayTimeLife(context)
                         try await persist(context.session)
@@ -1462,14 +1486,19 @@ public actor LaunchManager {
         try await presence(session).alive
     }
 
-    private func presence(_ session: LaunchSession) async throws -> (alive: Bool, gameRunning: Bool) {
+    private func presence(_ session: LaunchSession,
+        observed: @escaping @Sendable ([InspectedProcess], [ProcessIdentity], Date) -> Void = { _, _, _ in }) async throws
+        -> (alive: Bool, gameRunning: Bool) {
         let inspector = inspector, scope = session.inspectionScope(runtimesRoot: paths.runtimes)
-        let name = Self.executable(session).map(Self.executableLeaf)
+        let name = Self.executable(session).map(Self.executableLeaf), now = now
         return try await BlockingIO.run {
+            let observedAt = now()
             let processes = try inspector.processes(environmentContains: "WINEPREFIX", value: session.prefix.path, scope: scope)
             // A helper or reused recovery watcher does not prove a live game.
             // Only positive executable observations authorize an unbounded end.
-            let gameRunning = name.map { name in processes.contains { SessionWatcher.isGame($0, name: name) } } ?? false
+            let games = name.map { name in processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity) } ?? []
+            observed(processes, games, observedAt)
+            let gameRunning = !games.isEmpty
             let present = session.processes.contains(where: { inspector.isAlive($0) }) || !processes.isEmpty
             return (present, gameRunning)
         }
