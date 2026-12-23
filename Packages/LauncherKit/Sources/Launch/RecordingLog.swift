@@ -7,7 +7,7 @@ import Synchronization
 /// Blocking I/O for a single recording owner. Call on BlockingIO or a dedicated queue.
 /// Recovery may finalize only after the owner has stopped writing.
 package final class RecordingLog: Sendable {
-    package enum Failure: Error { case writeFailed }
+    package enum Failure: Error, Equatable { case writeFailed }
 
     private static let blockBytes = 64 << 10
     private let files: Files
@@ -30,7 +30,12 @@ package final class RecordingLog: Sendable {
         var tailWritten: Int64 = 0
         var oldestSegment: Int64 = 1
         var stopped = false
-        var reportWriteFailure = false
+        var writeFailure: Failure?
+
+        mutating func takeWriteFailure() -> Failure? {
+            defer { writeFailure = nil }
+            return writeFailure
+        }
     }
 
     private struct Merge: Codable {
@@ -64,24 +69,23 @@ package final class RecordingLog: Sendable {
             do { try append(data, writer: &writer) }
             catch {
                 writer.stopped = true
-                writer.reportWriteFailure = true
+                writer.writeFailure = .writeFailed
                 writer.file = nil
             }
         }
+    }
+
+    /// A live consumer can report the stop before finalization.
+    package func takeWriteFailure() -> Failure? {
+        state.withLock { $0.takeWriteFailure() }
     }
 
     package func finish() throws {
         try state.withLock { writer in
             writer.stopped = true
             writer.file = nil
-            let writeFailed = writer.reportWriteFailure
-            writer.reportWriteFailure = false
-            do { try Self.finalize(files: files) }
-            catch {
-                if writeFailed { throw Failure.writeFailed }
-                throw error
-            }
-            if writeFailed { throw Failure.writeFailed }
+            try Self.finalize(files: files)
+            if let failure = writer.takeWriteFailure() { throw failure }
         }
     }
 

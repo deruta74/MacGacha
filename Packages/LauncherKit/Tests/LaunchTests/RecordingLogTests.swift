@@ -91,6 +91,31 @@ import TestSupport
         }
     }
 
+    @Test func aTailWriteFailureCanBeReportedBeforeFinish() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), ops = RecordingFaults()
+            let fs = try ContainedFileSystem(root: temp.url, fileOps: ops)
+            let log = try RecordingLog(fs: fs, name: Self.name, headBytes: 6, tailBytes: 8, segmentBytes: 4)
+            log.append(Data("beforeold".utf8))
+            #expect(log.takeWriteFailure() == nil)
+            ops.shortNextWrite()
+            log.append(Data("partial".utf8))
+            #expect(log.takeWriteFailure() == .writeFailed)
+            #expect(log.takeWriteFailure() == nil)
+            log.append(Data("discarded".utf8))
+
+            // The merge can still be out of space after the writer stops.
+            ops.shortNextWrite()
+            #expect(throws: LauncherError.self) { try log.finish() }
+            #expect(try read(fs) == "before")
+            #expect(try fs.size(at: SafeRelativePath("wine.log.tail-000001")) == 4)
+
+            try RecordingLog.finalize(fs: fs, name: Self.name)
+            try log.finish()
+            #expect(try read(fs) == "beforeoldp")
+        }
+    }
+
     @Test func finalizeAfterWriterDisappearsKeepsTail() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
