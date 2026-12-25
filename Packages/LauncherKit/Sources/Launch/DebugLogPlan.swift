@@ -45,7 +45,7 @@ package struct DebugLogPlan {
             currentDirectory: launch.currentDirectory, hidden: launch.hidden, copyIfPresent: launch.copyIfPresent,
             blockedHosts: launch.blockedHosts, preparation: launch.preparation, requiredComponents: launch.requiredComponents,
             componentCopies: launch.componentCopies, displayFallback: launch.displayFallback, fpsInjector: injector,
-            frameLimit: launch.frameLimit)
+            frameLimit: launch.frameLimit, launchOptionChanges: launch.launchOptionChanges, launchOptionSkips: launch.launchOptionSkips)
     }
 
     private static func channels(for topic: DebugModeSettings.Topic) -> [String] {

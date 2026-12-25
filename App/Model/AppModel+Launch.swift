@@ -79,7 +79,7 @@ import RuntimeManager
         }
     }
 
-    private func enqueueSettingsWrite(key: String, _ write: @escaping @Sendable () throws -> Void,
+    func enqueueSettingsWrite(key: String, _ write: @escaping @Sendable () throws -> Void,
         didCommit: @escaping @MainActor () -> Void, rollback: @escaping @MainActor () -> Void) {
         let previous = settingsWriteTask
         settingsWriteTask = Task { [weak self] in

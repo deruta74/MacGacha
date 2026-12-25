@@ -113,6 +113,13 @@ enum RecordingSummary {
             if let version = launch.environment?.appVersion { rows.append("Launcher        \(version)") }
             rows.append(contentsOf: launch.settings.keys.sorted().map { "Settings        \($0) = \(launch.settings[$0]!)" })
         }
+        section("Changed launch options", values: (manifest.launchOptionChanges ?? []).map { change in
+            let previous = change.replaced.map { " (was " + $0 + ")" } ?? ""
+            return change.name + " = " + (change.value ?? "(unset)") + previous
+        }, rows: &rows)
+        section("Skipped launch options", values: (manifest.launchOptionSkips ?? []).map { skip in
+            skip.name + ": " + skip.reason.explanation
+        }, rows: &rows)
         if let reason = manifest.stopReason { rows.append("Recording       \(reason)") }
         if hud.total.frames > 0 {
             let low = wine.slowest.lowFPS.map { "\(decimal($0)) 1% low (retained intervals)" } ?? "1% low unavailable"

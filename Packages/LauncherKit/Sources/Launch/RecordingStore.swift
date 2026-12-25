@@ -29,6 +29,8 @@ package struct RecordingManifest: Codable, Sendable {
     package var stopReason: String?
     var prefix: RecordingPrefix?
     var launch: RecordingLaunchDetails?
+    var launchOptionChanges: [LaunchOptionChange]?
+    var launchOptionSkips: [LaunchOptionSkip]?
     var playSeconds: Double?
     var interruptedActivityAt: Date?
     var estimatedExit: Date?
@@ -45,6 +47,7 @@ package struct RecordingStore: Sendable {
     static let timeline = try! SafeRelativePath("timeline.log")
     static let hud = try! SafeRelativePath("metal-hud.csv")
     static let lock = try! SafeRelativePath(".recording.lock")
+    private static let manifestLimit = 128 << 10
 
     private struct PassResult {
         var rescan = false
@@ -455,13 +458,28 @@ package struct RecordingStore: Sendable {
         guard try fs.size(at: manifestPath, requiringSingleLink: true) != nil else {
             throw LauncherError.io("Missing recording manifest")
         }
-        let manifest = try JSONDecoder().decode(RecordingManifest.self, from: fs.readFile(at: manifestPath, maxBytes: 16 << 10))
+        let manifest = try JSONDecoder().decode(RecordingManifest.self, from: fs.readFile(at: manifestPath, maxBytes: manifestLimit))
         guard manifest.schema == 1, UUID(uuidString: manifest.bootSessionUUID) != nil, manifest.uptimeOffset.isFinite,
             manifest.startedAt.timeIntervalSince1970.isFinite, manifest.endedAt?.timeIntervalSince1970.isFinite != false,
             DebugModeSettings.Profile(rawValue: manifest.profile) != nil,
             manifest.topics.allSatisfy({ DebugModeSettings.Topic(rawValue: $0) != nil }),
+            validChanges(manifest.launchOptionChanges), validSkips(manifest.launchOptionSkips),
             (manifest.endedAt == nil) == (manifest.stopReason == nil) else { throw LauncherError.io("Invalid recording manifest") }
         return manifest
+    }
+
+    private static func validChanges(_ changes: [LaunchOptionChange]?) -> Bool {
+        guard let changes else { return true }
+        return changes.count <= 48 && changes.allSatisfy { change in
+            [change.name, change.value ?? "", change.replaced ?? ""].allSatisfy { text in
+                text.utf8.count <= 1_024 && !text.contains(where: \.isNewline)
+            }
+        }
+    }
+
+    private static func validSkips(_ skips: [LaunchOptionSkip]?) -> Bool {
+        guard let skips else { return true }
+        return skips.count <= 34 && skips.allSatisfy { !$0.name.isEmpty && $0.name.utf8.count <= 1_024 && !$0.name.contains(where: \.isNewline) }
     }
 
     static func end(_ fs: ContainedFileSystem, manifest: RecordingManifest, reason: String, at date: Date) throws {
@@ -474,6 +492,10 @@ package struct RecordingStore: Sendable {
     static func write(_ manifest: RecordingManifest, fs: ContainedFileSystem) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try fs.writeLaunchAtomically(encoder.encode(manifest), to: manifestPath)
+        let data = try encoder.encode(manifest)
+        guard data.count <= manifestLimit, validChanges(manifest.launchOptionChanges), validSkips(manifest.launchOptionSkips) else {
+            throw LauncherError.io("Invalid recording manifest")
+        }
+        try fs.writeLaunchAtomically(data, to: manifestPath)
     }
 }

@@ -229,7 +229,7 @@ final class ManagerFixture: Sendable {
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
         freezeRunner: (any ProcessRunner)? = nil, collectorRunner: (any ProcessRunner)? = nil,
-        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) -> LaunchManager {
+        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }, launchOptionsStore: LaunchOptionsStore? = nil) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
             proxyFactory: { [proxy] _, log in proxy.start(log: log); return proxy }, baseEnvironment: [:], journalFileOps: overrideJournalOps ?? journalOps, hideHooks: hideHooks, beforeJournalRead: beforeJournalRead, beforeRecoveryRead: beforeRecoveryRead,
@@ -238,7 +238,7 @@ final class ManagerFixture: Sendable {
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
             }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now,
-            recordingDisk: recordingDisk, freezeRunner: freezeRunner, collectorRunner: collectorRunner, didPrepareRecording: didPrepareRecording)
+            recordingDisk: recordingDisk, freezeRunner: freezeRunner, collectorRunner: collectorRunner, didPrepareRecording: didPrepareRecording, launchOptionsStore: launchOptionsStore)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

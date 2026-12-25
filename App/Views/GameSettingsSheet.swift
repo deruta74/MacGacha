@@ -32,11 +32,13 @@ struct GameSettingsSheet: View {
     private var hasOlderGameDataPrefix: Bool { eligibleCopy == copyCheck }
     @State private var page = Page.graphics
 
-    /// The sheet shows one page at a time. Audio appears only for games with a sound option.
-    enum Page: Hashable { case graphics, display, audio, advanced }
+    /// The sheet shows one page at a time. Audio appears only for games with a sound option,
+    /// Debug only in Debug mode.
+    enum Page: String, Hashable { case graphics, display, audio, advanced, debug }
 
     private var pages: [Page] {
         [.graphics, .display] + (model.offersSurround(for: game.id) ? [.audio] : []) + [.advanced]
+            + (model.debugMode.enabled ? [.debug] : [])
     }
 
     private var settings: Binding<LaunchSettings> {
@@ -303,12 +305,21 @@ struct GameSettingsSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    case .debug:
+                        LaunchOptionsPage(game: game)
                     }
                 }
                 .formStyle(.grouped)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
+            .onAppear {
+                customFpsTarget = model.genshinFpsTarget(for: game.id) != 120
+                #if DEBUG
+                if let name = UserDefaults.standard.string(forKey: "MacGachaDebugSettingsPage").flatMap(Page.init(rawValue:)) { page = name }
+                #endif
+            }
+            // Debug mode can be turned off in the Settings window while this page is open.
+            .onChange(of: model.debugMode.enabled) { _, on in if !on, page == .debug { page = .graphics } }
             // A reset removes prefixes, so the check repeats when a reservation ends.
             .task(id: copyCheck) {
                 let check = copyCheck
@@ -390,6 +401,7 @@ struct GameSettingsSheet: View {
         case .display: "display"
         case .audio: "speaker.wave.2"
         case .advanced: "gearshape.2"
+        case .debug: "ladybug"
         }
     }
 
@@ -399,6 +411,7 @@ struct GameSettingsSheet: View {
         case .display: String(localized: "Display", comment: "Game settings page")
         case .audio: String(localized: "Audio", comment: "Game settings page")
         case .advanced: String(localized: "Advanced", comment: "Game settings page")
+        case .debug: String(localized: "Debug", comment: "Game settings page")
         }
     }
 

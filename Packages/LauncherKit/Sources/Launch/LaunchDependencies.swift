@@ -99,6 +99,9 @@ public struct LiveLaunchRuntimes: LaunchRuntimeProviding {
         let (roots, ids) = try await BlockingIO.run {
             let records = try store.installed()
             var roots: [ComponentKind: URL] = [:], ids: [ComponentKind: String] = [:]
+            if let graphics = manifest.components.first(where: { $0.kind == .d3dmetal && definition.components.contains($0.id) }) {
+                roots[.d3dmetal] = store.installURL(for: graphics)
+            }
             for component in manifest.components where [.jadeite, .steamShim, .crypt32Fix, .surroundAudio, .genshinFps].contains(component.kind) {
                 if let current {
                     guard current.helper(kind: component.kind, for: definition.id)?.id == component.id else { continue }
