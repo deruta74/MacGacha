@@ -318,6 +318,7 @@ final class AppModel {
     @ObservationIgnored var shortcutWriter: any GameShortcutWriting = UnavailableGameShortcutWriter()
     @ObservationIgnored var terminateAfterShortcut: @MainActor () -> Void = {}
     @ObservationIgnored var dockStartingIndicator: any DockStartingIndicating = InertDockStartingIndicator()
+    @ObservationIgnored var shortcutFinalizationTask: Task<Void, Never>?
     @ObservationIgnored var shortcutTask: Task<Void, Never>?
     @ObservationIgnored private var importComponent: RuntimeComponent?
     @ObservationIgnored private var extraRoots: [URL] = []
@@ -356,17 +357,19 @@ final class AppModel {
     var recordingActivities: [String: LaunchRecordingActivity] = [:]
     var freezeCaptureStates: [String: FreezeCaptureState] = [:]
     var freezeCaptureTask: Task<Void, Never>?
-    var isBuildingRecordingArchive = false
+    var recordingArchive: RecordingArchiveJob?
+    var recordingUpdate = LaunchRecordingUpdate()
+    @ObservationIgnored var recordingObservationTask: Task<Void, Never>?
+    @ObservationIgnored let recordingExportTemporaryRoot: URL
     @ObservationIgnored var freezeCaptureGeneration = UUID()
     @ObservationIgnored var freezeCaptureExpiry: Task<Void, Never>?
     @ObservationIgnored let recordingClock: any Clock<Duration>
     @ObservationIgnored lazy var recordingLog = EventLog(directory: paths.logs)
     @ObservationIgnored var recordingsRefreshTask: Task<Void, Never>?
     @ObservationIgnored var recordingsRefreshPending = false
-    @ObservationIgnored var buildRecordingArchive: @Sendable (AppPaths, URL) async throws -> URL = {
-        try await RecordingExport(paths: $0).make(recording: $1)
+    @ObservationIgnored lazy var buildRecordingArchive: @Sendable (RecordingItem, RecordingExport.Workspace) async throws -> URL = { [paths] in
+        try await RecordingExport(paths: paths).make(game: $0.game, name: $0.name, startedAt: $0.startedAt, workspace: $1)
     }
-    var recordingArchiveNames: [String: String] = [:]
     #if DEBUG
     var previewRecordings = false
     var previewFinishedRecordingGame: String?
@@ -420,7 +423,7 @@ final class AppModel {
     @ObservationIgnored var settingsWriteTask: Task<Void, Never>?
     @ObservationIgnored var settingsWriteErrors: [String: LauncherError] = [:]
     @ObservationIgnored var launchStartupError: LauncherError?
-    @ObservationIgnored var launchLogURLs: [String: URL] = [:]
+    var launchLogURLs: [String: URL] = [:]
     @ObservationIgnored var launchSettingsRevision = UUID()
     @ObservationIgnored var quitConfirmation: (@MainActor (String, @escaping @MainActor (NSApplication.TerminateReply) -> Void) -> Void)?
 
@@ -450,6 +453,7 @@ final class AppModel {
         launchSleep: @escaping @Sendable () async throws -> Void = { try await ContinuousClock().sleep(for: .milliseconds(500)) },
         recoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) },
         recordingClock: any Clock<Duration> = ContinuousClock(),
+        recordingExportTemporaryRoot: URL? = nil,
         notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
         notificationHistory: (any GameNotificationHistoryAccess)? = nil,
         notificationIsFrontmost: @escaping @MainActor () -> Bool = { NSApp?.isActive ?? true },
@@ -498,6 +502,7 @@ final class AppModel {
         self.rosettaPollInterval = rosettaPollInterval; self.rosettaPollTimeout = rosettaPollTimeout; self.rosettaPrompt = rosettaPrompt
         self.recoverySleep = recoverySleep
         self.recordingClock = recordingClock
+        self.recordingExportTemporaryRoot = recordingExportTemporaryRoot ?? paths.root
         self.launchServices = launchServices; self.launchWindows = launchWindows; self.launchSleep = launchSleep
         self.catalogAccess = catalogAccess
         self.paths = paths; self.manifest = manifest; self.gameServices = gameServices; self.purgeableSpace = purgeable
@@ -650,6 +655,7 @@ final class AppModel {
             storageCacheDirectory: gameArtCacheDirectory(in: caches, bundleIdentifier: Bundle.main.bundleIdentifier).deletingLastPathComponent(),
             rosettaProbe: SystemRosettaProbe(), displayProbe: SystemDisplayProbe(),
             displayNames: { ScreenDisplayNames.current() }, launchServices: launch, wishHistoryExporter: WishHistoryExporter(log: log),
+            recordingExportTemporaryRoot: FileManager.default.temporaryDirectory,
             notifications: SystemGameNotificationCenter(), notificationIsFrontmost: { NSApp.isActive },
             isUserSessionUnlocked: { AppModel.consoleIsUnlocked() },
             notificationReveal: { SystemGameNotificationCenter.revealLauncher() },
@@ -702,6 +708,7 @@ final class AppModel {
         for check in runtimeSetupRosettaChecks.values { check.task.cancel() }
         for task in tasks.values { task.cancel() }
         searchTask?.cancel()
+        recordingObservationTask?.cancel(); shortcutFinalizationTask?.cancel()
         for task in launchTasks.values { task.cancel() }
         for task in launchRecoveryPolls.values { task.cancel() }
         for task in recoveryRetryTasks.values { task.cancel() }
@@ -740,7 +747,8 @@ final class AppModel {
         await loadUpdateQueue()
         await ensureGameStartup().value
         await loadLocalGameRecords()
-        Task { [weak self] in await self?.refreshRecordings() }
+        let temporaryRoot = recordingExportTemporaryRoot
+        Task(priority: .background) { try? await RecordingExport.sweepAbandoned(temporaryRoot: temporaryRoot) }
         await continueLanguageRestart(arguments: launchArguments)
         await refreshRosetta()
         do {

@@ -5,10 +5,11 @@ import LauncherCore
 import GameLibrary
 
 enum LanguageRestartBlocker: Equatable {
-    case game(String), runtimeWork, startup, updating, unresumableOperation(String)
+    case game(String), runtimeWork, recordingWork, startup, updating, unresumableOperation(String)
     var reason: String {
         switch self {
         case .game: String(localized: "Available after the game closes.")
+        case .recordingWork: String(localized: "Available after the recording is saved.")
         case .runtimeWork: String(localized: "Available after the current runtime setup finishes.")
         case .startup: String(localized: "Available after MacGacha finishes starting.")
         case .updating: String(localized: "Available after the app update finishes.")
@@ -40,7 +41,7 @@ struct LanguageRestartContinuation: Codable, Equatable, Sendable {
         if let id = liveLaunchGames.sorted().first(where: { !knownEndedLaunchGames.contains($0) }) { return .game(id) }
         if isStarting || launchStartupError != nil { return .startup }
         if updater.isInstallingUpdate { return .updating }
-        if isRecordingOperationInProgress { return .runtimeWork }
+        if isRecordingOperationInProgress { return .recordingWork }
         if dependencyAutoUpdateReservation || runtimeCatalogMutationID != nil || isRuntimeOperationRunning || consentRequest != nil || importState != nil ||
             runtimeSetupProgress.values.contains(where: { if case .installing = $0 { true } else { false } }) ||
             !runtimeSetupRosettaChecks.isEmpty { return .runtimeWork }

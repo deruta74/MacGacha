@@ -5,6 +5,7 @@ import Foundation
 import GameLibrary
 import Launch
 import LauncherCore
+import Observation
 import Testing
 @testable import MacGacha
 
@@ -83,14 +84,23 @@ import Testing
         async let second: Void = model.refreshRecordings()
         _ = await (first, second)
         #expect(model.recordingsOverview?.count == 3)
-        #expect(model.hasRecording("genshin"))
-        #expect(!model.hasRecording("zzz"))
-        #expect(model.recordingArchiveName(for: "genshin") == "MacGacha-genshin-20261223-175834-2")
+        let latest = try #require(model.savableRecording(for: "genshin"))
+        #expect(model.savableRecording(for: "zzz") == nil)
+        #expect(model.recordingArchiveName(latest) == "MacGacha-genshin-20261223-175834-2")
+        model.liveLaunchGames.insert("genshin")
+        #expect(model.savableRecording(for: "genshin") == nil)
+        #expect(model.canShowRecording("genshin"))
+        await #expect(throws: LauncherError.busy("Recording unavailable")) { try await model.makeRecordingArchive(latest) }
+        model.liveLaunchGames.remove("genshin")
+        let path = model.paths.logs.appendingPathComponent("Recordings/\(latest.name)/wine.log")
+        model.launchLogURLs["genshin"] = path
+        #expect(model.canOpenLaunchLog("genshin"))
 
         let candidates = try await model.refreshStorage().candidates
         #expect(candidates.count == 2 && candidates.allSatisfy { $0.kind == .recording })
         try await model.cleanUp(candidates)
-        #expect(!model.hasRecording("genshin"))
+        #expect(model.savableRecording(for: "genshin") == nil)
+        #expect(!model.canOpenLaunchLog("genshin"))
         #expect(model.recordingsOverview?.count == 1)
     }
 
@@ -115,40 +125,116 @@ import Testing
         #expect(model.freezeCaptureState(for: "genshin") == nil)
     }
 
-    @Test func archiveDefersRelaunchButNotQuit() async throws {
+    @Test func archiveCancelsOnQuitWithoutJoiningTheBuilder() async throws {
         let model = AppModel.preview(games: [:])
-        let root = model.paths.root
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fs = try ContainedFileSystem(root: root)
-        let manifest = #"{"schema":1,"game":"genshin","startedAt":1,"endedAt":2,"stopReason":"ended","bootSessionUUID":"00000000-0000-0000-0000-000000000000","uptimeOffset":0,"profile":"standard","topics":[],"reducedForSpace":false}"#
-        try fs.writeAtomically(Data(manifest.utf8), to: SafeRelativePath("Logs/Recordings/genshin-20261223-175834/manifest.json"))
         let entered = RecordingGate(), release = RecordingGate()
-        let output = root.appendingPathComponent("recording.zip")
         model.buildRecordingArchive = { _, _ in
             await entered.signal()
             await release.wait()
-            try Data([1]).write(to: output)
-            return output
+            try Task.checkCancellation()
+            throw LauncherError.io("Unexpected completion")
         }
+        let item = RecordingItem(game: "genshin", name: "genshin-20261223-175834", startedAt: Date())
         let archive = Task {
             defer { Task { await entered.signal() } }
-            return try await model.makeRecordingArchive(for: "genshin")
+            return try await model.makeRecordingArchive(item)
         }
         defer { archive.cancel(); Task { await release.signal() } }
         await entered.wait()
         let delegate = LauncherAppDelegate()
         delegate.bind(model)
-        delegate.replyToTermination = { _ in }
         #expect(model.isBusyForUpdates)
-        #expect(model.languageRestartBlocker == .runtimeWork)
-        // The copy is temporary and already redacted, so quitting just abandons it.
-        #expect(delegate.applicationShouldTerminate(NSApplication.shared) != .terminateCancel)
+        #expect(model.languageRestartBlocker == .recordingWork)
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(!model.isRecordingOperationInProgress)
         await release.signal()
-        #expect(try await archive.value == output)
-        #expect(FileManager.default.fileExists(atPath: output.path))
-        #expect(model.recordingArchiveName(for: "genshin") == "MacGacha-genshin-20261223-175834")
+        await #expect(throws: CancellationError.self) { try await archive.value }
+    }
+
+    @Test func archiveReservationSurvivesBuildingUntilTheExactURLIsReleased() async throws {
+        let model = AppModel.preview(games: [:])
+        defer { try? FileManager.default.removeItem(at: model.paths.root) }
+        let item = try writeRecording(paths: model.paths, name: "genshin-20261223-175834", finished: true)
+        let archive = try await model.makeRecordingArchive(item)
+        #expect(FileManager.default.fileExists(atPath: archive.path))
+        #expect(model.isBusyForUpdates)
+        #expect(model.languageRestartBlocker == .recordingWork)
+        await model.releaseRecordingArchive(archive.appendingPathExtension("foreign"))
+        #expect(model.isBusyForUpdates)
+        await model.releaseRecordingArchive(archive)
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
         #expect(!model.isBusyForUpdates)
         #expect(model.languageRestartBlocker == nil)
+    }
+
+    @Test func gatedCompletionRefreshesListingsAndMatchesOnlyTheShownFailure() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root), services = RecordingLaunchServices(root: root)
+        let model = AppModel(paths: paths, services: PreviewRuntimeServices(), defaults: nil, launchServices: services)
+        let game = "genshin", attempt = UUID()
+        let prior = try writeRecording(paths: paths, name: "genshin-20261223-175833", finished: true, start: 0)
+        let name = "genshin-20261223-175834"
+        _ = try writeRecording(paths: paths, name: name, finished: false)
+        await model.refreshRecordings()
+        #expect(model.savableRecording(for: game) == prior)
+
+        let pending = RecordingGate()
+        withObservationTracking { _ = model.recordingUpdate } onChange: { Task { await pending.signal() } }
+        model.startRecordingObservation()
+        await services.publish(.init(pending: [game]))
+        await pending.wait()
+        await model.handleLaunch(.failed(.init(stage: .prepare, message: "", logURL: nil,
+            unverifiedBuild: false, recordingAttemptID: attempt)), id: game)
+        #expect(model.savableRecording(for: game) == nil)
+        #expect(model.recordingOfShownLaunch(game) == nil)
+        await model.recordingsRefreshTask?.value
+
+        let finalized = RecordingGate(), published = RecordingGate()
+        withObservationTracking { _ = model.recordingListings } onChange: { Task { await published.signal() } }
+        let complete = Task {
+            await finalized.wait()
+            let finished = try writeRecording(paths: paths, name: name, finished: true)
+            await services.publish(.init(completed: [game: .init(attemptID: attempt, name: name)], revision: 1))
+            return finished
+        }
+        defer { Task { await finalized.signal() } }
+        #expect(model.recordingOfShownLaunch(game) == nil)
+        await finalized.signal()
+        let item = try await complete.value
+        await published.wait()
+        #expect(model.savableRecording(for: game) == item)
+        #expect(model.recordingOfShownLaunch(game) == item)
+        await model.handleLaunch(.failed(.init(stage: .prepare, message: "", logURL: nil, unverifiedBuild: false)), id: game)
+        #expect(model.recordingOfShownLaunch(game) == nil)
+        #expect(model.savableRecording(for: game) == item)
+    }
+
+    @Test(arguments: [false, true]) func shortcutWaitsForFinalizationOrDeadline(timesOut: Bool) async throws {
+        let clock = NativeWindowClock()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let services = RecordingLaunchServices(root: root)
+        let model = AppModel(paths: AppPaths(root: root), services: PreviewRuntimeServices(), defaults: nil,
+            launchServices: services, recordingClock: clock)
+        await services.publish(.init(pending: ["genshin"]))
+        let wait = Task { await model.waitForShortcutRecording("genshin") }
+        defer { wait.cancel() }
+        await clock.waitForSleep(.seconds(20))
+        if timesOut { clock.advance(by: .seconds(20)) }
+        else { await services.publish(.init(revision: 1)) }
+        await wait.value
+        #expect(clock.activeSleeps == 0)
+    }
+
+    private func writeRecording(paths: AppPaths, name: String, finished: Bool, start: Double = 1) throws -> RecordingItem {
+        let fs = try ContainedFileSystem(root: paths.root)
+        var entry: [String: Any] = ["schema": 1, "game": "genshin", "startedAt": start,
+            "bootSessionUUID": UUID().uuidString, "uptimeOffset": 0,
+            "profile": "standard", "topics": [], "reducedForSpace": false]
+        if finished { entry["endedAt"] = start + 1; entry["stopReason"] = "ended" }
+        try fs.writeAtomically(JSONSerialization.data(withJSONObject: entry),
+            to: SafeRelativePath("Logs/Recordings/\(name)/manifest.json"))
+        return RecordingItem(game: "genshin", name: name, startedAt: Date(timeIntervalSinceReferenceDate: start))
     }
 
     #if DEBUG
@@ -176,10 +262,23 @@ private actor RecordingLaunchServices: LaunchServices {
     let sampledProcesses: Int
     private(set) var captures = 0
     private var recording = true
+    private var update: LaunchRecordingUpdate?
+    private var continuation: AsyncStream<LaunchRecordingUpdate>.Continuation?
+
     init(root: URL, sampledProcesses: Int = 2) {
         self.root = root; self.sampledProcesses = sampledProcesses
     }
 
+    func publish(_ update: LaunchRecordingUpdate) {
+        self.update = update
+        continuation?.yield(update)
+    }
+    func recordingUpdates() -> AsyncStream<LaunchRecordingUpdate> {
+        let pair = AsyncStream.makeStream(of: LaunchRecordingUpdate.self, bufferingPolicy: .bufferingNewest(1))
+        continuation = pair.continuation
+        if let update { pair.continuation.yield(update) }
+        return pair.stream
+    }
     func stopRecording() { recording = false }
     func recordingActivity(game: String) -> LaunchRecordingActivity? {
         guard recording, game == "genshin" else { return nil }

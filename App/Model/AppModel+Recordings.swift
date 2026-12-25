@@ -5,6 +5,19 @@ import Foundation
 import Launch
 import LauncherCore
 
+struct RecordingItem: Identifiable, Hashable {
+    let game: String
+    let name: String
+    let startedAt: Date
+    var id: String { name }
+}
+
+struct RecordingArchiveJob {
+    let workspace: RecordingExport.Workspace
+    let task: Task<URL, any Error>
+    var url: URL?
+}
+
 struct RecordingsOverview: Equatable {
     var count: Int
     var bytes: Int64
@@ -28,6 +41,7 @@ enum FreezeCaptureState: Equatable {
                 self?.recordingsRefreshPending = false
                 if let entries = try? await RecordingExport.recordings(paths: paths), let self {
                     self.recordingListings = entries
+                    self.dropMissingRecordingLogs(entries)
                     self.recordingsStatus = RecordingsOverview(count: entries.count, bytes: entries.reduce(0) { $0 + $1.bytes })
                 }
             } while self?.recordingsRefreshPending == true
@@ -46,24 +60,70 @@ enum FreezeCaptureState: Equatable {
     func activeRecording(for id: String) -> DebugModeSettings.Profile? { recordingActivities[id]?.profile }
     func recordingReduced(for id: String) -> Bool { recordingActivities[id]?.reduced == true }
 
-    func hasRecording(_ id: String) -> Bool {
+    func savableRecording(for id: String) -> RecordingItem? {
+        guard recordingCanBeSaved(for: id) else { return nil }
+        return finishedRecording(for: id)
+    }
+
+    func recordingOfShownLaunch(_ id: String) -> RecordingItem? {
+        guard recordingCanBeSaved(for: id) else { return nil }
         #if DEBUG
-        if previewFinishedRecordingGame == id { return true }
+        if previewFinishedRecordingGame == id { return finishedRecording(for: id) }
         #endif
-        return recordingListings.contains { $0.game == id && $0.finished }
+        if case .failed(let failure) = launchStates[id], let attempt = failure.recordingAttemptID,
+            let completed = recordingUpdate.completed[id], completed.attemptID == attempt {
+            return finishedRecording(for: id, named: completed.name)
+        }
+        guard let name = reportableLaunch(id)?.recording else { return nil }
+        return finishedRecording(for: id, named: name)
+    }
+
+    func canShowRecording(_ id: String) -> Bool {
+        recordingActivities[id] != nil || finishedRecording(for: id) != nil
+    }
+
+    private func recordingCanBeSaved(for id: String) -> Bool {
+        !liveLaunchGames.contains(id) && !recordingUpdate.pending.contains(id) && recordingActivities[id] == nil
+    }
+
+    private func finishedRecording(for id: String, named name: String? = nil) -> RecordingItem? {
+        #if DEBUG
+        if previewFinishedRecordingGame == id, name == nil {
+            return RecordingItem(game: id, name: "\(id)-20261223-175834", startedAt: Date(timeIntervalSince1970: 1_798_054_714))
+        }
+        #endif
+        guard let entry = recordingListings.last(where: { $0.game == id && $0.finished && (name == nil || $0.name == name) }) else {
+            return nil
+        }
+        return RecordingItem(game: entry.game, name: entry.name, startedAt: entry.startedAt)
+    }
+
+    func startRecordingObservation() {
+        guard recordingObservationTask == nil else { return }
+        let services = launchServices
+        recordingObservationTask = Task { [weak self] in
+            for await update in await services.recordingUpdates() {
+                guard let self else { return }
+                let refresh = self.recordingsStatus == nil || update.revision != self.recordingUpdate.revision
+                self.recordingUpdate = update
+                if refresh {
+                    Task { [weak self] in await self?.recordingsChanged() }
+                }
+            }
+        }
     }
 
     func applyRecordingActivity(_ activity: LaunchRecordingActivity?, id: String) {
-        let previous = recordingActivities[id]
-        guard previous != activity else { return }
-        recordingActivities[id] = activity
-        if let activity, previous?.name != activity.name, let completion = activity.completion {
-            // Recorder finalization can finish after the launch stream ends.
-            Task { [weak self] in
-                await completion()
-                await self?.recordingsChanged()
-            }
+        if recordingActivities[id] != activity { recordingActivities[id] = activity }
+    }
+
+    private func dropMissingRecordingLogs(_ entries: [RecordingExport.Listing]) {
+        let names = Set(entries.map(\.name))
+        let missing = launchLogURLs.filter { id, url in
+            isRecordingLog(url) && !names.contains(url.deletingLastPathComponent().lastPathComponent)
+                && !liveLaunchGames.contains(id) && !recordingUpdate.pending.contains(id)
         }
+        for id in missing.keys { launchLogURLs[id] = nil }
     }
 
     func refreshRecordingActivity(_ id: String) async {
@@ -136,28 +196,51 @@ enum FreezeCaptureState: Equatable {
         }
     }
 
-    func makeRecordingArchive(for id: String) async throws -> URL {
+    func makeRecordingArchive(_ item: RecordingItem) async throws -> URL {
         guard !isExporting, !updateQueueShuttingDown, languageRestart == nil, !updater.isInstallingUpdate else {
             throw LauncherError.busy("Diagnostics export already in progress")
         }
+        guard recordingCanBeSaved(for: item.game) else { throw LauncherError.busy("Recording unavailable") }
+        try Task.checkCancellation()
+        let workspace = RecordingExport.Workspace(temporaryRoot: recordingExportTemporaryRoot)
+        let build = buildRecordingArchive
+        let task = Task { try await build(item, workspace) }
+        recordingArchive = RecordingArchiveJob(workspace: workspace, task: task)
         isExporting = true
-        isBuildingRecordingArchive = true
-        defer {
-            isBuildingRecordingArchive = false
-            isExporting = false
+        do {
+            let url = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            try Task.checkCancellation()
+            guard recordingArchive?.workspace === workspace else { throw CancellationError() }
+            recordingArchive?.url = url
+            return url
+        } catch {
+            await workspace.release()
+            endRecordingArchive(workspace)
+            throw error
         }
-        guard let source = try await RecordingExport.latest(for: id, paths: paths) else {
-            throw LauncherError.busy("Recording unavailable")
-        }
-        let archive = try await buildRecordingArchive(paths, source)
-        recordingArchiveNames[id] = source.lastPathComponent
-        return archive
     }
 
-    func recordingArchiveName(for id: String) -> String {
-        let name = recordingArchiveNames[id] ?? recordingListings.last { $0.game == id && $0.finished }?.name
-        return ["MacGacha", name ?? id].joined(separator: "-")
+    func releaseRecordingArchive(_ url: URL) async {
+        guard let job = recordingArchive, job.url == url else { return }
+        await job.workspace.release()
+        endRecordingArchive(job.workspace)
+        await recordingsChanged()
     }
 
-    var isRecordingOperationInProgress: Bool { freezeCaptureTask != nil || isBuildingRecordingArchive }
+    func cancelRecordingArchiveForQuit() {
+        guard let job = recordingArchive else { return }
+        job.task.cancel()
+        job.workspace.discard()
+        endRecordingArchive(job.workspace)
+    }
+
+    private func endRecordingArchive(_ workspace: RecordingExport.Workspace) {
+        guard recordingArchive?.workspace === workspace else { return }
+        recordingArchive = nil
+        isExporting = false
+    }
+
+    func recordingArchiveName(_ item: RecordingItem) -> String { "MacGacha-\(item.name)" }
+
+    var isRecordingOperationInProgress: Bool { freezeCaptureTask != nil || recordingArchive != nil }
 }

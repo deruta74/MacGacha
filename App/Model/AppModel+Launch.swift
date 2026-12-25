@@ -99,6 +99,7 @@ import RuntimeManager
     }
 
     func reattachOnStart() async {
+        startRecordingObservation()
         let playTimeStartup = startPlayTime()
         if let task = launchStartupTask { await task.value; await playTimeStartup.value; return }
         let services = launchServices, preferences = launchPreferences
@@ -281,7 +282,6 @@ import RuntimeManager
         launchObservationGenerations[id] = UUID()
         clearFreezeCapture()
         applyRecordingActivity(nil, id: id)
-        recordingArchiveNames[id] = nil
         launchStates[id] = .starting(.preflight)
         let generation = UUID(); launchTaskGenerations[id] = generation
         let services = launchServices
@@ -425,7 +425,7 @@ import RuntimeManager
                 message: LaunchFailureInfo.safeMessage(for: failure),
                 hasLog: launchLogURLs[id] != nil, unverifiedBuild: failure.unverifiedBuild,
                 cause: failure.cause, diagnosis: failure.diagnosis, hostsFileRedirects: failure.hostsFileRedirects,
-                sessionID: failure.sessionID), id: id)
+                sessionID: failure.sessionID, recordingAttemptID: failure.recordingAttemptID), id: id)
             _ = await refreshLaunchSession(id)
         }
     }
@@ -467,10 +467,10 @@ import RuntimeManager
         return LauncherGame.all.first { $0.id == id }.map(editionDisplayName)
     }
 
-    private func isRecordingLog(_ url: URL) -> Bool {
-        url.lastPathComponent == "wine.log" &&
-            url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL ==
-            paths.logs.appendingPathComponent("Recordings").standardizedFileURL
+    func isRecordingLog(_ url: URL) -> Bool {
+        url.isFileURL && url.lastPathComponent == "wine.log" &&
+            url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path ==
+            paths.logs.appendingPathComponent("Recordings").standardizedFileURL.path
     }
 
     func canOpenLaunchLog(_ id: String) -> Bool {

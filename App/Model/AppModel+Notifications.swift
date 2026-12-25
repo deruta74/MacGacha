@@ -102,6 +102,7 @@ import LauncherCore
 
     func drainForApplicationQuit() -> Task<Void, Never>? {
         updatePlay = nil
+        cancelRecordingArchiveForQuit()
         let queue = stopUpdateQueueForQuit()
         let capture = freezeCaptureTask
         guard queue != nil || notificationTask != nil || capture != nil else { return nil }

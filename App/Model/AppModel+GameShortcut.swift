@@ -23,6 +23,7 @@ import Launch
     func openShortcutURL(_ url: URL) {
         guard let target = GameShortcut.target(from: url) else { return }
         shortcutTask?.cancel()
+        shortcutFinalizationTask?.cancel(); shortcutFinalizationTask = nil
         shortcutTask = Task { [weak self] in await self?.playFromShortcut(target.id, slot: target.slot) }
     }
 
@@ -66,6 +67,7 @@ import Launch
     /// Shows the launcher on a game, for example when a shortcut can't start it directly.
     func revealLauncher(selecting id: String?) {
         launchedHidden = false
+        shortcutFinalizationTask?.cancel(); shortcutFinalizationTask = nil
         if let id {
             rememberHonkaiServer(for: id)
             notificationSelection = GameNotificationSelection(gameID: id)
@@ -75,15 +77,15 @@ import Launch
 
     /// While the launcher is still hidden: a failure opens it, and the end of the game quits
     /// MacGacha once nothing else is running. Showing the window ends this watch.
-    private func watchShortcutSession(_ id: String, sawGame: Bool) {
+    private func watchShortcutSession(_ id: String, sawGame: Bool, finalizationWaited: Bool = false) {
         withObservationTracking {
             _ = launchedHidden; _ = launchStates[id]; _ = liveLaunchGames; _ = lastError; _ = isBusyForUpdates
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.shortcutSessionChanged(id, sawGame: sawGame) }
+            Task { @MainActor [weak self] in self?.shortcutSessionChanged(id, sawGame: sawGame, finalizationWaited: finalizationWaited) }
         }
     }
 
-    private func shortcutSessionChanged(_ id: String, sawGame: Bool) {
+    private func shortcutSessionChanged(_ id: String, sawGame: Bool, finalizationWaited: Bool) {
         guard launchedHidden else { return }
         switch launchStates[id] {
         case .failed?, .recoveryNeeded?: revealLauncher(selecting: id); return
@@ -92,9 +94,33 @@ import Launch
         if lastError != nil { revealLauncher(selecting: id); return }
         // The session ended normally and nothing else holds MacGacha.
         if sawGame, !liveLaunchGames.contains(id), launchStates[id] == nil, !isBusyForUpdates {
-            terminateAfterShortcut()
+            if finalizationWaited {
+                terminateAfterShortcut()
+            } else if shortcutFinalizationTask == nil {
+                shortcutFinalizationTask = Task { [weak self] in
+                    await self?.waitForShortcutRecording(id)
+                    guard !Task.isCancelled, let self else { return }
+                    self.shortcutFinalizationTask = nil
+                    self.shortcutSessionChanged(id, sawGame: sawGame, finalizationWaited: true)
+                }
+            }
             return
         }
-        watchShortcutSession(id, sawGame: sawGame)
+        watchShortcutSession(id, sawGame: sawGame, finalizationWaited: finalizationWaited)
+    }
+
+    func waitForShortcutRecording(_ id: String) async {
+        let updates = await launchServices.recordingUpdates()
+        var iterator = updates.makeAsyncIterator()
+        guard await iterator.next()?.pending.contains(id) == true else { return }
+        let clock = recordingClock
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await update in updates where !update.pending.contains(id) { return }
+            }
+            group.addTask { try? await clock.sleep(for: .seconds(20)) }
+            _ = await group.next()
+            group.cancelAll()
+        }
     }
 }
