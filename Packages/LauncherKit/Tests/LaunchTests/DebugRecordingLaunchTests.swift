@@ -54,6 +54,7 @@ import Testing
         await consumer.value
         await manager.flushLogs()
         await recorder.waitUntilFinished()
+        #expect(try await manager.launchHistory().recent[f.game.id]?.recording == recorder.name)
         try await f.assertOriginalRestored()
         try await BlockingIO.run {
             let recording = try ContainedFileSystem(root: recorder.directory)
@@ -242,9 +243,14 @@ import Testing
                 capture.withLock { $0 = recorder }
                 prepared.signal()
             })
+        let updates = await manager.recordingUpdates()
+        var iterator = updates.makeAsyncIterator()
+        _ = await iterator.next()
         let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
         #expect(await manager.liveSession(for: f.game.id)?.recording == nil)
+        let pending = await iterator.next()
+        #expect(pending?.pending == [f.game.id])
         try await f.end(manager)
         await consumer.value
         try await f.assertOriginalRestored()
@@ -254,6 +260,30 @@ import Testing
         await recorder.waitUntilFinished()
         let fs = try ContainedFileSystem(root: recorder.directory)
         #expect(try manifest(fs).stopReason == "notReady")
+        let completed = await iterator.next()
+        #expect(completed?.pending.isEmpty == true)
+        #expect(completed?.completed[f.game.id]?.name == recorder.name)
+    }
+
+    @Test func startupMaintenancePublishesAnInventoryUpdate() async throws {
+        let f = try await ManagerFixture.make(initialGame: false)
+        let paths = f.paths
+        let name = try await BlockingIO.run {
+            let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: f.game.id,
+                at: Date(), timeZone: .gmt)
+            try RecordingStore.write(.init(game: f.game.id, startedAt: Date(), bootSessionUUID: UUID().uuidString,
+                uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false), fs: folder)
+            withExtendedLifetime(lock) {}
+            return directory.lastPathComponent
+        }
+        let manager = f.manager()
+        let updates = await manager.recordingUpdates()
+        var iterator = updates.makeAsyncIterator()
+        let initial = await iterator.next()
+        _ = await manager.reattachStartup()
+        let maintained = await iterator.next()
+        #expect(maintained?.revision != initial?.revision)
+        #expect(try await RecordingExport.recordings(paths: paths).first { $0.name == name }?.finished == true)
     }
 
     @Test func olderJournalWithoutRecordingStillDecodes() async throws {

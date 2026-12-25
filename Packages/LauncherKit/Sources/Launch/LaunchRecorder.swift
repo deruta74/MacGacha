@@ -7,22 +7,36 @@ import Foundation
 import LauncherCore
 import Synchronization
 
+/// Current launch-owned recording work and the most recent completion per edition.
+public struct LaunchRecordingUpdate: Equatable, Sendable {
+    public struct Completion: Equatable, Sendable {
+        public let attemptID: UUID
+        public let name: String
+
+        public init(attemptID: UUID, name: String) {
+            self.attemptID = attemptID; self.name = name
+        }
+    }
+
+    public let pending: Set<String>
+    public let completed: [String: Completion]
+    public let revision: UInt64
+
+    public init(pending: Set<String> = [], completed: [String: Completion] = [:], revision: UInt64 = 0) {
+        self.pending = pending; self.completed = completed; self.revision = revision
+    }
+}
+
 /// A live snapshot of the recorder bound to the observed launch.
 public struct LaunchRecordingActivity: Equatable, Sendable {
     public let name: String
     public let profile: DebugModeSettings.Profile
     public let reduced: Bool
     public let canCaptureFreeze: Bool
-    public let completion: (@Sendable () async -> Void)?
 
-    public init(name: String, profile: DebugModeSettings.Profile, reduced: Bool, canCaptureFreeze: Bool,
-        completion: (@Sendable () async -> Void)? = nil) {
+    public init(name: String, profile: DebugModeSettings.Profile, reduced: Bool, canCaptureFreeze: Bool) {
         self.name = name; self.profile = profile; self.reduced = reduced
-        self.canCaptureFreeze = canCaptureFreeze; self.completion = completion
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.name == rhs.name && lhs.profile == rhs.profile && lhs.reduced == rhs.reduced && lhs.canCaptureFreeze == rhs.canCaptureFreeze
+        self.canCaptureFreeze = canCaptureFreeze
     }
 }
 
@@ -138,7 +152,7 @@ package final class LaunchRecorder: Sendable {
     var activity: LaunchRecordingActivity? {
         guard isCapturing else { return nil }
         return LaunchRecordingActivity(name: name, profile: profile, reduced: reducedForSpace,
-            canCaptureFreeze: canCaptureFreeze, completion: { await self.waitUntilFinished() })
+            canCaptureFreeze: canCaptureFreeze)
     }
     func pinForSession() -> InstallLock? {
         guard isCapturing else { return nil }

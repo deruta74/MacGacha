@@ -51,15 +51,14 @@ final class LaunchRecordingAttempt: Sendable {
         var initialProcesses: ([InspectedProcess], [ProcessIdentity], Date)?
     }
 
+    let id = UUID()
     private let state = Mutex(State())
     private let notice: Notice
     private let now: @Sendable () -> Date
-    private let closed: @Sendable (LaunchRecorder) -> Void
 
-    init(notice: Notice, now: @escaping @Sendable () -> Date, closed: @escaping @Sendable (LaunchRecorder) -> Void) {
+    init(notice: Notice, now: @escaping @Sendable () -> Date) {
         self.notice = notice
         self.now = now
-        self.closed = closed
     }
 
     func opened(_ recorder: LaunchRecorder?) {
@@ -141,6 +140,5 @@ final class LaunchRecordingAttempt: Sendable {
 
     private func finish(_ recorder: LaunchRecorder, end: End) {
         recorder.finish(reason: end.reason, at: end.at, playSeconds: end.seconds, estimatedExit: end.estimatedExit)
-        closed(recorder)
     }
 }
