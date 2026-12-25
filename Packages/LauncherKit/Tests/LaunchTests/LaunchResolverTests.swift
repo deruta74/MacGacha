@@ -176,7 +176,8 @@ func onlyGenshinEditionsRequireWPFSoftwareRendering(backend: RuntimeBackend, com
     #expect(value.arguments == [WinePath.windowsPath(for: installRoot.appendingPathComponent(exe))]
         + (game == "zzz" && backend == .d3dmetal ? ["-use-d3d12"] : []))
     #expect(value.hidden.isEmpty && value.copyIfPresent.isEmpty && value.blockedHosts.isEmpty)
-    #expect(value.environment["WINE_ENABLE_TIMEOUT_FIX"] == nil)
+    // The D3DMetal runtime's script turns the fix on when the variable is missing.
+    #expect(value.environment["WINE_ENABLE_TIMEOUT_FIX"] == (game == "starrail" ? nil : "0"))
     #expect(value.requiredComponents.isEmpty && value.preparation.steamShim == nil)
     if backend == .d3dmetal { #expect(value.environment["D3DM_MAX_FPS"] == "30") }
     else { #expect(value.environment["DXMT_CONFIG"]?.contains("d3d11.preferredMaxFrameRate=30") == true) }
