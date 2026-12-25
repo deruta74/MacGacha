@@ -167,7 +167,8 @@ public enum LaunchResolver {
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { environment[key] = proxy }
-        if settings.compatibilityPatches && recipe.timeoutFix { environment["WINE_ENABLE_TIMEOUT_FIX"] = "1" }
+        // Set for patches off too: the D3DMetal runtime's script enables the fix when the variable is missing.
+        if recipe.timeoutFix { environment["WINE_ENABLE_TIMEOUT_FIX"] = settings.compatibilityPatches ? "1" : "0" }
 
         let definition = GameDefinition.find(recipe.game)
         let dxmt = settings.backend == .dxmt, starRail = definition?.family == .starrail
