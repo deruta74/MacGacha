@@ -27,6 +27,13 @@ package struct RecordingManifest: Codable, Sendable {
     var logIdentities: LogIdentities?
     package var endedAt: Date?
     package var stopReason: String?
+    var prefix: RecordingPrefix?
+    var launch: RecordingLaunchDetails?
+    var playSeconds: Double?
+    var interruptedActivityAt: Date?
+    var estimatedExit: Date?
+    package var collected: [String: String]?
+    var summarySanitized: Bool?
 }
 
 /// Blocking, best-effort management of private, manifest-owned recording folders.
@@ -39,7 +46,19 @@ package struct RecordingStore: Sendable {
     static let hud = try! SafeRelativePath("metal-hud.csv")
     static let lock = try! SafeRelativePath(".recording.lock")
 
-    private typealias MaintenancePass = @Sendable () throws -> Void
+    private struct PassResult {
+        var rescan = false
+        var error: (any Error)?
+    }
+
+    private struct CollectionPass {
+        var remaining: Int
+        var moreEligible = false
+        var progressed = false
+        var error: (any Error)?
+    }
+
+    private typealias MaintenancePass = @Sendable () async throws -> PassResult
 
     private struct DirectoryID: Hashable {
         let device: dev_t
@@ -50,6 +69,8 @@ package struct RecordingStore: Sendable {
         var trailing: MaintenancePass?
     }
 
+    private static let collectionsPerPass = 8
+    private static let continuationsPerRequest = 9
     private static let activeMaintenance = Mutex<[DirectoryID: MaintenanceState]>([:])
 
     package struct Entry: Sendable {
@@ -99,7 +120,7 @@ package struct RecordingStore: Sendable {
         try ContainedFileSystem(root: paths.root, fileOps: fileOps).pinDirectoryIfPresent(at: Self.root)
     }
 
-    private func withMaintenanceLock(_ perform: @escaping @Sendable (ContainedFileSystem) throws -> Void) throws {
+    private func withMaintenanceLock(_ perform: @escaping @Sendable (ContainedFileSystem) async throws -> PassResult) async throws {
         guard let root = try openRoot() else { return }
         let id = try root.withRootDirectoryDescriptor { descriptor -> DirectoryID? in
             var volume = statfs()
@@ -117,16 +138,19 @@ package struct RecordingStore: Sendable {
         }
         guard let id else { return }
         let pass: MaintenancePass = {
-            try root.withRootDirectoryDescriptor { descriptor in
-                // The caller runs on BlockingIO. A different process releasing the
-                // directory lock wakes this worker, without a timer or lock file.
+            try await BlockingIO.run {
+                let descriptor = try root.withRootDirectoryDescriptor { pinned in
+                    let duplicate = fcntl(pinned, F_DUPFD_CLOEXEC, 0)
+                    guard duplicate >= 0 else { throw LauncherError.fileSystemFailure("Cannot retain recording directory") }
+                    return duplicate
+                }
+                defer { close(descriptor) }
+                // Kernel wakeup on release, including a different process.
                 while flock(descriptor, LOCK_EX) != 0 {
                     guard errno == EINTR else { throw LauncherError.fileSystemFailure("Cannot lock recording directory") }
                 }
-                defer {
-                    while flock(descriptor, LOCK_UN) != 0 && errno == EINTR {}
-                }
-                try perform(root)
+                defer { while flock(descriptor, LOCK_UN) != 0 && errno == EINTR {} }
+                return try await perform(root)
             }
         }
         let leading = Self.activeMaintenance.withLock { active in
@@ -140,14 +164,29 @@ package struct RecordingStore: Sendable {
         guard leading else { return }
 
         var next: MaintenancePass? = pass
+        var remainingContinuations = Self.continuationsPerRequest
         var firstError: (any Error)?
         while let current = next {
-            do { try current() }
-            catch { if firstError == nil { firstError = error } }
+            let rescan: Bool
+            do {
+                let result = try await current()
+                firstError = firstError ?? result.error
+                rescan = result.rescan
+            } catch {
+                firstError = firstError ?? error
+                rescan = false
+            }
             next = Self.activeMaintenance.withLock { active in
                 if let trailing = active[id]?.trailing {
                     active[id]?.trailing = nil
+                    remainingContinuations = Self.continuationsPerRequest
                     return trailing
+                }
+                // Each continuation releases the store flock and rescans
+                // while the caller stays on the background maintenance task.
+                if rescan, remainingContinuations > 0 {
+                    remainingContinuations -= 1
+                    return current
                 }
                 active[id] = nil
                 return nil
@@ -168,30 +207,90 @@ package struct RecordingStore: Sendable {
     }
 
     package func maintain(finalize: Bool, keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30,
-        running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) throws {
-        try withMaintenanceLock { root in
-            let failed: [(entry: Entry, error: any Error)]
-            if finalize {
-                let candidates = try list(in: root).filter {
-                    !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
-                }
-                failed = finish(candidates, in: root, now: now)
-            } else { failed = [] }
+        running: Set<String>, excludingGames: Set<String> = [], now: Date = Date(),
+        collectors: RecordingCollectors? = nil) async throws {
+        try await withMaintenanceLock { root in
+            let candidates = finalize ? try list(in: root).filter {
+                !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
+            } : []
+            let failed = finish(candidates, in: root, now: now)
             let preserve = Set(failed.map { $0.entry.name })
+            var collection = CollectionPass(remaining: Self.collectionsPerPass)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+            if let collectors {
+                collection = await collectMissing(
+                    candidates.filter { !preserve.contains($0.name) }, in: root, using: collectors,
+                    remaining: collection.remaining, deadline: deadline, totalBytes: totalBytes,
+                    running: running.union(preserve), excludingGames: excludingGames)
+            }
+            try Task.checkCancellation()
             let pruning = Result {
                 try prune(in: root, keepingPerGame: keepingPerGame, totalBytes: totalBytes,
                     running: running.union(preserve), excludingGames: excludingGames)
             }
             let retry = finish(failed.map(\.entry), in: root, now: now)
+            if let collectors, !failed.isEmpty {
+                let retryNames = Set(retry.map { $0.entry.name })
+                let retryCollection = await collectMissing(failed.map(\.entry).filter { !retryNames.contains($0.name) },
+                    in: root, using: collectors, remaining: collection.remaining, deadline: deadline,
+                    totalBytes: totalBytes, running: running.union(preserve), excludingGames: excludingGames)
+                collection.error = collection.error ?? retryCollection.error
+                collection.moreEligible = collection.moreEligible || retryCollection.moreEligible
+                collection.progressed = collection.progressed || retryCollection.progressed
+            }
             try pruning.get()
-            if let first = retry.first { throw first.error }
+            return PassResult(rescan: collection.moreEligible && collection.progressed,
+                error: retry.first?.error ?? collection.error)
         }
     }
 
     package func prune(keepingPerGame: Int = 5, totalBytes: Int64 = 5 << 30, running: Set<String>,
-        excludingGames: Set<String> = []) throws {
-        try maintain(finalize: false, keepingPerGame: keepingPerGame, totalBytes: totalBytes,
+        excludingGames: Set<String> = []) async throws {
+        try await maintain(finalize: false, keepingPerGame: keepingPerGame, totalBytes: totalBytes,
             running: running, excludingGames: excludingGames)
+    }
+
+    private func collectMissing(_ entries: [Entry], in root: ContainedFileSystem, using collectors: RecordingCollectors,
+        remaining: Int, deadline: ContinuousClock.Instant, totalBytes: Int64, running: Set<String>,
+        excludingGames: Set<String>) async -> CollectionPass {
+        var result = CollectionPass(remaining: remaining)
+        for entry in entries.reversed() {
+            do {
+                try Task.checkCancellation()
+                guard let (folder, lock, manifest) = try claim(entry.name, in: root),
+                    manifest.endedAt != nil, try folder.itemType(at: Self.wineMerge) == nil,
+                    journalAllowsMaintenance(entry) else { continue }
+                defer { withExtendedLifetime(lock) {} }
+                let reservation = RecordingCollectors.reservation(for: manifest)
+                let summarySize = try folder.size(at: RecordingSummary.path, requiringSingleLink: true) ?? 0
+                guard reservation > 0 || summarySize == 0 || manifest.summarySanitized != true else { continue }
+                // Reclaim expired bytes before reserving growth for the
+                // current recording, which is protected by its own lock.
+                try prune(in: root, keepingPerGame: .max, totalBytes: totalBytes,
+                    running: running.union([entry.name]), excludingGames: excludingGames)
+                let occupied = try list(in: root).reduce(Int64(0)) { $0 + $1.bytes }
+                guard reservation + RecordingCollectors.summaryReservation <= totalBytes - occupied,
+                    try collectors.hasRoom(in: folder, keeping: reservation) else { continue }
+                guard result.remaining > 0, ContinuousClock.now < deadline else {
+                    result.moreEligible = true
+                    break
+                }
+                result.remaining -= 1
+                var updated = try await collectors.collect(in: folder, manifest: manifest)
+                if updated.collected != manifest.collected { result.progressed = true }
+                if updated.collected != manifest.collected || summarySize == 0 || manifest.summarySanitized != true,
+                    try collectors.hasRoom(in: folder, keeping: 0) {
+                    try RecordingSummary.write(in: folder, manifest: updated)
+                    updated.summarySanitized = true
+                    try Self.write(updated, fs: folder)
+                    result.progressed = true
+                }
+            } catch {
+                result.error = result.error ?? error
+                if Task.isCancelled { break }
+            }
+        }
+        return result
     }
 
     private func prune(in root: ContainedFileSystem, keepingPerGame: Int, totalBytes: Int64,
@@ -218,12 +317,13 @@ package struct RecordingStore: Sendable {
         }
     }
 
-    package func finalizeInterrupted(running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) throws {
-        try withMaintenanceLock { root in
+    package func finalizeInterrupted(running: Set<String>, excludingGames: Set<String> = [], now: Date = Date()) async throws {
+        try await withMaintenanceLock { root in
             let candidates = try list(in: root).filter {
                 !running.contains($0.name) && !excludingGames.contains($0.manifest.game)
             }
             if let first = finish(candidates, in: root, now: now).first { throw first.error }
+            return PassResult()
         }
     }
 
@@ -235,12 +335,31 @@ package struct RecordingStore: Sendable {
                     try manifest.endedAt == nil || folder.itemType(at: Self.wineMerge) == .regularFile else { continue }
                 try withExtendedLifetime(lock) {
                     guard journalAllowsMaintenance(entry) else { return }
+                    var original = manifest
+                    if original.endedAt == nil, original.interruptedActivityAt == nil {
+                        original.interruptedActivityAt = Self.lastActivity(in: folder, manifest: manifest,
+                            earliest: manifest.startedAt, latest: now) ?? manifest.startedAt
+                        // Persist evidence before touching the head or tail. A
+                        // failed merge must never move the collection window.
+                        try Self.write(original, fs: folder)
+                    }
                     try RecordingLog.finalize(fs: folder, name: Self.wine, durable: false)
-                    if manifest.endedAt == nil { try Self.end(folder, manifest: manifest, reason: "interrupted", at: now) }
+                    if original.endedAt == nil {
+                        try Self.end(folder, manifest: original, reason: "interrupted",
+                            at: original.interruptedActivityAt ?? original.startedAt)
+                    }
                 }
             } catch { failures.append((entry, error)) }
         }
         return failures
+    }
+
+    func openFinished(_ name: String) throws -> (ContainedFileSystem, RecordingManifest)? {
+        guard let game = Self.game(for: name), let root = try openRoot(),
+            let folder = try root.pinDirectoryIfPresent(at: SafeRelativePath(name)) else { return nil }
+        let manifest = try Self.read(folder)
+        guard manifest.game == game, manifest.endedAt != nil, try folder.itemType(at: Self.wineMerge) == nil else { return nil }
+        return (folder, manifest)
     }
 
     func claim(_ name: String) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
@@ -269,6 +388,11 @@ package struct RecordingStore: Sendable {
         guard manifest.game == game, manifest.bootSessionUUID.caseInsensitiveCompare(boot) == .orderedSame else { return nil }
         let earliest = max(manifest.startedAt, start ?? manifest.startedAt)
         let latest = min(manifest.endedAt ?? end, end)
+        return Self.lastActivity(in: folder, manifest: manifest, earliest: earliest, latest: latest)
+    }
+
+    private static func lastActivity(in folder: ContainedFileSystem, manifest: RecordingManifest,
+        earliest: Date, latest: Date) -> Date? {
         guard earliest <= latest else { return nil }
         let head = try? folder.regularFileIdentity(at: Self.wine)
         let identities = manifest.logIdentities
@@ -310,7 +434,7 @@ package struct RecordingStore: Sendable {
         guard try fs.size(at: manifestPath, requiringSingleLink: true) != nil else {
             throw LauncherError.io("Missing recording manifest")
         }
-        let manifest = try JSONDecoder().decode(RecordingManifest.self, from: fs.readFile(at: manifestPath, maxBytes: 8192))
+        let manifest = try JSONDecoder().decode(RecordingManifest.self, from: fs.readFile(at: manifestPath, maxBytes: 16 << 10))
         guard manifest.schema == 1, UUID(uuidString: manifest.bootSessionUUID) != nil, manifest.uptimeOffset.isFinite,
             manifest.startedAt.timeIntervalSince1970.isFinite, manifest.endedAt?.timeIntervalSince1970.isFinite != false,
             DebugModeSettings.Profile(rawValue: manifest.profile) != nil,

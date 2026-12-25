@@ -17,6 +17,8 @@ protocol LaunchServices: Sendable {
     func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
     func launchHistory() async throws -> LaunchHistorySnapshot
+    func canCaptureFreeze(game: String) async -> Bool
+    func captureFreeze(game: String) async throws -> FreezeCaptureResult
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis
     func observation(_ id: String) async throws -> LaunchObservation?
@@ -31,6 +33,10 @@ protocol LaunchServices: Sendable {
 extension LaunchServices {
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> { throw LaunchConfigurationError.previousUnavailable }
     func launchHistory() async throws -> LaunchHistorySnapshot { LaunchHistorySnapshot() }
+    func canCaptureFreeze(game: String) async -> Bool { false }
+    func captureFreeze(game: String) async throws -> FreezeCaptureResult {
+        throw LauncherError.busy("Launch session unavailable")
+    }
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
         throw LauncherError.busy("Launch session unavailable")
     }
@@ -100,6 +106,13 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
             gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, retryID: retryID)
     }
     func launchHistory() async throws -> LaunchHistorySnapshot { try await manager().launchHistory() }
+    func canCaptureFreeze(game: String) async -> Bool {
+        guard let manager = try? await manager() else { return false }
+        return await manager.canCaptureFreeze(game: game)
+    }
+    func captureFreeze(game: String) async throws -> FreezeCaptureResult {
+        try await manager().captureFreeze(game: game)
+    }
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws {
         try await manager().markFreeze(game: game, sessionID: sessionID, stage: stage)
     }

@@ -191,7 +191,10 @@ final class ManagerFixture: Sendable {
     let clock = ManagerClock()
     let proxy = ManagerProxy()
     let journalOps = ManagerJournalFileOps()
-    let gameProcess = InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200), executablePath: "/wine/StarRail.exe", arguments: [])
+    var gameProcess: InspectedProcess {
+        InspectedProcess(identity: ProcessIdentity(pid: 23456, startTime: 200),
+            executablePath: installRoot.appendingPathComponent("StarRail.exe").path, arguments: [])
+    }
     let serverProcess = InspectedProcess(identity: ProcessIdentity(pid: 23457, startTime: 200), executablePath: "/bundle/bin/wineserver", arguments: [])
     let game = GameDefinition.all.first { $0.id == "starrail" }!
     let hiddenPath = try! SafeRelativePath("StarRail_Data/Plugins/x86_64/vulkan-1.dll")
@@ -225,6 +228,7 @@ final class ManagerFixture: Sendable {
         inspectHostsFile: @escaping @Sendable (GameFamily) async -> HostsFileRedirects? = { _ in nil },
         keepsFileIdentity: @escaping @Sendable (URL) throws -> Bool = { _ in true },
         recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
+        freezeRunner: (any ProcessRunner)? = nil, collectorRunner: (any ProcessRunner)? = nil,
         didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) -> LaunchManager {
         LaunchManager(paths: paths, runtimes: overrideRuntimes ?? runtime, prefixes: prefixes, preparation: preparation,
             spawner: spawner, inspector: overrideInspector ?? inspector, runner: overrideRunner ?? runner, clock: overrideClock ?? clock, log: log, displayProbe: displayProbe, gameMode: gameMode,
@@ -234,7 +238,7 @@ final class ManagerFixture: Sendable {
                 let value = clock.now.offset.components
                 return (bootSessionUUID, Double(value.seconds) + Double(value.attoseconds) / 1e18)
             }, beforeSessionLogWrite: beforeSessionLogWrite, inspectHostsFile: inspectHostsFile, keepsFileIdentity: keepsFileIdentity, now: now,
-            recordingDisk: recordingDisk, didPrepareRecording: didPrepareRecording)
+            recordingDisk: recordingDisk, freezeRunner: freezeRunner, collectorRunner: collectorRunner, didPrepareRecording: didPrepareRecording)
     }
     func consume(_ manager: LaunchManager, events: ManagerEvents, build: String = "4.6.0") async -> Task<Void, Never> {
         let stream = await manager.launch(game: game, installRoot: installRoot, gameBuild: build)

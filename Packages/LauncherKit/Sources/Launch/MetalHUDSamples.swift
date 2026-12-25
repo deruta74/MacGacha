@@ -14,7 +14,7 @@ package struct MetalHUDSample: Equatable, Sendable {
     private static let stampPattern = "dddd-dd-dd dd:dd:dd.ddd".utf8
     private static let csvLocale = Locale(identifier: "en_US_POSIX")
 
-    package static func parse(line input: some StringProtocol) -> (stamp: String, sample: MetalHUDSample)? {
+    package static func parse(line input: some StringProtocol, interval: (Double) -> Void = { _ in }) -> (stamp: String, sample: MetalHUDSample)? {
         guard input.utf8.prefix((64 << 10) + 1).count <= 64 << 10 else { return nil }
         let line = input.last?.isNewline == true ? input.dropLast() : input[...]
         guard let marker = line.range(of: " metal-HUD: "),
@@ -33,12 +33,13 @@ package struct MetalHUDSample: Equatable, Sendable {
 
         var frames = 0, average = 0.0, worst = 0.0
         for index in stride(from: 3, to: fields.count, by: 2) {
-            guard let interval = decimal(fields[index]) else { return nil }
+            guard let frameInterval = decimal(fields[index]) else { return nil }
             if index + 1 == fields.count { break }
             guard decimal(fields[index + 1]) != nil else { return nil }
             frames += 1
-            average += (interval - average) / Double(frames)
-            worst = max(worst, interval)
+            interval(frameInterval)
+            average += (frameInterval - average) / Double(frames)
+            worst = max(worst, frameInterval)
         }
         guard average == 0 || (1000 / average).isFinite else { return nil }
         return (String(stamp), MetalHUDSample(firstFrame: firstFrame, memoryMB: memory, processMemoryMB: processMemory,

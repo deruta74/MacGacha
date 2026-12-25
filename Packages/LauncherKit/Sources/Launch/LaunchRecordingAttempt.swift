@@ -35,11 +35,20 @@ final class LaunchRecordingAttempt: Sendable {
         }
     }
 
+    private struct End {
+        let reason: String
+        var at: Date? = nil
+        var seconds: Double? = nil
+        var estimatedExit: Date? = nil
+    }
+
     private struct State {
         var recorder: LaunchRecorder?
         var opening = true
-        var endReason: String?
+        var end: End?
         var lines: [Line] = []
+        var eventSource: RecordingEventSource?
+        var initialProcesses: ([InspectedProcess], [ProcessIdentity], Date)?
     }
 
     private let state = Mutex(State())
@@ -57,17 +66,27 @@ final class LaunchRecordingAttempt: Sendable {
         let end = state.withLock { state in
             state.opening = false
             state.recorder = recorder
-            if let recorder { for line in state.lines { line.post(to: recorder) } }
+            if let recorder {
+                for line in state.lines { line.post(to: recorder) }
+                if state.end == nil, let source = state.eventSource {
+                    recorder.startEvents(source)
+                    if let (processes, games, date) = state.initialProcesses {
+                        recorder.observeProcesses(processes, games: games, at: date)
+                    }
+                }
+            }
+            state.initialProcesses = nil
+            state.eventSource = nil
             state.lines.removeAll()
-            return state.endReason
+            return state.end
         }
-        if let recorder, let end { finish(recorder, reason: end) }
+        if let recorder, let end { finish(recorder, end: end) }
     }
 
     func append(_ text: String, networkOnly: Bool = false) {
         let line = Line(text: String(text.prefix(1024)), time: now(), networkOnly: networkOnly)
         state.withLock { state in
-            guard state.endReason == nil else { return }
+            guard state.end == nil else { return }
             if let recorder = state.recorder { line.post(to: recorder) }
             else if state.opening, state.lines.count < 64 { state.lines.append(line) }
         }
@@ -76,26 +95,52 @@ final class LaunchRecordingAttempt: Sendable {
     func admitForSpawn() -> (LaunchRecorder, InstallLock)? {
         let (admitted, opening) = state.withLock { state -> ((LaunchRecorder, InstallLock)?, Bool) in
             if let recorder = state.recorder, let pin = recorder.pinForSession() { return ((recorder, pin), false) }
-            if state.opening { state.endReason = "notReady" }
+            if state.opening { state.end = End(reason: "notReady") }
             return (nil, state.opening)
         }
         if opening { notice.post("notReady") }
         return admitted
     }
 
-    var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
-
-    func finish(reason: String) {
-        let recorder = state.withLock { state -> LaunchRecorder? in
-            guard state.endReason == nil else { return nil }
-            state.endReason = reason
-            return state.recorder
+    func startEvents(_ source: @escaping RecordingEventSource) {
+        state.withLock { state in
+            guard state.end == nil else { return }
+            if let recorder = state.recorder { recorder.startEvents(source) }
+            else if state.opening { state.eventSource = source }
         }
-        if let recorder { finish(recorder, reason: reason) }
     }
 
-    private func finish(_ recorder: LaunchRecorder, reason: String) {
-        recorder.finish(reason: reason)
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], at date: Date, source: @escaping RecordingEventSource) {
+        state.withLock { state in
+            guard state.end == nil else { return }
+            if let recorder = state.recorder {
+                recorder.startEvents(source)
+                recorder.observeProcesses(processes, games: games, at: date)
+            } else if state.opening {
+                state.eventSource = source
+                state.initialProcesses = (processes.prefix(256).map {
+                    InspectedProcess(identity: $0.identity, executablePath: $0.executablePath, arguments: [])
+                }, Array(games.prefix(256)), date)
+            }
+        }
+    }
+
+    var activeRecorder: LaunchRecorder? { state.withLock { $0.end == nil ? $0.recorder : nil } }
+
+    var wineLogURL: URL? { state.withLock { $0.recorder?.directory.appendingPathComponent("wine.log") } }
+
+    func finish(reason: String, at: Date? = nil, playSeconds: Double? = nil, estimatedExit: Date? = nil) {
+        let end = End(reason: reason, at: at, seconds: playSeconds, estimatedExit: estimatedExit)
+        let recorder = state.withLock { state -> LaunchRecorder? in
+            guard state.end == nil else { return nil }
+            state.end = end
+            return state.recorder
+        }
+        if let recorder { finish(recorder, end: end) }
+    }
+
+    private func finish(_ recorder: LaunchRecorder, end: End) {
+        recorder.finish(reason: end.reason, at: end.at, playSeconds: end.seconds, estimatedExit: end.estimatedExit)
         closed(recorder)
     }
 }

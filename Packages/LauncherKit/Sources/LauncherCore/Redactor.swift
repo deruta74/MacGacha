@@ -5,7 +5,7 @@ import Foundation
 public enum Redactor {
     private static let sensitiveFragments = ["token", "ticket", "password", "passwd", "secret", "session",
         "cookie", "authkey", "auth_key", "authorization", "stoken", "ltoken", "ltuid", "ltmid", "account_mid", "account_id"]
-    private static let legacyKeys: Set<String> = ["uid", "accountid", "user_id", "userid"]
+    private static let legacyKeys: Set<String> = ["uid", "aid", "account", "accountid", "user_id", "userid", "device_id", "deviceid", "mid"]
     // Match keys once, then apply the same sensitivity predicate to every representation.
     private static let jsonKeys = try! NSRegularExpression(
         pattern: #"(?:AnyHashable\([\t ]*)?"((?:\\.|[^"\\])*)"(?:[\t ]*\))?[\t ]*[:=]\s*"#)
@@ -120,7 +120,7 @@ public enum Redactor {
         legacyKeys.contains(key) || sensitiveFragments.contains { key.contains($0) }
     }
 
-    private static func isSensitive(_ key: String) -> Bool {
+    static func isSensitive(_ key: String) -> Bool {
         let lower = key.lowercased()
         if matchesSensitiveFragment(lower) { return true }
         if lower.contains("-"), matchesSensitiveFragment(lower.replacingOccurrences(of: "-", with: "_")) { return true }

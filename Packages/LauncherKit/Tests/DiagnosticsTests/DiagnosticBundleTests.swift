@@ -779,3 +779,58 @@ func optionalLogsCanVanishOrBecomeUnsafeAfterSelection(kind: String) async throw
         #expect(try fs.readFile(at: SafeRelativePath("outside.log"), maxBytes: 100) == Data("untouched".utf8))
     }
 }
+
+@Test
+func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
+    let temp = try TempDir()
+    let root = try ContainedFileSystem(root: temp.url)
+    let logs = try SafeRelativePath("Logs")
+    let folder = "zzz-20270115-080000"
+    try root.createDirectory(at: SafeRelativePath("Logs/Recordings"))
+    let recording = try root.createExclusiveDirectory(at: SafeRelativePath("Logs/Recordings/\(folder)"))
+    let wine = try #require(try recording.createOwnedFile(at: SafeRelativePath("wine.log")))
+    let timeline = try #require(try recording.createOwnedFile(at: SafeRelativePath("timeline.log")))
+    let cookie = #"103.000:0010:0012:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"mQfPzHnLvKrWdXsYtCbAeJuG")"#
+    try wine.append(Data(("old wine beginning\n" + String(repeating: "line\n", count: 425_000) + "102.000:0010:0012:trace:seh:test wine tail uid=1504875130\n" + cookie + "\n").utf8))
+    try timeline.append(Data("timeline https://example.test/?private=query-secret\n".utf8))
+    try recording.writeLaunchAtomically(Data("summary device_id=planted-device\n".utf8), to: SafeRelativePath("summary.txt"))
+    let supplied = DiagnosticRecording(game: "zzz", folder: folder, wine: wine.identity, timeline: timeline.identity, digests: [], summarySanitized: true)
+    let runner = DiagnosticTestRunner { arguments in
+        let fs = try ContainedFileSystem(root: URL(fileURLWithPath: arguments[3]))
+        for (file, value) in [("wine.log", "wine tail"), ("timeline.log", "timeline"), ("summary.txt", "summary")] {
+            let text = String(decoding: try fs.readFile(at: SafeRelativePath("recordings/zzz/\(file)"), maxBytes: 2 << 20), as: UTF8.self)
+            #expect(text.contains(value))
+            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device", "mQfPzHnLvKrWdXsYtCbAeJuG"] {
+                #expect(!text.contains(secret))
+            }
+        }
+        try Data("archive".utf8).write(to: URL(fileURLWithPath: arguments[4]))
+        return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+    try await DiagnosticBundle(logDirectory: logs.resolved(against: temp.url), runner: runner,
+        sessionLogsEnabled: false, recordings: [supplied]).export(to: temp.url.appendingPathComponent("bundle.zip"),
+        systemInfo: diagnosticFixtureInfo(), runtimes: [:], failureStage: nil)
+}
+
+@Test
+func recordingExcerptsYieldToCurrentDiagnosticsBudget() async throws {
+    let temp = try TempDir()
+    let root = try ContainedFileSystem(root: temp.url)
+    let logs = try SafeRelativePath("Logs")
+    let recording = try SafeRelativePath("Logs/Recordings/zzz-20270115-080000/summary.txt")
+    try root.writeLaunchAtomically(Data((String(repeating: "recording row\n", count: 100) + "recording end\n").utf8), to: recording)
+    let event = try diagnosticRecord(message: "current event survives")
+    try root.writeLaunchAtomically(event, to: SafeRelativePath("Logs/macgacha.log"))
+    let supplied = DiagnosticRecording(game: "zzz", folder: "zzz-20270115-080000", wine: nil,
+        timeline: nil, digests: [], summarySanitized: true)
+    let runner = DiagnosticTestRunner { arguments in
+        let fs = try ContainedFileSystem(root: URL(fileURLWithPath: arguments[3]))
+        let data = try fs.readFile(at: SafeRelativePath("logs/macgacha.log"), maxBytes: 1024)
+        #expect(String(decoding: data, as: UTF8.self).contains("current event survives"))
+        try Data("archive".utf8).write(to: URL(fileURLWithPath: arguments[4]))
+        return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+    try await DiagnosticBundle(logDirectory: logs.resolved(against: temp.url), runner: runner,
+        logByteLimit: event.count, recordings: [supplied]).export(to: temp.url.appendingPathComponent("bundle.zip"),
+        systemInfo: diagnosticFixtureInfo(), runtimes: [:], failureStage: nil)
+}

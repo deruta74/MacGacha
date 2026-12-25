@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Foundation
+import LauncherCore
+import TestSupport
+import Testing
+@testable import Launch
+
+struct RecordingExportTests {
+    @Test func cancellationDoesNotLeaveTemporaryStaging() async throws {
+        let temp = try TempDir()
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let entered = TestEvent(), hold = TestEvent()
+        let runner = FakeProcessRunner { _ in
+            entered.signal()
+            try await hold.wait()
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let exporter = RecordingExport(paths: AppPaths(root: temp.url), runner: runner,
+            crashRoot: nil, temporaryRoot: temp.url)
+        let work = Task { try await exporter.make(recording: recorder.directory) }
+        defer { work.cancel(); hold.signal() }
+        try await entered.wait()
+        work.cancel()
+        await #expect(throws: (any Error).self) { try await work.value }
+        let fs = try ContainedFileSystem(root: temp.url)
+        let contents = try fs.contentsOfRootDirectory()
+        #expect(contents.map(\.description) == ["Logs"])
+    }
+
+    @Test(arguments: [false, true]) func unityTailWaitsForABlankLineAndReportsMissingContext(hasBoundary: Bool) async throws {
+        let temp = try TempDir()
+        let paths = AppPaths(root: temp.url)
+        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz",
+            at: Date(timeIntervalSince1970: 1_800_000_000), timeZone: .gmt)
+        defer { withExtendedLifetime(lock) {} }
+        let manifest = RecordingManifest(game: "zzz", startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            bootSessionUUID: UUID().uuidString, uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false,
+            endedAt: Date(timeIntervalSince1970: 1_800_000_030), stopReason: "ended")
+        try RecordingStore.write(manifest, fs: folder)
+        let output = try folder.openForWriting(at: RecordingCollectors.gameLog, truncate: true)
+        let padding = Data(String(repeating: String(repeating: "x", count: 65_536) + "\n", count: 16).utf8)
+        let tail = "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
+            + (hasBoundary ? "\n  indented-credential\n\n[Unity] Loaded scene from local assets\n" : "[Unity] No boundary\n")
+        var bytes = 0
+        for _ in 0..<7 { try output.write(contentsOf: padding); bytes += padding.count }
+        try output.write(contentsOf: Data(repeating: 120, count: (8 << 20) - bytes))
+        try output.write(contentsOf: Data(tail.utf8))
+        bytes = (8 << 20) + tail.utf8.count
+        for _ in 0..<23 { try output.write(contentsOf: padding); bytes += padding.count }
+        try output.write(contentsOf: Data(repeating: 120, count: (32 << 20) - bytes))
+        try output.close()
+        let runner = FakeProcessRunner { call in
+            let stage = try ContainedFileSystem(root: URL(fileURLWithPath: call.arguments[2]))
+            let game = String(decoding: try stage.readFile(at: RecordingCollectors.gameLog, maxBytes: 64 << 10), as: UTF8.self)
+            let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 64 << 10), as: UTF8.self)
+            #expect(game.contains("Loaded scene from local assets") == hasBoundary)
+            #expect(summary.contains("game.log: tail discarded because no complete Unity record was found") == !hasBoundary)
+            for secret in ["partial-credential", "continuing-password", "indented-credential", "folded password value"] { #expect(!game.contains(secret)) }
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        _ = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil, temporaryRoot: temp.url).make(recording: directory)
+    }
+
+    @Test func makesBoundedRedactedArchiveWithoutChangingRecordingAndChecksLateReports() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let root = try ContainedFileSystem(root: temp.url)
+        let crashRoot = temp.url.appendingPathComponent("reports")
+        let crashes = try root.createExclusiveDirectory(at: SafeRelativePath("reports"))
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz", at: date, timeZone: .gmt)
+        defer { withExtendedLifetime(lock) {} }
+        let wine = try #require(try folder.createOwnedFile(at: RecordingStore.wine))
+        let timeline = try #require(try folder.createOwnedFile(at: RecordingStore.timeline))
+        let manifest = RecordingManifest(game: "zzz", startedAt: date, bootSessionUUID: UUID().uuidString,
+            uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false,
+            logIdentities: .init(wine: wine.identity, timeline: timeline.identity),
+            endedAt: date.addingTimeInterval(30), stopReason: "ended", collected: ["crash/": "no matching crash report"])
+        try RecordingStore.write(manifest, fs: folder)
+        let cookie = #"102.100:1:2:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"mQfPzHnLvKrWdXsYtCbAeJuG")"#
+        let head = "102.000:1:2:err:seh:head KEEP HEAD uid=1504875130\n" + cookie + "\n"
+        let tail = "103.000:1:2:trace:seh:tail KEEP TAIL https://example.test/game?custom=test-token\n"
+        try wine.append(Data((head + String(repeating: "padding line\n", count: 20_000) + tail
+            + "102.000:1:2:err:test:partial endFragment8").utf8))
+        try timeline.append(Data("~2027-01-15T08:00:02.000+00:00 process appeared Game.exe pid=42 start=1800000001000000 game=yes\n".utf8))
+        try crashes.writeLaunchAtomically(Data("""
+            {"name":"Game"}
+            {"pid":42,"procName":"Game.exe","procLaunch":"2027-01-15 08:00:01.000 +0000",
+            "captureTime":"2027-01-15 08:00:29.500 +0000","account":"late-account",
+            "asi":{"Game":["privateFreeForm"]},"exception":{"type":"EXC_BAD_ACCESS","secretKey":"privateField"},
+            "faultingThread":0,"threads":[{"frames":[{"imageIndex":0,"symbol":"GameRenderingFunction","imageOffset":24,"secretKey":"privateFrame"}]}],
+            "usedImages":[{"name":"Game.exe","path":"/Volumes/Alice/Private.exe"}]}
+            """.utf8), to: SafeRelativePath("late.ips"))
+        try folder.writeLaunchAtomically(Data("""
+            Process: Game.exe
+            Path: /Volumes/Alice/Private.exe
+            Call graph:
+                10 GameRenderingFunction  (in Game.exe) + 24  [0x1234]
+            Binary Images:
+                0x1000 - 0x2000 +Game.exe (1) <UUID> /Volumes/Alice/Private.exe
+
+            """.utf8), to: SafeRelativePath("hang/080001/42-1800000001000000.sample"))
+        try folder.createSymbolicLink(at: SafeRelativePath("system.log"), target: crashRoot.appendingPathComponent("late.ips").path)
+        let before = try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20)
+        let beforeManifest = try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192)
+        let runner = FakeProcessRunner { call in
+            let stage = try ContainedFileSystem(root: URL(fileURLWithPath: call.arguments[2]))
+            let input = try stage.readFile(at: RecordingStore.wine, maxBytes: 8000)
+            let log = String(decoding: input, as: UTF8.self)
+            #expect(log.contains("KEEP HEAD"))
+            #expect(log.contains("KEEP TAIL"))
+            #expect(!log.contains("1504875130"))
+            #expect(!log.contains("test-token"))
+            #expect(log.contains("InternetSetCookieW"))
+            #expect(!log.contains("mQfPzHnLvKrWdXsYtCbAeJuG"))
+            let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 8000), as: UTF8.self)
+            #expect(summary.contains("macOS crash report"))
+            #expect(summary.contains("system.log: omitted"))
+            #expect(!summary.contains("endFragment8"))
+            let crash = String(decoding: try stage.readFile(at: SafeRelativePath("crash/1.ips"), maxBytes: 8000), as: UTF8.self)
+            #expect(crash.contains("EXC_BAD_ACCESS"))
+            #expect(crash.contains("GameRenderingFunction"))
+            for secret in ["late-account", "privateFreeForm", "privateField", "privateFrame", "/Volumes"] {
+                #expect(!crash.contains(secret))
+            }
+            let sample = String(decoding: try stage.readFile(
+                at: SafeRelativePath("hang/080001/42-1800000001000000.sample"), maxBytes: 8000), as: UTF8.self)
+            #expect(sample.contains("GameRenderingFunction"))
+            #expect(sample.contains("Game.exe"))
+            #expect(!sample.contains("/Volumes"))
+            #expect(!sample.contains("Process:"))
+            #expect(try stage.allocatedBytes(maximumEntries: 128) <= 64 << 10)
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: crashRoot, temporaryRoot: temp.url,
+            byteLimit: 8000).make(recording: directory)
+        #expect(try Data(contentsOf: archive) == Data("zip".utf8))
+        #expect(try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20) == before)
+        #expect(try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192) == beforeManifest)
+        #expect(try folder.itemType(at: SafeRelativePath("crash")) == nil)
+    }
+}

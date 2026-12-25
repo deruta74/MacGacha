@@ -93,13 +93,15 @@ package final class LaunchRecorder: Sendable {
     private let frame = Mutex(Frame())
     private let childWriter: Mutex<ChildWriterState>
     private let timestampStyle: Date.ISO8601FormatStyle
+    private let freeze: Mutex<(running: Bool, count: Int)>
+    private let eventObservation = Mutex<(RecordingEvents, Task<Void, Never>)?>(nil)
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
     private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .utility)
     private let done = DispatchGroup()
     private let socket: LogOutputSocket?
     private let fs: ContainedFileSystem
-    private let manifest: RecordingManifest
+    private let manifest: Mutex<RecordingManifest>
     private let wine: RecordingLog?
     private let hud: ContainedFileSystem.OwnedRegularFile?
     private let timeline: ContainedFileSystem.OwnedRegularFile
@@ -177,18 +179,19 @@ package final class LaunchRecorder: Sendable {
         let timeZone = manifest.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return LaunchRecorder(fs: fs, directory: RecordingStore.root.resolved(against: store.paths.root).appendingPathComponent(name), lock: lock, manifest: manifest, plan: nil, socket: nil, wine: nil,
             hud: nil, timeline: timeline, clock: clock, timeZone: timeZone, disk: disk,
-            now: now, limits: Limits(), failure: failure, beforeWrite: {})
+            now: now, limits: Limits(), failure: failure, beforeWrite: {}, freezeCount: (try? FreezeCapture.count(in: fs)) ?? FreezeCapture.maximumCaptures)
     }
 
     private init(fs: ContainedFileSystem, directory: URL, lock: InstallLock, manifest: RecordingManifest, plan: DebugLogPlan?,
         socket: LogOutputSocket?, wine: RecordingLog?, hud: ContainedFileSystem.OwnedRegularFile?,
         timeline: ContainedFileSystem.OwnedRegularFile, clock: any Clock<Duration>, timeZone: TimeZone,
         disk: any DiskSpaceProbe, now: @escaping @Sendable () -> Date, limits: Limits,
-        failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void) {
+        failure: @escaping @Sendable (String) -> Void, beforeWrite: @escaping @Sendable () -> Void, freezeCount: Int = 0) {
         self.fs = fs
+        freeze = Mutex((false, freezeCount))
         self.directory = directory
         owner = Mutex(lock)
-        self.manifest = manifest
+        self.manifest = Mutex(manifest)
         self.plan = plan
         childWriter = Mutex(ChildWriterState(limiter: plan?.limitsRepeatedWineLines == true ? WineLogLimiter() : nil))
         timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true, timeZone: timeZone)
@@ -213,7 +216,72 @@ package final class LaunchRecorder: Sendable {
         } }
     }
 
-    deinit { monitor.withLock { $0?.cancel() } }
+    deinit {
+        monitor.withLock { $0?.cancel() }
+        eventObservation.withLock { $0?.1.cancel() }
+    }
+
+    var canCaptureFreeze: Bool {
+        isCapturing && freeze.withLock { !$0.running && $0.count < FreezeCapture.maximumCaptures }
+    }
+
+    func captureFreeze(using capture: FreezeCapture, scan: @escaping @Sendable () throws -> ([ProcessIdentity], Set<ProcessIdentity>),
+        isAlive: @escaping @Sendable (ProcessIdentity) -> Bool) async throws -> FreezeCaptureResult {
+        guard let pin = pinForSession(), freeze.withLock({ state in
+            guard !state.running, state.count < FreezeCapture.maximumCaptures else { return false }
+            state.running = true
+            return true
+        }) else { throw FreezeCapture.unavailable }
+        defer {
+            freeze.withLock { $0.running = false }
+            withExtendedLifetime(pin) {}
+        }
+        return try await BlockingIO.run {
+            guard self.isCapturing else { throw FreezeCapture.unavailable }
+            let (processes, games) = try scan()
+            return try await capture.run(in: self.fs, directory: self.directory, at: self.now(),
+                timeZone: self.timestampStyle.timeZone, processes: processes, games: games,
+                isAlive: isAlive, isRecording: { self.isCapturing }, started: {
+                    self.freeze.withLock { $0.count += 1 }
+                    self.append(line: "freeze capture started")
+                }, finished: { self.append(line: "freeze capture ended with \($0) samples") })
+        }
+    }
+
+    func captureLaunch(_ prefix: URL, paths: AppPaths, details: RecordingLaunchDetails?) {
+        writer.async { [self] in
+            do {
+                var value: RecordingPrefix?
+                if prefix.deletingLastPathComponent().standardizedFileURL.path == paths.prefixes.standardizedFileURL.path {
+                    let name = try SafeRelativePath(prefix.lastPathComponent)
+                    if let prefixes = try ContainedFileSystem(root: paths.root).pinDirectoryIfPresent(at: SafeRelativePath("Prefixes")),
+                        let pinned = try prefixes.pinDirectoryIfPresent(at: name) {
+                        value = RecordingPrefix(name: name, identity: try pinned.rootIdentity())
+                    }
+                }
+                try manifest.withLock {
+                    guard $0.endedAt == nil else { return }
+                    $0.prefix = value
+                    $0.launch = details
+                    try RecordingStore.write($0, fs: fs)
+                }
+            } catch { /* Missing metadata is reported by the collector. */ }
+        }
+    }
+
+    func startEvents(_ source: @escaping RecordingEventSource) {
+        eventObservation.withLock { observation in
+            guard observation == nil, isCapturing else { return }
+            let events = RecordingEvents(now: now) { [weak self] in self?.append(line: $0) }
+            observation = (events, Task.detached(priority: .utility) {
+                await source { events.receive($0) }
+            })
+        }
+    }
+
+    func observeProcesses(_ processes: [InspectedProcess], games: [ProcessIdentity], at date: Date) {
+        eventObservation.withLock { $0?.0.observe(processes, games: Set(games), at: date) }
+    }
 
     package func append(line: String) { append(line: line, at: now()) }
 
@@ -224,21 +292,26 @@ package final class LaunchRecorder: Sendable {
     }
 
     /// Closing is ordered behind the reader and the writer. The launch owner never waits for disk.
-    package func finish(reason: String) {
+    package func finish(reason: String, at end: Date? = nil, playSeconds: Double? = nil, estimatedExit: Date? = nil) {
         let requested = pending.withLock { pending in
             guard pending.reason == nil else { return false }
             pending.reason = reason
             return true
         }
         guard requested else { return }
+        eventObservation.withLock {
+            $0?.0.finish()
+            $0?.1.cancel()
+            $0 = nil
+        }
         monitor.withLock { $0?.cancel(); $0 = nil }
         if let socket {
             socket.queue.async { [self] in
                 drain(turns: 128)
                 socket.source.cancel()
-                endInput(reason: reason)
+                endInput(reason: reason, at: end, playSeconds: playSeconds, estimatedExit: estimatedExit)
             }
-        } else { endInput(reason: reason) }
+        } else { endInput(reason: reason, at: end, playSeconds: playSeconds, estimatedExit: estimatedExit) }
     }
 
     package func waitUntilFinished() async {
@@ -400,7 +473,7 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    private func endInput(reason: String) {
+    private func endInput(reason: String, at end: Date?, playSeconds: Double?, estimatedExit: Date?) {
         frame.withLock { frame in
             if let receivedAt = frame.receivedAt {
                 enqueue(frame.data, source: .child(Receipt(startsLine: frame.startsLine, first: receivedAt, remaining: receivedAt)))
@@ -432,7 +505,15 @@ package final class LaunchRecorder: Sendable {
                     report("finalizationFailed")
                     if endReason == "ended" { endReason = "finalizationFailed" }
                 }
-                do { try RecordingStore.end(fs, manifest: manifest, reason: endReason, at: now()) }
+                do {
+                    try manifest.withLock {
+                        $0.endedAt = max($0.startedAt, end ?? now())
+                        $0.playSeconds = playSeconds
+                        $0.estimatedExit = estimatedExit
+                        $0.stopReason = endReason
+                        try RecordingStore.write($0, fs: fs)
+                    }
+                }
                 catch { report("manifestWriteFailed") }
                 owner.withLock { $0 = nil }
                 done.leave()

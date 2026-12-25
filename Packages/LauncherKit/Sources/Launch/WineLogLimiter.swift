@@ -87,6 +87,14 @@ struct WineLogLimiter {
         return summaries.isEmpty ? nil : summaries
     }
 
+    static func header(_ line: String) -> (seconds: Double, key: String)? {
+        line.utf8.withContiguousStorageIfAvailable { bytes -> (Double, String)? in
+            let raw = UnsafeRawBufferPointer(bytes)
+            guard let header = parse(raw) else { return nil }
+            return (Double(header.stamp.milliseconds) / 1000, String(decoding: raw[header.key], as: UTF8.self))
+        } ?? nil
+    }
+
     private static func parse(_ bytes: UnsafeRawBufferPointer) -> Line? {
         var i = 0
         while i < min(4, bytes.count), bytes[i] == 32 { i += 1 }
