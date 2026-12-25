@@ -11,13 +11,14 @@ struct RecordingCapsule: View {
     let gameID: String
     /// The game is installed and nothing is running or starting.
     let isIdle: Bool
-    let saveRecording: () -> Void
+    let saveRecording: (RecordingItem) -> Void
 
     var body: some View {
-        if let profile = model.activeRecording(for: gameID) {
+        // A capture's result outlives the recording when the game closes during it.
+        if let text = status {
             capsule {
                 indicator
-                Text(verbatim: text(profile))
+                Text(verbatim: text)
                     .contentTransition(.opacity)
                 // The result of the last capture stays readable for a moment before another is offered.
                 if model.freezeCaptureState(for: gameID) == nil, model.canCaptureFreeze(gameID) {
@@ -26,11 +27,14 @@ struct RecordingCapsule: View {
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.freezeCaptureState(for: gameID))
+            .onChange(of: model.freezeCaptureState(for: gameID)) { _, state in
+                if state != nil, let status { AccessibilityNotification.Announcement(status).post() }
+            }
         } else if isIdle, model.debugMode.enabled {
             capsule {
                 Image(systemName: "ladybug").accessibilityHidden(true)
                 Text("Debug mode is on")
-                if model.hasRecording(gameID) { link("Save Recording…", action: saveRecording) }
+                if let recording = model.savableRecording(for: gameID) { link("Save Recording…") { saveRecording(recording) } }
             }
         }
     }
@@ -61,24 +65,26 @@ struct RecordingCapsule: View {
         }
     }
 
-    private func text(_ profile: DebugModeSettings.Profile) -> String {
+    private var status: String? {
         switch model.freezeCaptureState(for: gameID) {
         case .capturing: String(localized: "Capturing the freeze…")
         case .captured: String(localized: "Freeze captured")
         case .failed: String(localized: "The freeze couldn't be captured")
         case nil:
-            model.recordingReduced(for: gameID)
-                ? String(localized: "Recording less because the disk is almost full")
-                : String(localized: "Recording · \(profile.title)", comment: "Shown while a game is recorded in Debug mode. The argument is what is recorded, e.g. Graphics")
+            model.activeRecording(for: gameID).map { profile in
+                model.recordingReduced(for: gameID)
+                    ? String(localized: "Recording less because the disk is almost full")
+                    : String(localized: "Recording · \(profile.title)", comment: "Shown while a game is recorded in Debug mode. The argument is what is recorded, e.g. Graphics")
+            }
         }
     }
 }
 
-/// Builds the redacted copy of the newest recording and saves it where the user chooses.
+/// Builds the redacted copy of one recording and saves it where the user chooses.
 struct SaveRecordingSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let game: LauncherGame
+    let recording: RecordingItem
 
     @State private var archive: DiagnosticZip?
     @State private var failure: String?
@@ -90,7 +96,9 @@ struct SaveRecordingSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Save Recording").font(.title3.bold())
-                Text(verbatim: model.editionDisplayName(game)).foregroundStyle(.secondary)
+                // The date tells sessions of the same game apart.
+                Text(verbatim: [gameName, recording.startedAt.formatted(date: .abbreviated, time: .shortened)].joined(separator: " · "))
+                    .foregroundStyle(.secondary)
             }
             status
                 .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +122,7 @@ struct SaveRecordingSheet: View {
         .padding(20)
         .frame(width: 440)
         .fileExporter(isPresented: $choosingDestination, document: archive, contentType: .zip,
-            defaultFilename: model.recordingArchiveName(for: game.id)) { outcome in
+            defaultFilename: model.recordingArchiveName(recording)) { outcome in
             // The system error can name the chosen folder, so only a fixed message is shown.
             switch outcome {
             case .success: saveFailed = false; saved = true
@@ -125,8 +133,12 @@ struct SaveRecordingSheet: View {
         .onDisappear {
             guard let file = archive?.url else { return }
             archive = nil
-            Task { await TemporaryDiagnosticBundle.discard(file) }
+            Task { await model.releaseRecordingArchive(file) }
         }
+    }
+
+    private var gameName: String {
+        LauncherGame.all.first { $0.id == recording.game }.map(model.editionDisplayName) ?? recording.game
     }
 
     @ViewBuilder private var status: some View {
@@ -150,10 +162,10 @@ struct SaveRecordingSheet: View {
 
     private func build() async {
         do {
-            let file = try await model.makeRecordingArchive(for: game.id)
+            let file = try await model.makeRecordingArchive(recording)
             // Closed while the copy was being built: nobody will save it.
             guard !Task.isCancelled else {
-                await TemporaryDiagnosticBundle.discard(file)
+                await model.releaseRecordingArchive(file)
                 return
             }
             archive = DiagnosticZip(url: file)

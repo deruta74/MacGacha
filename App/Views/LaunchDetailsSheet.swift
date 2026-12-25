@@ -12,7 +12,7 @@ struct LaunchDetailsSheet: View {
     @State private var loading = true
     @State private var saving = false
     @State private var saveFailure: String?
-    @State private var savingRecording = false
+    @State private var savingRecording: RecordingItem?
 
     private var recent: RecentLaunch? { model.reportableLaunch(game.id) }
 
@@ -66,7 +66,8 @@ struct LaunchDetailsSheet: View {
             }
             HStack {
                 if failure?.hasLog == true, model.canOpenLaunchLog(game.id) { Button("Open Log") { model.openLaunchLog(game.id) } }
-                if model.hasRecording(game.id) { Button("Save Recording…") { savingRecording = true } }
+                // Only the recording of the session shown here, never an older one.
+                if let recording = model.recordingOfShownLaunch(game.id) { Button("Save Recording…") { savingRecording = recording } }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(offersRetry ? .cancelAction : .defaultAction)
@@ -84,7 +85,7 @@ struct LaunchDetailsSheet: View {
         .frame(width: 540)
         .frame(maxHeight: SettingsView.height(640))
         .task { await model.refreshLaunchHistory(); loading = false }
-        .sheet(isPresented: $savingRecording) { SaveRecordingSheet(game: game) }
+        .sheet(item: $savingRecording) { SaveRecordingSheet(recording: $0) }
     }
 
     private func sessionCard(_ recent: RecentLaunch) -> some View {

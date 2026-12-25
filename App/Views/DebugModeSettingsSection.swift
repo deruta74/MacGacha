@@ -44,11 +44,12 @@ struct DebugModeSettingsSection: View {
         .animation(.smooth(duration: 0.2), value: settings)
         .task { await model.refreshRecordings() }
         .onAppear { channels = settings.extraChannels }
-        .onDisappear { saveChannels() }
+        // The saved settings can arrive after this page opened. Text being typed stays.
+        .onChange(of: settings.extraChannels) { _, saved in if !editingChannels { channels = saved } }
     }
 
     @ViewBuilder private var customChoices: some View {
-        ForEach(DebugModeSettings.Topic.choices, id: \.self) { topic in
+        ForEach(DebugModeSettings.Topic.allCases, id: \.self) { topic in
             Toggle(isOn: Binding(
                 get: { settings.topics.contains(topic) },
                 set: { on in
@@ -61,8 +62,8 @@ struct DebugModeSettingsSection: View {
             TextField("Extra Wine channels", text: $channels, prompt: Text(verbatim: Self.channelExample))
                 .autocorrectionDisabled()
                 .focused($editingChannels)
-                .onSubmit(saveChannels)
-                .onChange(of: editingChannels) { _, editing in if !editing { saveChannels() } }
+                // Saved while typing, because Play in the launcher window doesn't end editing here.
+                .onChange(of: channels) { saveChannels() }
             if !DebugModeSettings.validChannels(trimmedChannels) {
                 note("Separate Wine channels with commas and no spaces, for example +relay,warn+d3d.", symbol: "xmark.octagon.fill")
             } else if tracesEveryCall {
@@ -83,11 +84,11 @@ struct DebugModeSettingsSection: View {
 
     private var trimmedChannels: String { channels.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// relay and snoop print a line for every Windows call the game makes.
+    /// relay and snoop print a line for every Windows call the game makes, and all includes both.
+    /// Other message classes such as err+all are harmless.
     private var tracesEveryCall: Bool {
         trimmedChannels.lowercased().split(separator: ",").contains { item in
-            guard !item.hasPrefix("-") else { return false }
-            return ["relay", "snoop", "all"].contains(item.split(separator: "+").last.map(String.init) ?? "")
+            ["relay", "snoop", "all"].contains { item.hasSuffix($0) && ["", "+", "trace+"].contains(String(item.dropLast($0.count))) }
         }
     }
 
@@ -127,9 +128,6 @@ extension DebugModeSettings.Profile {
 }
 
 extension DebugModeSettings.Topic {
-    /// The macOS log is collected for every recording, so it isn't a choice.
-    static let choices: [Self] = [.errors, .libraries, .processes, .graphics, .metalHUD, .sound, .input, .network, .services]
-
     var title: String {
         switch self {
         case .errors: String(localized: "Errors and crashes", comment: "Debug mode checklist")
