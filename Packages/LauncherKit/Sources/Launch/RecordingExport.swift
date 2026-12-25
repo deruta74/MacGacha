@@ -77,7 +77,7 @@ public struct RecordingExport: Sendable {
     }
 
     /// The caller owns the private ZIP in the temporary directory.
-    func make(recording: URL) async throws -> URL {
+    public func make(recording: URL) async throws -> URL {
         let recordings = RecordingStore.root.resolved(against: paths.root)
         guard recording.isFileURL, recording.deletingLastPathComponent().standardizedFileURL.path == recordings.standardizedFileURL.path,
             let game = RecordingStore.game(for: recording.lastPathComponent) else {
@@ -104,7 +104,7 @@ public struct RecordingExport: Sendable {
                 let (work, workURL) = try workspace.prepare()
                 let archive = try await buildArchive(from: source, manifest: manifest, work: work,
                     workURL: workURL, workspace: workspace)
-                workspace.clearStaging()
+                try? await BlockingIO.finish { workspace.clearStaging() }
                 return archive
             } catch {
                 try? await BlockingIO.finish { workspace.discard() }

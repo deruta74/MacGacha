@@ -67,6 +67,33 @@ struct RecordingExportTests {
         await #expect(throws: (any Error).self) { try await task.value }
     }
 
+    @Test func cancelledDisposalStillRemovesStaging() async throws {
+        let temp = try TempDir()
+        let workspace = RecordingExport.Workspace(temporaryRoot: temp.url)
+        let work = try workspace.prepare()
+        let task = Task {
+            try? await Task.sleep(for: .seconds(60))
+            await workspace.release()
+        }
+        task.cancel()
+        await task.value
+        #expect(!FileManager.default.fileExists(atPath: work.url.path))
+    }
+
+    @Test func exportNeverReplacesAnExistingArchiveName() throws {
+        let temp = try TempDir(), root = try ContainedFileSystem(root: temp.url)
+        let workspace = RecordingExport.Workspace(temporaryRoot: temp.url)
+        defer { workspace.discard() }
+        let work = try workspace.prepare()
+        let uuid = work.url.lastPathComponent.dropFirst("macgacha-recording-".count)
+        let existing = try SafeRelativePath("MacGacha-Recording-\(uuid).zip")
+        try root.writeLaunchAtomically(Data([1]), to: existing)
+        let archive = try SafeRelativePath("recording.zip")
+        try work.fs.writeLaunchAtomically(Data([2]), to: archive)
+        #expect(throws: (any Error).self) { try workspace.publish(archive, in: work.fs) }
+        #expect(try root.readFile(at: existing, maxBytes: 8) == Data([1]))
+    }
+
     @Test func sweepChecksExactNamesAgeAndOwnership() async throws {
         let temp = try TempDir(), root = try ContainedFileSystem(root: temp.url)
         let workspace = RecordingExport.Workspace(temporaryRoot: temp.url)

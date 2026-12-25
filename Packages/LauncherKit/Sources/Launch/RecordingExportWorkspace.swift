@@ -58,16 +58,24 @@ extension RecordingExport {
                 guard !state.cancelled else { throw CancellationError() }
                 let temporary = try ContainedFileSystem(root: temporaryRoot)
                 state.archiveLock = handle
-                try temporary.rename(from: SafeRelativePath("\(workName)/\(file)"), to: archiveName)
+                try work.moveRegularFile(at: file, to: archiveName, in: temporary)
                 return archiveName.resolved(against: temporaryRoot)
             }
         }
 
         func clearStaging() {
             let (work, lock) = state.withLock { ($0.work, $0.workLock) }
-            try? work?.removePinnedRoot(onlyIfEmpty: false)
-            withExtendedLifetime(lock) {}
-            state.withLock { $0.work = nil; $0.workLock = nil }
+            guard let work else { return }
+            defer { withExtendedLifetime(lock) {} }
+            do {
+                try work.removePinnedRoot(onlyIfEmpty: false)
+                state.withLock { $0.work = nil; $0.workLock = nil }
+            } catch { /* Allow a later release or abandoned-workspace sweep to retry. */ }
+        }
+
+        /// Joins disposal even if the caller's save task was cancelled.
+        public func release() async {
+            try? await BlockingIO.finish { self.discard() }
         }
 
         /// Joins only workspace metadata changes. The caller owns cancellation
