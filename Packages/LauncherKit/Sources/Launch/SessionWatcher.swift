@@ -86,8 +86,8 @@ struct SessionWatcher: Sendable {
             _ = try await reaper?.poll()
             let scan = try await inspect(session: session, gameName: gameName)
             observedProcesses(scan.processes, scan.games, scan.observedAt)
-            try await observed(scan.games)
             if scan.games.isEmpty && !scan.serverAlive, try await childrenEnded() { return serverEnd }
+            try await observed(scan.games)
         }
     }
 

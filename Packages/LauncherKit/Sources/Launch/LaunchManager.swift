@@ -612,9 +612,12 @@ public actor LaunchManager {
             let originalLaunch = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
                 genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
-            let admission = recordingAttempt?.admitForSpawn()
-            let recorder = admission?.0
-            context.recordingPin = admission?.1
+            let recorder: LaunchRecorder?
+            do {
+                let admission = recordingAttempt?.admitForSpawn()
+                recorder = admission?.0
+                context.recordingPin = admission?.1
+            }
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
             let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
@@ -683,7 +686,10 @@ public actor LaunchManager {
                         recordingAttempt?.finish(reason: "startupFailure")
                         contexts[game.id] = nil; reservedGame = nil
                     }
-                    else { _ = await restore(context) }
+                    else {
+                        finishRecording(context)
+                        _ = await restore(context)
+                    }
                     await report(error, stage: stage, context: context, unverified: unverified, diagnosis: diagnosis)
                 }
             } else {
@@ -720,10 +726,12 @@ public actor LaunchManager {
                 await checkpointPlayTimeEnd(context)
                 context.fpsWorker?.cancel()
                 context.endOutcome = context.ready ? "normal" : "before ready"
-                context.session.state = .ending; try await persist(context.session)
-                context.continuation?.yield(.ended(normal: context.ready))
                 if !context.ready { noteFailure(LauncherError.io("The game ended before a window appeared"), stage: .watch, context: context) }
+                note(context, "process exit verified")
+                finishRecording(context)
+                context.continuation?.yield(.ended(normal: context.ready))
                 await stopProxy(context)
+                await persistVerifiedExit(context)
                 _ = await restore(context)
                 if let failure = context.deferredFailure {
                     context.continuation?.yield(.stage(.report)); context.continuation?.yield(.failed(failure)); context.continuation?.finish()
@@ -738,6 +746,7 @@ public actor LaunchManager {
                 context.fpsWorker?.cancel()
                 context.endOutcome = "startup failure"
                 noteFailure(LauncherError.io("The game did not start"), stage: .watch, context: context)
+                finishRecording(context)
                 context.continuation?.yield(.ended(normal: false)); await stopProxy(context)
                 _ = await restore(context)
                 if let failure = context.deferredFailure {
@@ -755,10 +764,29 @@ public actor LaunchManager {
                 await pending(context, reason: "Process state could not be confirmed")
                 // Ownership is independent of observer cancellation. Even if an
                 // internal task is cancelled, retry pacing must not busy-loop.
-                let clock = clock
-                _ = try? await Task.detached { try await clock.sleep(for: .seconds(1)) }.value
+                await pauseBeforeSupervisionRetry()
             }
         }
+    }
+
+    private func persistVerifiedExit(_ context: Context) async {
+        while true {
+            context.session.state = .ending
+            do {
+                try await persist(context.session)
+                return
+            } catch {
+                // Process verification is complete. Retry the durable snapshot
+                // without inspecting processes again or keeping the recorder open.
+                await pending(context, reason: "Launch recovery could not finish")
+                await pauseBeforeSupervisionRetry()
+            }
+        }
+    }
+
+    private func pauseBeforeSupervisionRetry() async {
+        let clock = clock
+        _ = try? await Task.detached { try await clock.sleep(for: .seconds(1)) }.value
     }
 
     private func observed(game: String, processes: [ProcessIdentity]) async throws {
@@ -1003,14 +1031,16 @@ public actor LaunchManager {
         note(context, "FPS unlock unavailable: " + reason + (code.map { " exitCode=\($0)" } ?? ""))
     }
 
+    private func finishRecording(_ context: Context) {
+        let reason = context.endOutcome == "normal" ? "ended" : context.endOutcome
+        context.recordingAttempt?.finish(reason: reason, at: context.session.verifiedEndedAt,
+            playSeconds: context.session.supervisedPlaySeconds, estimatedExit: context.recordingExitEstimate)
+        // The writer keeps its own claim through finalization. The journal
+        // still protects this recording from maintenance and Storage removal.
+        context.recordingPin = nil
+    }
+
     private func restore(_ context: Context) async -> RestoreOutcome {
-        defer {
-            if context.hasEnded {
-                let reason = context.endOutcome == "normal" ? "ended" : context.endOutcome
-                context.recordingAttempt?.finish(reason: reason, at: context.session.verifiedEndedAt,
-                    playSeconds: context.session.supervisedPlaySeconds, estimatedExit: context.recordingExitEstimate)
-            }
-        }
         do { try await verifiedEnd(context) }
         catch {
             await pending(context, reason: "Launch recovery could not finish")
@@ -1077,10 +1107,7 @@ public actor LaunchManager {
         if Self.resolved(outcome, session: session) {
             contexts[session.game] = nil
             if reservedGame == session.game && supervision[session.game] == nil { reservedGame = nil }
-            if session.recording != nil {
-                context.recordingPin = nil
-                scheduleRecordingMaintenance()
-            }
+            if session.recording != nil { scheduleRecordingMaintenance() }
         }
         return outcome
     }
@@ -1369,6 +1396,8 @@ public actor LaunchManager {
                     persisted.lastLifeAt = last
                     persisted.lastLifeMonotonicSeconds = context.session.lastLifeMonotonicSeconds
                 }
+                persisted.reachedRunning = context.session.reachedRunning ?? persisted.reachedRunning
+                persisted.reachedReady = context.session.reachedReady ?? persisted.reachedReady
                 if persisted.verifiedEndedAt == nil {
                     persisted.verifiedEndedAt = context.session.verifiedEndedAt
                     persisted.playTimeEndRecovered = context.session.playTimeEndRecovered
@@ -1517,7 +1546,12 @@ public actor LaunchManager {
                             self.finishedSupervision(game: game)
                         }
                         context.worker = task; supervision[game] = task
-                    } else { context.hasEnded = true; _ = await restore(context) }
+                    } else {
+                        context.hasEnded = true
+                        await checkpointPlayTimeEnd(context)
+                        finishRecording(context)
+                        _ = await restore(context)
+                    }
                 } catch {
                     await pending(context, reason: "Process state could not be confirmed")
                     if let executable = Self.executable(snapshot) {
@@ -1609,13 +1643,15 @@ public actor LaunchManager {
         guard context.session.state == .recoveryPending || context.session.state == .recoveryConflict else {
             throw LauncherError.busy("\(Self.name(game)) is running")
         }
-        if context.finalization == nil {
+        if context.finalization == nil, !context.hasEnded {
             let stillAlive: Bool
             do { stillAlive = try await alive(context.session) }
             catch { throw LauncherError.busy("The session's process state cannot be confirmed") }
             try requireGuardOwnership(game: game, context: context)
             guard !stillAlive else { throw LauncherError.busy("\(Self.name(game)) is running") }
             context.hasEnded = true
+            await checkpointPlayTimeEnd(context)
+            finishRecording(context)
         }
         let outcome = await restore(context)
         try requireGuardOwnership(game: game)

@@ -533,8 +533,6 @@ import RuntimeManager
             try await ops.failed.wait()
             await f.clock.waitForSleep(1, duration: .seconds(1))
             f.clock.advance(by: .seconds(1))
-            await f.clock.waitForSleep(2, duration: .seconds(3))
-            f.clock.advance(by: .seconds(3))
             await consumer.value
         }
         #expect(try await BlockingIO.run { try PlayTimeStore(paths: paths).load()["starrail"]?.totalSeconds } == (recovered ? 300 : 3))
