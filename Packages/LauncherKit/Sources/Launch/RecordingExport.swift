@@ -355,7 +355,7 @@ public struct RecordingExport: Sendable {
 
         func addSummary(_ report: String, budget: Int) throws {
             let notice = "Check this archive for private details before you share it.\n"
-            let notes = omissions.prefix(100).map { sanitizer.sanitize($0) }
+            let notes = omissions.prefix(100).map(sanitizer.sanitizeFileNote)
             let suffix = Data((notes.joined(separator: "\n") + (notes.isEmpty ? "" : "\n") + notice).utf8)
             let output = try fs.openForWriting(at: RecordingSummary.path, truncate: true)
             defer { try? output.close() }

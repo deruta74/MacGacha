@@ -63,7 +63,7 @@ enum RecordingSummary {
         let sanitizer = LogSanitizer(knownDigests: Set([manifest.launch?.digest].compactMap { $0 }))
         var wine = Wine(executable: GameDefinition.find(manifest.game)?.executableName.lowercased())
         var hud = HUD()
-        var failures = additionalOutcomes
+        var failures: [String] = []
         func read(_ path: SafeRelativePath, limit: Int64, includePartial: Bool = true, consume: (String) throws -> Void) throws {
             do {
                 guard let size = try fs.size(at: path, requiringSingleLink: true) else { return }
@@ -138,7 +138,8 @@ enum RecordingSummary {
         var outcomes = manifest.collected ?? [:]
         if !RecordingCollectors.selectsSystemLog(manifest) { outcomes["system.log"] = "not selected" }
         let collected = ["game.log", "system.log", "crash/"].map { "\($0): \(outcomes[$0] ?? "collection pending")" }
-        section("Collected", values: (collected + failures).map(sanitizer.sanitize), rows: &rows)
+        section("Collected", values: (collected + failures).map(sanitizer.sanitizeFileNote)
+            + additionalOutcomes.map(sanitizer.sanitize), rows: &rows)
         rows.append("Check this archive for private details before you share it.")
         return rows.joined(separator: "\n") + "\n"
     }
