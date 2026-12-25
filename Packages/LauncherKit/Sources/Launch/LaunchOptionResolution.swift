@@ -56,6 +56,7 @@ struct LaunchOptionSkip: Codable, Equatable, Sendable {
         init(_ problem: LaunchOptionProblem) {
             switch problem {
             case .ownedByRow: self = .ownedByRow
+            case .otherBackend: self = .unsupportedBackend
             case .refusedName: self = .refusedName
             case .refusedArgument: self = .refusedArgument
             case .unknownName: self = .unknownName
@@ -104,9 +105,9 @@ struct LaunchOptionResolution {
             skips.append(LaunchOptionSkip(name: "arguments", reason: .init(error)))
         }
         var firstVariableProblem: LaunchOptionProblem?
-        func skip(_ name: String, _ problem: LaunchOptionProblem, reason: LaunchOptionSkip.Reason? = nil) {
+        func skip(_ name: String, _ problem: LaunchOptionProblem) {
             if firstVariableProblem == nil { firstVariableProblem = problem }
-            skips.append(LaunchOptionSkip(name: name, reason: reason ?? .init(problem)))
+            skips.append(LaunchOptionSkip(name: name, reason: .init(problem)))
         }
         var environment = defaults
         var config = defaults["DXMT_CONFIG"].flatMap(DXMTLaunchConfig.init) ?? DXMTLaunchConfig()
@@ -155,7 +156,7 @@ struct LaunchOptionResolution {
                 continue
             }
             if (dxmt && name.hasPrefix("D3DM_")) || (!dxmt && name.hasPrefix("DXMT_")) {
-                skip(line.name, .refusedName(line.name), reason: .unsupportedBackend)
+                skip(line.name, .otherBackend(line.name))
                 continue
             }
             if name == "DXMT_CONFIG" {

@@ -212,7 +212,7 @@ public struct LaunchOptions: Codable, Equatable, Sendable {
 
 public enum LaunchOptionProblem: Error, Equatable, Sendable {
     case syntax(line: Int), refusedName(String), refusedArgument(String), tooLong(line: Int), tooMany
-    case ownedByRow(String), unknownName(String), configTooLong
+    case ownedByRow(String), otherBackend(String), unknownName(String), configTooLong
 }
 
 public struct LaunchOptionRow: Equatable, Sendable {

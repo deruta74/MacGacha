@@ -15,11 +15,9 @@ struct LaunchOptionsPage: View {
     @State private var variables = ""
     /// The saved text the fields were last filled with. Fields that still match it follow later loads.
     @State private var loaded = LaunchOptions()
-    @FocusState private var field: Field?
+    @State private var filled = false
 
     private static let argumentExample = "-popupwindow"
-
-    private enum Field { case arguments, variables }
 
     private var options: LaunchOptions { model.launchOptions(for: game.id) }
     private var backend: RuntimeBackend { model.launchSettings(for: game.id).backend }
@@ -44,14 +42,6 @@ struct LaunchOptionsPage: View {
                 }
                 .disabled(row.needsNewerRuntime)
             }
-        } header: {
-            // Always built, unlike the lower rows of a long form, so the text fields are filled and saved in time.
-            Color.clear.frame(height: 0)
-                .accessibilityHidden(true)
-                .onAppear(perform: load)
-                .onChange(of: options) { _, saved in follow(saved) }
-                .onChange(of: field) { old, _ in if old != nil { save() } }
-                .onDisappear(perform: save)
         } footer: {
             footer("For testing only. These options apply while Debug mode is on, from the next time you press Play. Automatic keeps the value MacGacha uses.")
         }
@@ -59,22 +49,24 @@ struct LaunchOptionsPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Game arguments", text: $arguments, prompt: Text(verbatim: Self.argumentExample))
                     .autocorrectionDisabled()
-                    .focused($field, equals: .arguments)
-                    .onSubmit(save)
-                if let problem = problems.arguments { note(problem) }
+                    .modifier(following)
+                    .onChange(of: arguments) { save() }
+                // A problem that keeps the text from being saved comes before one that only skips a line.
+                if let problem = LaunchOptions.validateArguments(arguments) ?? problems.arguments { note(problem) }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Environment variables")
                 TextEditor(text: $variables)
                     .font(.callout.monospaced())
                     .autocorrectionDisabled()
-                    .focused($field, equals: .variables)
+                    .modifier(following)
+                    .onChange(of: variables) { save() }
                     .frame(height: 84)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6, style: .continuous))
                     .accessibilityLabel(Text("Environment variables"))
-                if let problem = problems.variables { note(problem) }
+                if let problem = LaunchOptions.validateVariables(variables) ?? problems.variables { note(problem) }
             }
         } footer: {
             footer("One variable per line, for example GST_DEBUG=2. They reach Wine, D3DMetal and DXMT. A wrong value can keep the game from starting.")
@@ -84,7 +76,7 @@ struct LaunchOptionsPage: View {
                 Spacer()
                 Button("Reset to Automatic") {
                     model.resetLaunchOptions(for: game.id)
-                    load()
+                    fill()
                 }
                 .disabled(options.isDefault && arguments.isEmpty && variables.isEmpty)
             }
@@ -102,7 +94,23 @@ struct LaunchOptionsPage: View {
         )
     }
 
-    private func load() {
+    /// Each field fills and follows on its own, because a long form can build its rows late.
+    private var following: Following {
+        Following(options: options, appear: { if !filled { fill() } }, change: follow)
+    }
+
+    private struct Following: ViewModifier {
+        let options: LaunchOptions
+        let appear: () -> Void
+        let change: (LaunchOptions) -> Void
+
+        func body(content: Content) -> some View {
+            content.onAppear(perform: appear).onChange(of: options) { _, saved in change(saved) }
+        }
+    }
+
+    private func fill() {
+        filled = true
         loaded = options
         arguments = options.arguments
         variables = options.variables
@@ -115,8 +123,8 @@ struct LaunchOptionsPage: View {
         loaded = saved
     }
 
-    /// Malformed text stays in its field with the explanation, and the last good text stays saved.
-    /// Only what the user changed is saved.
+    /// Saved while typing. Malformed text stays in its field with the explanation, and the last good
+    /// text stays saved. Only what the user changed is saved.
     private func save() {
         var changed = options
         if arguments != loaded.arguments, LaunchOptions.validateArguments(arguments) == nil { changed.arguments = arguments }
@@ -151,6 +159,7 @@ private extension LaunchOptionProblem {
         case .tooLong(let line): String(localized: "Line \(line) is too long.", comment: "Problem in a text field; the argument is a line number")
         case .tooMany: String(localized: "There are too many entries.")
         case .unknownName(let name): String(localized: "\(name) isn't allowed. Names start with WINE, D3DM_, DXMT_, MTL_, MACGACHA_ or GST_.", comment: "The argument is the name of an environment variable the user typed")
+        case .otherBackend(let name): String(localized: "\(name) is skipped, because this graphics layer doesn't use it.", comment: "The argument is the name of an environment variable. Graphics layer means D3DMetal or DXMT")
         case .ownedByRow(let name): String(localized: "\(name) is skipped, because it has its own option above.", comment: "The argument is the name of an environment variable")
         case .configTooLong: String(localized: "DXMT_CONFIG is skipped, because it is too long together with the options above.")
         }

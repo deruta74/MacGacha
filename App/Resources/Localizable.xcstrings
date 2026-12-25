@@ -2650,6 +2650,89 @@
         }
       }
     },
+    "%@ is skipped, because this graphics layer doesn't use it." : {
+      "comment" : "The argument is the name of an environment variable. Graphics layer means D3DMetal or DXMT",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wird übersprungen, weil diese Grafikschicht es nicht verwendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se omite porque esta capa gráfica no lo usa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ est ignoré, car cette couche graphique ne l’utilise pas."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ dilewati karena lapisan grafis ini tidak menggunakannya."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は現在のグラフィックスレイヤーでは使われないため、無視されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@은(는) 현재 그래픽 레이어에서 사용하지 않으므로 건너뜁니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ é ignorado porque esta camada gráfica não o usa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ пропускается, потому что текущий графический слой её не использует."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ข้าม %@ เพราะเลเยอร์กราฟิกนี้ไม่ได้ใช้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ пропускається, бо поточний графічний шар її не використовує."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bị bỏ qua vì lớp đồ họa này không dùng đến."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过 %@，因为当前图形层不使用它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已略過 %@，因為目前的圖形層不使用它。"
+          }
+        }
+      }
+    },
     "%@ isn't allowed. Names start with WINE, D3DM_, DXMT_, MTL_, MACGACHA_ or GST_." : {
       "comment" : "The argument is the name of an environment variable the user typed",
       "localizations" : {

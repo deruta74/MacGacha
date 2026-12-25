@@ -60,6 +60,8 @@ import Testing
         #expect(try store.load("genshin") == options)
         #expect(try variableProblem("D3DM_MAX_FPS=1.5", backend: .d3dmetal) == .syntax(line: 1))
         #expect(try variableProblem("dXmT_ShAdEr_CaChE=0", backend: .dxmt) == .ownedByRow("dXmT_ShAdEr_CaChE"))
+        #expect(try variableProblem("DXMT_CONFIG=dxgi.forceSDR=true", backend: .d3dmetal) == .otherBackend("DXMT_CONFIG"))
+        #expect(try variableProblem("D3DM_LOD_BIAS=1", backend: .dxmt) == .otherBackend("D3DM_LOD_BIAS"))
     }
 
     private func variableProblem(_ text: String, backend: RuntimeBackend) throws -> LaunchOptionProblem? {
