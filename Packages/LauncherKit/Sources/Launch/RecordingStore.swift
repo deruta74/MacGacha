@@ -366,6 +366,19 @@ package struct RecordingStore: Sendable {
         return (folder, manifest)
     }
 
+    /// A missing or ineligible recording returns nil. Preserve the busy error
+    /// from the folder lock so an explicit export can wait for maintenance.
+    func claimFinished(_ name: String, game: String, startedAt: Date?)
+        throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
+        guard let (folder, previous) = try openFinished(name), previous.game == game,
+            startedAt == nil || startedAt == previous.startedAt else { return nil }
+        let lock = try InstallLock(fs: folder, path: Self.lock)
+        let current = try Self.read(folder)
+        guard current.game == game, current.startedAt == previous.startedAt, current.endedAt != nil,
+            try folder.itemType(at: Self.wineMerge, allowingLeafSymlink: true) == nil else { return nil }
+        return (folder, lock, current)
+    }
+
     func claim(_ name: String) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
         guard let root = try openRoot() else { return nil }
         return try claim(name, in: root)

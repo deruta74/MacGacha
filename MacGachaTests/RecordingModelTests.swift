@@ -125,29 +125,52 @@ import Testing
         #expect(model.freezeCaptureState(for: "genshin") == nil)
     }
 
-    @Test func archiveCancelsOnQuitWithoutJoiningTheBuilder() async throws {
-        let model = AppModel.preview(games: [:])
+    @Test(arguments: [false, true]) func quitWaitsForArchiveDisposalOrFiveSeconds(timesOut: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let clock = NativeWindowClock()
+        let model = AppModel(paths: AppPaths(root: root), services: PreviewRuntimeServices(), defaults: nil,
+            recordingClock: clock)
         let entered = RecordingGate(), release = RecordingGate()
+        let disposalEntered = RecordingGate(), releaseDisposal = RecordingGate(), terminated = RecordingGate()
         model.buildRecordingArchive = { _, _ in
             await entered.signal()
             await release.wait()
             try Task.checkCancellation()
             throw LauncherError.io("Unexpected completion")
         }
+        model.disposeRecordingArchive = { workspace in
+            await disposalEntered.signal()
+            await releaseDisposal.wait()
+            await workspace.release()
+        }
         let item = RecordingItem(game: "genshin", name: "genshin-20261223-175834", startedAt: Date())
         let archive = Task {
             defer { Task { await entered.signal() } }
             return try await model.makeRecordingArchive(item)
         }
-        defer { archive.cancel(); Task { await release.signal() } }
+        defer {
+            archive.cancel()
+            Task { await release.signal(); await releaseDisposal.signal() }
+        }
         await entered.wait()
         let delegate = LauncherAppDelegate()
         delegate.bind(model)
-        #expect(model.isBusyForUpdates)
-        #expect(model.languageRestartBlocker == .recordingWork)
-        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        var replies: [Bool] = []
+        delegate.replyToTermination = { reply in
+            replies.append(reply)
+            Task { await terminated.signal() }
+        }
+        try #require(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        await disposalEntered.wait()
+        await clock.waitForSleep(.seconds(5))
+        #expect(replies.isEmpty)
         #expect(!model.isRecordingOperationInProgress)
+        if timesOut { clock.advance(by: .seconds(5)) }
+        else { await releaseDisposal.signal() }
+        await terminated.wait()
+        #expect(replies == [true])
         await release.signal()
+        await releaseDisposal.signal()
         await #expect(throws: CancellationError.self) { try await archive.value }
     }
 

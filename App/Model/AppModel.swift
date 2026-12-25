@@ -360,7 +360,8 @@ final class AppModel {
     var recordingArchive: RecordingArchiveJob?
     var recordingUpdate = LaunchRecordingUpdate()
     @ObservationIgnored var recordingObservationTask: Task<Void, Never>?
-    @ObservationIgnored let recordingExportTemporaryRoot: URL
+    @ObservationIgnored var recordingQuitDisposal: Task<Void, Never>?
+    @ObservationIgnored var disposeRecordingArchive: @Sendable (RecordingExport.Workspace) async -> Void = { await $0.release() }
     @ObservationIgnored var freezeCaptureGeneration = UUID()
     @ObservationIgnored var freezeCaptureExpiry: Task<Void, Never>?
     @ObservationIgnored let recordingClock: any Clock<Duration>
@@ -453,7 +454,6 @@ final class AppModel {
         launchSleep: @escaping @Sendable () async throws -> Void = { try await ContinuousClock().sleep(for: .milliseconds(500)) },
         recoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) },
         recordingClock: any Clock<Duration> = ContinuousClock(),
-        recordingExportTemporaryRoot: URL? = nil,
         notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
         notificationHistory: (any GameNotificationHistoryAccess)? = nil,
         notificationIsFrontmost: @escaping @MainActor () -> Bool = { NSApp?.isActive ?? true },
@@ -502,7 +502,6 @@ final class AppModel {
         self.rosettaPollInterval = rosettaPollInterval; self.rosettaPollTimeout = rosettaPollTimeout; self.rosettaPrompt = rosettaPrompt
         self.recoverySleep = recoverySleep
         self.recordingClock = recordingClock
-        self.recordingExportTemporaryRoot = recordingExportTemporaryRoot ?? paths.root
         self.launchServices = launchServices; self.launchWindows = launchWindows; self.launchSleep = launchSleep
         self.catalogAccess = catalogAccess
         self.paths = paths; self.manifest = manifest; self.gameServices = gameServices; self.purgeableSpace = purgeable
@@ -655,7 +654,6 @@ final class AppModel {
             storageCacheDirectory: gameArtCacheDirectory(in: caches, bundleIdentifier: Bundle.main.bundleIdentifier).deletingLastPathComponent(),
             rosettaProbe: SystemRosettaProbe(), displayProbe: SystemDisplayProbe(),
             displayNames: { ScreenDisplayNames.current() }, launchServices: launch, wishHistoryExporter: WishHistoryExporter(log: log),
-            recordingExportTemporaryRoot: FileManager.default.temporaryDirectory,
             notifications: SystemGameNotificationCenter(), notificationIsFrontmost: { NSApp.isActive },
             isUserSessionUnlocked: { AppModel.consoleIsUnlocked() },
             notificationReveal: { SystemGameNotificationCenter.revealLauncher() },
@@ -747,8 +745,8 @@ final class AppModel {
         await loadUpdateQueue()
         await ensureGameStartup().value
         await loadLocalGameRecords()
-        let temporaryRoot = recordingExportTemporaryRoot
-        Task(priority: .background) { try? await RecordingExport.sweepAbandoned(temporaryRoot: temporaryRoot) }
+        let paths = paths
+        Task(priority: .background) { try? await RecordingExport.sweepAbandoned(paths: paths) }
         await continueLanguageRestart(arguments: launchArguments)
         await refreshRosetta()
         do {

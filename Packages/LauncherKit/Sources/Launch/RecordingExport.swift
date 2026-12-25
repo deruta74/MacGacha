@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Darwin
 import Diagnostics
+import DownloadEngine
 import Foundation
 import LauncherCore
 
@@ -10,20 +11,20 @@ public struct RecordingExport: Sendable {
     private let paths: AppPaths
     private let runner: any ProcessRunner
     private let crashRoot: URL?
-    private let temporaryRoot: URL
+    private let clock: AnyLaunchClock
     private let byteLimit: Int
 
     public init(paths: AppPaths) {
         self.init(paths: paths, runner: SystemProcessRunner(stdoutLimit: 16 << 10, stderrLimit: 16 << 10),
-            crashRoot: Self.systemCrashRoot, temporaryRoot: FileManager.default.temporaryDirectory)
+            crashRoot: Self.systemCrashRoot)
     }
 
-    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, temporaryRoot: URL,
+    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, clock: any Clock<Duration> = ContinuousClock(),
         byteLimit: Int = Self.maximumBytes) {
         self.paths = paths
         self.runner = runner
         self.crashRoot = crashRoot
-        self.temporaryRoot = temporaryRoot
+        self.clock = AnyLaunchClock(clock)
         self.byteLimit = min(Self.maximumBytes, max(1024, byteLimit))
     }
 
@@ -76,7 +77,7 @@ public struct RecordingExport: Sendable {
         }
     }
 
-    /// The caller owns the private ZIP in the temporary directory.
+    /// The caller owns the private ZIP in the app’s export directory.
     public func make(recording: URL) async throws -> URL {
         let recordings = RecordingStore.root.resolved(against: paths.root)
         guard recording.isFileURL, recording.deletingLastPathComponent().standardizedFileURL.path == recordings.standardizedFileURL.path,
@@ -84,7 +85,7 @@ public struct RecordingExport: Sendable {
             throw LauncherError.busy("Recording unavailable")
         }
         return try await make(game: game, name: recording.lastPathComponent, expectedStart: nil,
-            workspace: Workspace(temporaryRoot: temporaryRoot))
+            workspace: Workspace(paths: paths))
     }
 
     public func make(game: String, name: String, startedAt: Date, workspace: Workspace) async throws -> URL {
@@ -93,12 +94,7 @@ public struct RecordingExport: Sendable {
 
     private func make(game: String, name: String, expectedStart: Date?, workspace: Workspace) async throws -> URL {
         try await BlockingIO.run {
-            let store = RecordingStore(paths: paths)
-            guard let (source, lock, manifest) = try store.claim(name), manifest.game == game, manifest.endedAt != nil,
-                expectedStart == nil || expectedStart == manifest.startedAt,
-                try source.itemType(at: RecordingStore.wineMerge, allowingLeafSymlink: true) == nil else {
-                throw LauncherError.busy("Recording unavailable")
-            }
+            let (source, lock, manifest) = try await claimForExport(game: game, name: name, startedAt: expectedStart)
             defer { withExtendedLifetime(lock) {} }
             do {
                 let (work, workURL) = try workspace.prepare()
@@ -109,6 +105,27 @@ public struct RecordingExport: Sendable {
             } catch {
                 try? await BlockingIO.finish { workspace.discard() }
                 throw error
+            }
+        }
+    }
+
+    private func claimForExport(game: String, name: String, startedAt: Date?) async throws
+        -> (ContainedFileSystem, InstallLock, RecordingManifest) {
+        let store = RecordingStore(paths: paths)
+        let deadline = clock.now + .seconds(120)
+        while true {
+            try Task.checkCancellation()
+            do {
+                guard let claimed = try store.claimFinished(name, game: game, startedAt: startedAt) else {
+                    throw LauncherError.busy("Recording unavailable")
+                }
+                return claimed
+            } catch LauncherError.busy("install root in use") {
+                let remaining = deadline - clock.now
+                guard remaining > .zero else { throw LauncherError.busy("Recording unavailable") }
+                // Only a per-recording contention result retries. The store's
+                // retention lock is never acquired by the exporter.
+                try await clock.sleep(for: min(remaining, .milliseconds(200)))
             }
         }
     }

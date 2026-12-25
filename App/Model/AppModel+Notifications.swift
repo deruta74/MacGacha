@@ -102,15 +102,16 @@ import LauncherCore
 
     func drainForApplicationQuit() -> Task<Void, Never>? {
         updatePlay = nil
-        cancelRecordingArchiveForQuit()
+        let archive = cancelRecordingArchiveForQuit()
         let queue = stopUpdateQueueForQuit()
         let capture = freezeCaptureTask
-        guard queue != nil || notificationTask != nil || capture != nil else { return nil }
+        guard queue != nil || notificationTask != nil || capture != nil || archive != nil else { return nil }
         return Task {
             // A final transfer or preparation can enqueue a notification as it drains.
             await queue?.value
             while let notification = notificationTask { await notification.value }
             await capture?.value
+            await archive?.value
         }
     }
 

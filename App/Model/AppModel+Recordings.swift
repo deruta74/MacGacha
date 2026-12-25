@@ -202,7 +202,7 @@ enum FreezeCaptureState: Equatable {
         }
         guard recordingCanBeSaved(for: item.game) else { throw LauncherError.busy("Recording unavailable") }
         try Task.checkCancellation()
-        let workspace = RecordingExport.Workspace(temporaryRoot: recordingExportTemporaryRoot)
+        let workspace = RecordingExport.Workspace(paths: paths)
         let build = buildRecordingArchive
         let task = Task { try await build(item, workspace) }
         recordingArchive = RecordingArchiveJob(workspace: workspace, task: task)
@@ -227,11 +227,33 @@ enum FreezeCaptureState: Equatable {
         await recordingsChanged()
     }
 
-    func cancelRecordingArchiveForQuit() {
-        guard let job = recordingArchive else { return }
+    func cancelRecordingArchiveForQuit() -> Task<Void, Never>? {
+        if let task = recordingQuitDisposal { return task }
+        guard let job = recordingArchive else { return nil }
+        job.workspace.closePublicationGate()
         job.task.cancel()
-        job.workspace.discard()
         endRecordingArchive(job.workspace)
+
+        let finished = AsyncStream.makeStream(of: Void.self)
+        let dispose = disposeRecordingArchive, clock = recordingClock
+        Task.detached {
+            await dispose(job.workspace)
+            finished.continuation.finish()
+        }
+        let task = Task { [weak self] in
+            // The disposer can be blocked in filesystem I/O. Race a signal
+            // against the deadline so cancellation does not join that worker.
+            let timeout = Task {
+                do { try await clock.sleep(for: .seconds(5)) } catch { return }
+                finished.continuation.finish()
+            }
+            var completion = finished.stream.makeAsyncIterator()
+            _ = await completion.next()
+            timeout.cancel()
+            self?.recordingQuitDisposal = nil
+        }
+        recordingQuitDisposal = task
+        return task
     }
 
     private func endRecordingArchive(_ workspace: RecordingExport.Workspace) {
