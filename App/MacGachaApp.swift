@@ -201,6 +201,8 @@ struct MacGachaApp: App {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Finishing the ZIP would still leave its save panel without an owner.
+        if dockModel?.isBuildingRecordingArchive == true { return .terminateCancel }
         if let publication = catalogPublication() {
             Task { @MainActor [weak self] in
                 await publication.value
@@ -215,7 +217,8 @@ struct MacGachaApp: App {
             self?.requestConfirmation(game) { [weak self] reply in
                 guard let self else { return }
                 if reply == .terminateNow {
-                    if self.finishTermination() == .terminateNow { self.replyToTermination(true) }
+                    let finish = self.finishTermination()
+                    if finish != .terminateLater { self.replyToTermination(finish == .terminateNow) }
                 } else {
                     self.replyToTermination(false)
                 }
@@ -225,6 +228,7 @@ struct MacGachaApp: App {
     }
 
     private func finishTermination() -> NSApplication.TerminateReply {
+        if dockModel?.isBuildingRecordingArchive == true { return .terminateCancel }
         isWaitingForWindowlessQueue = false
         guard let draining = dockModel?.drainForApplicationQuit() else { return .terminateNow }
         Task { @MainActor [weak self] in

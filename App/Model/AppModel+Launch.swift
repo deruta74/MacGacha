@@ -273,6 +273,9 @@ import RuntimeManager
         launchHostsFileRedirects[id] = nil
         knownEndedLaunchGames.remove(id); launchRecoveryConflicts.remove(id)
         launchObservationGenerations[id] = UUID()
+        clearFreezeCapture()
+        applyRecordingActivity(nil, id: id)
+        recordingArchiveNames[id] = nil
         launchStates[id] = .starting(.preflight)
         let generation = UUID(); launchTaskGenerations[id] = generation
         let services = launchServices
@@ -385,6 +388,8 @@ import RuntimeManager
             await captureLog(id)
             observeGameWindow(id)
             await refreshLaunchHistory()
+        case .recordingChanged:
+            await refreshRecordingActivity(id)
         case .ready: launchStates[id] = .ready; launchWindows.ready(gameID: id)
         case .ended:
             recordVerifiedEnd(id)

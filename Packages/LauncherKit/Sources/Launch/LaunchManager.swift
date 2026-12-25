@@ -343,10 +343,11 @@ public actor LaunchManager {
     /// Atomic process/recovery observation for clients without an event stream.
     /// An absent context alone is not completion: startup may have been unable to
     /// read or acquire a journal. Confirm its absence before releasing UI ownership.
-    public func sessionObservation(for game: String) async throws -> (session: LaunchSession, hasEnded: Bool)? {
-        if let context = contexts[game] { return (context.session, context.hasEnded) }
+    public func sessionObservation(for game: String) async throws
+        -> (session: LaunchSession, hasEnded: Bool, recording: LaunchRecordingActivity?)? {
+        if let context = contexts[game] { return (context.session, context.hasEnded, recordingActivity(game: game)) }
         let snapshot = try await read(game: game)
-        if let context = contexts[game] { return (context.session, context.hasEnded) }
+        if let context = contexts[game] { return (context.session, context.hasEnded, recordingActivity(game: game)) }
         guard snapshot == nil else { throw LauncherError.busy("Launch recovery is required") }
         unresolvedStartup.remove(game)
         return nil
@@ -412,7 +413,7 @@ public actor LaunchManager {
                 stage = .lock
                 sessionLock = try await BlockingIO.run { try SessionLock.acquire(paths: paths, game: game.id) }
                 stage = .preflight
-                recordingAttempt = startRecording(game: game.id, settings: globalSettings.debugMode)
+                recordingAttempt = startRecording(game: game.id, settings: globalSettings.debugMode, events: events)
                 recordingAttempt?.append("stage preflight")
             } else { sessionLock = nil }
             let profile = try settings.requireProfile()
@@ -642,6 +643,7 @@ public actor LaunchManager {
                 executablePath: resolved.executable.path, arguments: [])], games: [],
                 at: Date(timeIntervalSince1970: Double(process.startTime) / 1e6), source: recordingEvents)
             try await persist(context.session)
+            if context.session.recording != nil { events.yield(.recordingChanged) }
             stage = .watch; events.yield(.stage(stage)); note(context, "stage watch")
             await watch(game: game.id, executable: recipe.executable.components.last!)
             return
@@ -1078,6 +1080,12 @@ public actor LaunchManager {
         return outcome
     }
 
+    public func recordingActivity(game: String) -> LaunchRecordingActivity? {
+        guard let context = contexts[game], !context.hasEnded, let recorder = context.recordingAttempt?.activeRecorder,
+            context.session.recording == recorder.name else { return nil }
+        return recorder.activity
+    }
+
     public func canCaptureFreeze(game: String) -> Bool {
         guard let context = contexts[game], !context.hasEnded, let recorder = context.recordingAttempt?.activeRecorder,
             context.session.recording == recorder.name else { return false }
@@ -1108,7 +1116,8 @@ public actor LaunchManager {
         return context.log?.processOutput ?? .discard
     }
 
-    private func startRecording(game: String, settings: DebugModeSettings) -> LaunchRecordingAttempt {
+    private func startRecording(game: String, settings: DebugModeSettings,
+        events: AsyncStream<LaunchEvent>.Continuation) -> LaunchRecordingAttempt {
         let paths = paths, clock = clock, now = now, disk = recordingDisk, instant = playTimeInstant
         let didPrepare = didPrepareRecording
         let notice = LaunchRecordingAttempt.Notice(log: eventLog, game: game)
@@ -1122,7 +1131,10 @@ public actor LaunchManager {
                     return try LaunchRecorder.start(paths: paths, game: game, settings: settings,
                         startedAt: time, bootSessionUUID: monotonic.bootSessionUUID,
                         uptimeOffset: time.timeIntervalSince1970 - wineTick / 1000, disk: disk, clock: clock,
-                        now: now, failure: { notice.post($0) })
+                        now: now, failure: { reason in
+                            notice.post(reason)
+                            events.yield(.recordingChanged)
+                        })
                 }
                 attempt.opened(recorder)
                 didPrepare(recorder)

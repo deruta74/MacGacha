@@ -31,12 +31,47 @@ public struct RecordingExport: Sendable {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
     }
 
+    public struct Listing: Equatable, Sendable {
+        public let game: String
+        public let name: String
+        public let bytes: Int64
+        public let finished: Bool
+    }
+
+    /// Oldest first, using the store's manifest dates to order repeated local times.
+    public static func recordings(paths: AppPaths) async throws -> [Listing] {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            return try store.list().map { entry in
+                try Task.checkCancellation()
+                return Listing(game: entry.manifest.game, name: entry.name, bytes: entry.bytes,
+                    finished: entry.manifest.endedAt != nil && (try? store.openFinished(entry.name)) != nil)
+            }
+        }
+    }
+
+    public static func directory(for game: String? = nil, paths: AppPaths) async throws -> URL {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            let root = try store.createRoot()
+            let directory = RecordingStore.root.resolved(against: paths.root)
+            if let game, let entry = try store.list().last(where: { $0.manifest.game == game }),
+                try root.pinDirectoryIfPresent(at: SafeRelativePath(entry.name)) != nil {
+                return directory.appendingPathComponent(entry.name, isDirectory: true)
+            }
+            return directory
+        }
+    }
+
     public static func latest(for game: String, paths: AppPaths) async throws -> URL? {
         try await BlockingIO.run {
             let store = RecordingStore(paths: paths)
-            guard let entry = try store.list().reversed().first(where: { $0.manifest.game == game && $0.manifest.endedAt != nil }),
-                try store.openFinished(entry.name) != nil else { return nil }
-            return RecordingStore.root.resolved(against: paths.root).appendingPathComponent(entry.name, isDirectory: true)
+            for entry in try store.list().reversed() where entry.manifest.game == game && entry.manifest.endedAt != nil {
+                if (try? store.openFinished(entry.name)) != nil {
+                    return RecordingStore.root.resolved(against: paths.root).appendingPathComponent(entry.name, isDirectory: true)
+                }
+            }
+            return nil
         }
     }
 

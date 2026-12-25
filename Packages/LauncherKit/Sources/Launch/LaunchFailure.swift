@@ -55,4 +55,5 @@ public enum LaunchNote: Sendable, Equatable {
 
 public enum LaunchEvent: Sendable {
     case stage(LaunchStage), note(LaunchNote), running, ready, ended(normal: Bool), restored(RestoreOutcome), failed(LaunchFailure)
+    case recordingChanged
 }

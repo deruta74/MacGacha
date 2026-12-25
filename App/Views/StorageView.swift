@@ -193,6 +193,8 @@ struct StorageView: View {
                 return String(localized: "Older session logs of \(gameName(game))", comment: "Storage cleanup item; the argument is a game name")
             }
             return String(localized: "Older session logs")
+        case .recording:
+            return gameName(candidate.gameID)
         case .inactiveRegionCache:
             return candidate.region == .mainlandChina
                 ? String(localized: "Art and events of the Mainland China region")
@@ -210,6 +212,8 @@ struct StorageView: View {
             String(localized: "No game uses this version and it isn't pinned. You can install it again from Dependencies.")
         case .oldSessionLog:
             String(localized: "The newest log of each game stays for bug reports.")
+        case .recording:
+            candidate.recordedAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
         case .inactiveRegionCache:
             String(localized: "Downloaded again when you switch to that region.")
         }

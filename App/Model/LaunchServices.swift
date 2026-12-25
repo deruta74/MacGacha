@@ -9,6 +9,11 @@ import RuntimeManager
 struct LaunchObservation: Sendable {
     let session: LaunchSession
     let hasEnded: Bool
+    let recording: LaunchRecordingActivity?
+
+    init(session: LaunchSession, hasEnded: Bool, recording: LaunchRecordingActivity? = nil) {
+        self.session = session; self.hasEnded = hasEnded; self.recording = recording
+    }
 }
 
 protocol LaunchServices: Sendable {
@@ -17,7 +22,7 @@ protocol LaunchServices: Sendable {
     func launch(game: GameDefinition, record: GameRecord, profile: LaunchProfileChoice) async throws -> AsyncStream<LaunchEvent>
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent>
     func launchHistory() async throws -> LaunchHistorySnapshot
-    func canCaptureFreeze(game: String) async -> Bool
+    func recordingActivity(game: String) async -> LaunchRecordingActivity?
     func captureFreeze(game: String) async throws -> FreezeCaptureResult
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis
@@ -33,7 +38,7 @@ protocol LaunchServices: Sendable {
 extension LaunchServices {
     func retryLastSuccessful(game: GameDefinition, record: GameRecord, retryID: UUID) async throws -> AsyncStream<LaunchEvent> { throw LaunchConfigurationError.previousUnavailable }
     func launchHistory() async throws -> LaunchHistorySnapshot { LaunchHistorySnapshot() }
-    func canCaptureFreeze(game: String) async -> Bool { false }
+    func recordingActivity(game: String) async -> LaunchRecordingActivity? { nil }
     func captureFreeze(game: String) async throws -> FreezeCaptureResult {
         throw LauncherError.busy("Launch session unavailable")
     }
@@ -106,9 +111,8 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
             gameBuild: record.installed?.tag ?? "unknown", gameBuildID: record.installed?.buildID, retryID: retryID)
     }
     func launchHistory() async throws -> LaunchHistorySnapshot { try await manager().launchHistory() }
-    func canCaptureFreeze(game: String) async -> Bool {
-        guard let manager = try? await manager() else { return false }
-        return await manager.canCaptureFreeze(game: game)
+    func recordingActivity(game: String) async -> LaunchRecordingActivity? {
+        try? await manager().recordingActivity(game: game)
     }
     func captureFreeze(game: String) async throws -> FreezeCaptureResult {
         try await manager().captureFreeze(game: game)
@@ -121,7 +125,9 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
         return await manager.diagnose(game: game, gameBuild: gameBuild, gameBuildID: gameBuildID, reason: reason)
     }
     func observation(_ id: String) async throws -> LaunchObservation? {
-        try await manager().sessionObservation(for: id).map { LaunchObservation(session: $0.session, hasEnded: $0.hasEnded) }
+        try await manager().sessionObservation(for: id).map {
+            LaunchObservation(session: $0.session, hasEnded: $0.hasEnded, recording: $0.recording)
+        }
     }
     func recover(_ id: String) async throws { try await manager().recoverIfNeeded(game: id) }
     func session(_ id: String) async -> LaunchSession? { try? await manager().liveSession(for: id) }
