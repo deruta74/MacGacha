@@ -214,6 +214,8 @@ struct RootView: View {
                 LaunchDetailsSheet(game: Self.game(id))
             case .wishExport(let id):
                 WishExportSheet(game: Self.game(id))
+            case .recording(let id):
+                SaveRecordingSheet(game: Self.game(id))
             case .setup(let id):
                 RuntimeSetupSheet(game: Self.game(id)) { panel = .dependencies }
             case .rosetta(let id):
@@ -285,6 +287,7 @@ struct RootView: View {
         case "rosetta": gameSheet = .rosetta(selectedID)
         case "wishExport": gameSheet = .wishExport(selectedID)
         case "launchDetails": gameSheet = .launchDetails(selectedID)
+        case "recording": gameSheet = .recording(selectedID)
         default: break
         }
     }

@@ -128,7 +128,13 @@ import RuntimeManager
                     self.launchSettingsCache[id] = value; self.durableLaunchSettings[id] = value
                 }
                 if revisions["global"] == self.launchSettingsRevisions["global"] {
+                    #if DEBUG
+                    let previewed = self.previewRecordings ? self.globalLaunchSettings.debugMode : settings.1.debugMode
+                    #endif
                     self.globalLaunchSettings = settings.1; self.durableGlobalLaunchSettings = settings.1
+                    #if DEBUG
+                    self.globalLaunchSettings.debugMode = previewed
+                    #endif
                 }
             } catch { self.launchStartupError = launcherError(error); self.show(error) }
         }

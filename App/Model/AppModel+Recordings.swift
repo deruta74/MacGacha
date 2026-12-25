@@ -156,7 +156,7 @@ enum FreezeCaptureState: Equatable {
 
     func recordingArchiveName(for id: String) -> String {
         let name = recordingArchiveNames[id] ?? recordingListings.last { $0.game == id && $0.finished }?.name
-        return "MacGacha-\(name ?? id)"
+        return ["MacGacha", name ?? id].joined(separator: "-")
     }
 
     var isRecordingOperationInProgress: Bool { freezeCaptureTask != nil || isBuildingRecordingArchive }

@@ -51,7 +51,12 @@ struct SettingsView: View {
         // One size for every tab, so switching tabs doesn't resize the window under the pointer.
         .frame(width: 600, height: Self.height(640))
         .navigationTitle(Text(tab.title))
-        .onAppear { tab = savedTab }
+        .onAppear {
+            tab = savedTab
+            #if DEBUG
+            if let name = UserDefaults.standard.string(forKey: "MacGachaDebugSettingsTab").flatMap(Tab.init(rawValue:)) { tab = name }
+            #endif
+        }
         .onChange(of: tab) { _, value in savedTab = value }
         .task { await model.refreshNotificationAuthorization() }
         // Coming back from System Settings may have changed the permission.
@@ -314,6 +319,7 @@ private struct PrivacySettings: View {
             } footer: {
                 SettingsFooter("Logs of what the game and Wine print while you play. They stay on this Mac and help with bug reports. When off, MacGacha keeps only what it needs to put game files back.")
             }
+            DebugModeSettingsSection()
         }
     }
 }

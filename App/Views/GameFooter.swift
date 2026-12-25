@@ -10,7 +10,7 @@ import SwiftUI
 /// Sheets that act on one game, opened from its footer.
 enum GameSheet: Identifiable, Hashable {
     case profileName(String, AccountProfile)
-    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String)
+    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String), recording(String)
 
     var id: String {
         switch self {
@@ -22,6 +22,7 @@ enum GameSheet: Identifiable, Hashable {
         case .rosetta(let game): "rosetta-\(game)"
         case .wishExport(let game): "wish-export-\(game)"
         case .launchDetails(let game): "launch-details-\(game)"
+        case .recording(let game): "recording-\(game)"
         }
     }
 }
@@ -89,6 +90,7 @@ struct GameFooter: View {
                         }
                     }
                 }
+                RecordingCapsule(gameID: game.id, isIdle: installedVersion != nil) { gameSheet = .recording(game.id) }
                 let line = action == .progress && progressHovered ? state.progressDetail ?? statusLine : statusLine
                 if !line.isEmpty || launchLogAvailable {
                     FooterStatusNotice(title: line, isFailure: isLaunchFailure, showsLog: launchLogAvailable,
@@ -851,6 +853,13 @@ struct GameMenu: View {
                 }
                 if isInstalled {
                     Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
+                }
+                if model.canCaptureFreeze(game.id) {
+                    Button("Capture a Freeze", systemImage: "snowflake") { model.startFreezeCapture(game.id) }
+                }
+                if model.hasRecording(game.id) {
+                    Button("Show Recording", systemImage: "record.circle") { model.showRecording(for: game.id) }
+                    Button("Save Recording…", systemImage: "square.and.arrow.down") { gameSheet = .recording(game.id) }
                 }
             }
             // Less frequent actions stay one level down, so the menu itself stays short.

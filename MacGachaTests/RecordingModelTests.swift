@@ -115,7 +115,7 @@ import Testing
         #expect(model.freezeCaptureState(for: "genshin") == nil)
     }
 
-    @Test func archiveKeepsRelaunchAndQuitFromInterruptingSave() async throws {
+    @Test func archiveDefersRelaunchButNotQuit() async throws {
         let model = AppModel.preview(games: [:])
         let root = model.paths.root
         defer { try? FileManager.default.removeItem(at: root) }
@@ -141,7 +141,8 @@ import Testing
         delegate.replyToTermination = { _ in }
         #expect(model.isBusyForUpdates)
         #expect(model.languageRestartBlocker == .runtimeWork)
-        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        // The copy is temporary and already redacted, so quitting just abandons it.
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) != .terminateCancel)
         await release.signal()
         #expect(try await archive.value == output)
         #expect(FileManager.default.fileExists(atPath: output.path))
