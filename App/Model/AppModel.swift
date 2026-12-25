@@ -282,7 +282,11 @@ final class AppModel {
     @ObservationIgnored private var generations: [String: UUID] = [:]
     @ObservationIgnored private var working: [String: RowState] = [:]
     @ObservationIgnored private var errors: [String: String] = [:]
-    @ObservationIgnored var installed: [InstalledComponent] = []
+    @ObservationIgnored var installed: [InstalledComponent] = [] {
+        didSet {
+            if oldValue != installed { refreshLaunchOptionRuntimeVariables() }
+        }
+    }
     private(set) var installedBundles: [String: InstalledRuntimeBundle] = [:]
     private(set) var rosetta: RosettaStatus = .unknown
     private(set) var rosettaInstallInProgress = false
@@ -389,10 +393,12 @@ final class AppModel {
     var profileLabels: WineProfileLabels
     var profileChoiceGameID: String?
     var launchSettingsCache: [String: LaunchSettings] = [:]
+    @ObservationIgnored let launchOptionState = LaunchOptionsModelState()
     var globalLaunchSettings = GlobalLaunchSettings() {
         didSet {
             updateGameplayDeliveryPolicy()
             if oldValue.downloadWhilePlaying != globalLaunchSettings.downloadWhilePlaying { downloadWhilePlayingChanged() }
+            if oldValue.debugMode.enabled != globalLaunchSettings.debugMode.enabled { launchOptionsDebugModeChanged() }
         }
     }
     var wishHistoryExportingGame: String?

@@ -49,6 +49,8 @@ public struct ResolvedLaunch: Equatable, Sendable {
     public let displayFallback: Bool
     public let fpsInjector: ResolvedFpsInjector?
     let frameLimit: ResolvedFrameLimit
+    public let launchOptionChanges: [LaunchOptionChange]
+    let launchOptionSkips: [LaunchOptionSkip]
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.executable == rhs.executable && lhs.arguments == rhs.arguments && lhs.environment == rhs.environment
@@ -56,7 +58,8 @@ public struct ResolvedLaunch: Equatable, Sendable {
             && lhs.copyIfPresent.elementsEqual(rhs.copyIfPresent, by: { $0.source == $1.source && $0.toSystem32 == $1.toSystem32 })
             && lhs.blockedHosts == rhs.blockedHosts && lhs.preparation == rhs.preparation && lhs.requiredComponents == rhs.requiredComponents
             && lhs.componentCopies == rhs.componentCopies && lhs.displayFallback == rhs.displayFallback && lhs.fpsInjector == rhs.fpsInjector
-            && lhs.frameLimit == rhs.frameLimit
+            && lhs.frameLimit == rhs.frameLimit && lhs.launchOptionChanges == rhs.launchOptionChanges
+            && lhs.launchOptionSkips == rhs.launchOptionSkips
     }
 }
 
@@ -90,7 +93,8 @@ public enum LaunchResolver {
         runtimeBundleID: String? = nil, displays: [ConnectedDisplay] = [],
         gameModeRuntime: GameModeRuntime? = nil, gameModeEnabled: Bool = true,
         genshinFpsRiskAcknowledged: Bool = false,
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws -> ResolvedLaunch {
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        launchOptions: LaunchOptions? = nil, launchOptionRuntimeVariables: Set<String> = []) throws -> ResolvedLaunch {
         guard Recipes.recipe(for: recipe.game) != nil else { throw LauncherError.io("Unknown launch game: \(recipe.game)") }
         try settings.validate(for: recipe.game)
         let profile = try settings.requireProfile()
@@ -129,14 +133,9 @@ public enum LaunchResolver {
         if let display {
             arguments.append(contentsOf: ["-monitor", String(display.index + 1)])
         }
-        let frameLimit = ResolvedFrameLimit(limit: settings.frameLimit, refreshHz: display.flatMap { displays[$0.index].refreshHz })
+        var frameLimit = ResolvedFrameLimit(limit: settings.frameLimit, refreshHz: display.flatMap { displays[$0.index].refreshHz })
         if recipe.supportsDirectX12 && settings.directX12 && settings.backend == .d3dmetal {
             arguments.append("-use-d3d12")
-        }
-        if settings.compatibilityPatches, case .jadeite = recipe.wrapper, arguments.count > 2 {
-            // Jadeite reserves argv[2] for a launcher. "--" selects explorer.exe
-            // and forwards the remaining arguments to the game's command line.
-            arguments.insert("--", at: 2)
         }
 
         let basics: Set<String> = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"]
@@ -167,28 +166,25 @@ public enum LaunchResolver {
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { environment[key] = proxy }
-        // Set for patches off too: the D3DMetal runtime's script enables the fix when the variable is missing.
-        if recipe.timeoutFix { environment["WINE_ENABLE_TIMEOUT_FIX"] = settings.compatibilityPatches ? "1" : "0" }
-
         let definition = GameDefinition.find(recipe.game)
         let dxmt = settings.backend == .dxmt, starRail = definition?.family == .starrail
-        switch settings.backend {
-        case .d3dmetal:
-            environment["WINEESYNC"] = "1"
-            if definition?.family == .petitPlanet {
-                environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] = "1"
-            }
-            if let limit = frameLimit.backendLimit { environment["D3DM_MAX_FPS"] = String(limit) }
-        case .dxmt:
-            environment["WINEMSYNC"] = "1"
-            environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
-            var config: [String] = []
-            if let limit = frameLimit.backendLimit { config.append("d3d11.preferredMaxFrameRate=\(limit)") }
-            if starRail {
-                config.append(contentsOf: ["dxgi.customVendorId=10de", "dxgi.customDeviceId=2684"])
-                environment["DXMT_ENABLE_NVEXT"] = "1"
-            }
-            if !config.isEmpty { environment["DXMT_CONFIG"] = config.joined(separator: ";") }
+        let defaults = optionEnvironment(recipe: recipe, settings: settings, frameLimit: frameLimit)
+        let nvidia = dxmt && starRail
+        var launchOptionChanges: [LaunchOptionChange] = []
+        var launchOptionSkips: [LaunchOptionSkip] = []
+        if let launchOptions {
+            let result = LaunchOptionResolution(launchOptions, recipe: recipe, settings: settings,
+                runtimeVariables: launchOptionRuntimeVariables, defaults: defaults, frameLimit: frameLimit)
+            environment.merge(result.environment) { _, override in override }
+            arguments.append(contentsOf: result.arguments)
+            frameLimit = result.frameLimit
+            launchOptionChanges = result.changes
+            launchOptionSkips = result.skips
+        } else { environment.merge(defaults) { _, value in value } }
+        if settings.compatibilityPatches, case .jadeite = recipe.wrapper, arguments.count > 2 {
+            // Jadeite reserves argv[2] for a launcher. "--" selects explorer.exe
+            // and forwards the remaining arguments to the game's command line.
+            arguments.insert("--", at: 2)
         }
         let executable = helper?.wineBinary ?? wineBinary
         let fpsInjector: ResolvedFpsInjector?
@@ -203,7 +199,7 @@ public enum LaunchResolver {
             copyIfPresent: settings.compatibilityPatches ? recipe.copyIfPresent : [],
             blockedHosts: settings.compatibilityPatches ? recipe.blockedHosts : [],
             preparation: PreparationRequest(retina: settings.retina, steamShim: steamShim,
-                dxmtExtras: dxmt ? (["winemetal.dll"] + (starRail ? ["nvngx.dll"] : [])) : [], nvidiaKeys: dxmt && starRail,
+                dxmtExtras: dxmt ? (["winemetal.dll"] + (nvidia ? ["nvngx.dll"] : [])) : [], nvidiaKeys: nvidia,
                 crypt32Native: requiredComponents.contains(.crypt32Fix),
                 starRailFrameRate: offersStarRailUnlock(recipe.game) ? (settings.unlockFPS ? .unlock120 : .restore) : nil,
                 starRailRegion: starRail ? (definition?.region ?? .global) : .global,
@@ -215,7 +211,53 @@ public enum LaunchResolver {
                         albumDataDirectory: $0.family == .petitPlanet ? "PetitPlanet_Data/Persistent/PhData" : nil)
                 }),
             requiredComponents: requiredComponents, componentCopies: componentCopies, displayFallback: display?.isFallback ?? false,
-            fpsInjector: fpsInjector, frameLimit: frameLimit)
+            fpsInjector: fpsInjector, frameLimit: frameLimit, launchOptionChanges: launchOptionChanges, launchOptionSkips: launchOptionSkips)
+    }
+
+    /// UI preview shares the final command's line-by-line validation.
+    public static func launchOptionProblems(_ options: LaunchOptions, recipe: LaunchRecipe, settings: LaunchSettings,
+        displays: [ConnectedDisplay] = [], runtimeVariables: Set<String> = []) -> (arguments: LaunchOptionProblem?, variables: LaunchOptionProblem?) {
+        let result = previewOptions(options, recipe: recipe, settings: settings, displays: displays, runtimeVariables: runtimeVariables)
+        return (result.argumentProblem, result.variableProblem)
+    }
+
+    public static func launchOptionChanges(_ options: LaunchOptions, recipe: LaunchRecipe, settings: LaunchSettings,
+        displays: [ConnectedDisplay] = [], runtimeVariables: Set<String> = []) -> [LaunchOptionChange] {
+        previewOptions(options, recipe: recipe, settings: settings, displays: displays, runtimeVariables: runtimeVariables).changes
+    }
+
+    private static func previewOptions(_ options: LaunchOptions, recipe: LaunchRecipe, settings: LaunchSettings,
+        displays: [ConnectedDisplay], runtimeVariables: Set<String>) -> LaunchOptionResolution {
+        let display = ConnectedDisplay.selection(in: displays, for: settings.display)
+        let frameLimit = ResolvedFrameLimit(limit: settings.frameLimit, refreshHz: display.flatMap { displays[$0.index].refreshHz })
+        return LaunchOptionResolution(options, recipe: recipe, settings: settings, runtimeVariables: runtimeVariables,
+            defaults: optionEnvironment(recipe: recipe, settings: settings, frameLimit: frameLimit), frameLimit: frameLimit)
+    }
+
+    private static func optionEnvironment(recipe: LaunchRecipe, settings: LaunchSettings, frameLimit: ResolvedFrameLimit) -> [String: String] {
+        var environment: [String: String] = [:]
+        if recipe.timeoutFix { environment["WINE_ENABLE_TIMEOUT_FIX"] = settings.compatibilityPatches ? "1" : "0" }
+
+        let family = GameDefinition.find(recipe.game)?.family
+        switch settings.backend {
+        case .d3dmetal:
+            environment["WINEESYNC"] = "1"
+            if family == .petitPlanet {
+                environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] = "1"
+            }
+            if let limit = frameLimit.backendLimit { environment["D3DM_MAX_FPS"] = String(limit) }
+        case .dxmt:
+            environment["WINEMSYNC"] = "1"
+            environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
+            var config: [String] = []
+            if let limit = frameLimit.backendLimit { config.append("d3d11.preferredMaxFrameRate=\(limit)") }
+            if family == .starrail {
+                config.append(contentsOf: ["dxgi.customVendorId=10de", "dxgi.customDeviceId=2684"])
+                environment["DXMT_ENABLE_NVEXT"] = "1"
+            }
+            if !config.isEmpty { environment["DXMT_CONFIG"] = config.joined(separator: ";") }
+        }
+        return environment
     }
 
     private static func requiredRoot(_ kind: ComponentKind, in roots: [ComponentKind: URL]) throws -> URL {

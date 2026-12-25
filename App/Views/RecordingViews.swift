@@ -33,7 +33,8 @@ struct RecordingCapsule: View {
         } else if isIdle, model.debugMode.enabled {
             capsule {
                 Image(systemName: "ladybug").accessibilityHidden(true)
-                Text("Debug mode is on")
+                // Changed options can explain a difference in how the game runs, so they are named first.
+                if model.hasChangedLaunchOptions(gameID) { Text("Changed launch options") } else { Text("Debug mode is on") }
                 if let recording = model.savableRecording(for: gameID) { link("Save Recording…") { saveRecording(recording) } }
             }
         }

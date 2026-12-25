@@ -61,6 +61,8 @@ public struct LaunchSession: Codable, Equatable, Sendable {
     public var sessionLogURL: URL?
     /// Local recording folder name. Recovery still uses the ordinary session log.
     public var recording: String?
+    /// An experimental launch cannot qualify as a baseline even if recording failed.
+    public var launchOptionsApplied: Bool?
     public let gameExecutable: SafeRelativePath?
     public let createdAt: Date
 

@@ -290,7 +290,8 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    func captureLaunch(_ prefix: URL, paths: AppPaths, details: RecordingLaunchDetails?) {
+    func captureLaunch(_ prefix: URL, paths: AppPaths, details: RecordingLaunchDetails?, changes: [LaunchOptionChange] = [],
+        skips: [LaunchOptionSkip] = []) {
         writer.async { [self] in
             do {
                 var value: RecordingPrefix?
@@ -305,6 +306,8 @@ package final class LaunchRecorder: Sendable {
                     guard $0.endedAt == nil else { return }
                     $0.prefix = value
                     $0.launch = details
+                    $0.launchOptionChanges = changes.isEmpty ? nil : changes
+                    $0.launchOptionSkips = skips.isEmpty ? nil : skips
                     try RecordingStore.write($0, fs: fs)
                 }
             } catch { /* Missing metadata is reported by the collector. */ }

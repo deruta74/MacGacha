@@ -22,6 +22,7 @@ public actor LaunchManager {
     package typealias ProxyFactory = @Sendable ([String], @escaping @Sendable (String) -> Void) async throws -> any LaunchSessionProxy
     private let recipeOverrides: [String: LaunchRecipe]
     private let paths: AppPaths
+    private let launchOptionsStore: LaunchOptionsStore
     private let recordingEvents: RecordingEventSource
     private let recordingCollectors: RecordingCollectors?
     private let freezeRunner: any ProcessRunner
@@ -127,6 +128,7 @@ public actor LaunchManager {
         operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         environment: LaunchEnvironment? = nil) {
         self.environment = environment
+        self.launchOptionsStore = LaunchOptionsStore(paths: paths)
         self.recordingCollectors = RecordingCollectors(paths: paths,
             runner: SystemProcessRunner(stdoutLimit: RecordingCollectors.systemLimit, stderrLimit: 16 << 10),
             crashRoot: RecordingExport.systemCrashRoot)
@@ -171,8 +173,9 @@ public actor LaunchManager {
         environment: LaunchEnvironment? = nil, recordingDisk: any DiskSpaceProbe = SystemDiskSpaceProbe(),
         freezeRunner: (any ProcessRunner)? = nil, collectorRunner: (any ProcessRunner)? = nil,
         crashReportDirectory: URL? = nil, recordingEvents: @escaping RecordingEventSource = { _ in },
-        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }) {
+        didPrepareRecording: @escaping @Sendable (LaunchRecorder?) -> Void = { _ in }, launchOptionsStore: LaunchOptionsStore? = nil) {
         self.environment = environment
+        self.launchOptionsStore = launchOptionsStore ?? LaunchOptionsStore(paths: paths)
         self.recordingCollectors = collectorRunner.map {
             RecordingCollectors(paths: paths, runner: $0, crashRoot: crashReportDirectory)
         }
@@ -375,6 +378,20 @@ public actor LaunchManager {
         context.session.reachedReady = true
         context.continuation?.yield(.ready)
         note(context, "game window ready")
+    }
+
+    private func readLaunchOptions(game: String, graphicsRoot: URL?) async -> (LaunchOptions?, Set<String>) {
+        let store = launchOptionsStore
+        do {
+            return try await BlockingIO.run {
+                let options = try store.load(game)
+                guard !options.isDefault else { return (nil, []) }
+                return (options, graphicsRoot.map { LaunchOptions.runtimeVariables(at: $0) } ?? [])
+            }
+        } catch {
+            event("Launch options ignored", game: game, level: .warning)
+            return (nil, [])
+        }
     }
 
     private func start(game: GameDefinition, installRoot: URL, gameBuild: String, gameBuildID: String?, previous baseline: SuccessfulLaunch?, profile requestedProfile: LaunchProfileChoice, events: AsyncStream<LaunchEvent>.Continuation) async {
@@ -608,10 +625,14 @@ public actor LaunchManager {
             }
             context.proxy = try await proxyFactory(preview.blockedHosts, logger)
             context.session.proxyPort = context.proxy?.port
+            let (options, runtimeVariables) = if globalSettings.debugMode.enabled, previous == nil {
+                await readLaunchOptions(game: game.id, graphicsRoot: settings.backend == .d3dmetal ? validated.componentRoots[.d3dmetal] : nil)
+            } else { (nil as LaunchOptions?, Set<String>()) }
             let displays = displayProbe.connectedDisplays()
             let originalLaunch = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
-                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion)
+                genshinFpsRiskAcknowledged: globalSettings.genshinFpsRiskAcknowledged, operatingSystemVersion: operatingSystemVersion,
+                launchOptions: options, launchOptionRuntimeVariables: runtimeVariables)
             let recorder: LaunchRecorder?
             do {
                 let admission = recordingAttempt?.admitForSpawn()
@@ -620,8 +641,14 @@ public actor LaunchManager {
             }
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
+            context.session.launchOptionsApplied = originalLaunch.launchOptionChanges.isEmpty ? nil : true
             let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
-            recorder?.captureLaunch(prefix, paths: paths, details: recordingDetails)
+            let skips = originalLaunch.launchOptionSkips
+            if !skips.isEmpty {
+                eventLog.post(.warning, "launch", "Launch option lines skipped", metadata: ["count": String(skips.count)])
+            }
+            recorder?.captureLaunch(prefix, paths: paths, details: recordingDetails,
+                changes: originalLaunch.launchOptionChanges, skips: skips)
             let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.

@@ -3,7 +3,10 @@
 import LauncherCore
 
 /// The consented graphics payload. Wine and all other libraries come from the Wine component.
-enum D3DMetalGraphics {
+package enum D3DMetalGraphics {
+    package static let launchOptionsPath = try! SafeRelativePath("share/macgacha/launch-options.json")
+    package static let launchOptionsLimit = 4 << 10
+
     static func paths(for component: RuntimeComponent) -> [SafeRelativePath] { (
         // bin/wine requires its marker. Patched downloads write a fresh one after the local patch,
         // while earlier components ship the marker their own wrapper checks.
