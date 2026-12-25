@@ -10,7 +10,7 @@ import SwiftUI
 /// Sheets that act on one game, opened from its footer.
 enum GameSheet: Identifiable, Hashable {
     case profileName(String, AccountProfile)
-    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String)
+    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String), recording(RecordingItem)
 
     var id: String {
         switch self {
@@ -22,6 +22,7 @@ enum GameSheet: Identifiable, Hashable {
         case .rosetta(let game): "rosetta-\(game)"
         case .wishExport(let game): "wish-export-\(game)"
         case .launchDetails(let game): "launch-details-\(game)"
+        case .recording(let item): "recording-\(item.name)"
         }
     }
 }
@@ -89,6 +90,7 @@ struct GameFooter: View {
                         }
                     }
                 }
+                RecordingCapsule(gameID: game.id, isIdle: installedVersion != nil) { gameSheet = .recording($0) }
                 let line = action == .progress && progressHovered ? state.progressDetail ?? statusLine : statusLine
                 if !line.isEmpty || launchLogAvailable {
                     FooterStatusNotice(title: line, isFailure: isLaunchFailure, showsLog: launchLogAvailable,
@@ -851,6 +853,15 @@ struct GameMenu: View {
                 }
                 if isInstalled {
                     Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
+                }
+                if model.canCaptureFreeze(game.id) {
+                    Button("Capture a Freeze", systemImage: "snowflake") { model.startFreezeCapture(game.id) }
+                }
+                if model.canShowRecording(game.id) {
+                    Button("Show Recording", systemImage: "record.circle") { model.showRecording(for: game.id) }
+                }
+                if let recording = model.savableRecording(for: game.id) {
+                    Button("Save Recording…", systemImage: "square.and.arrow.down") { gameSheet = .recording(recording) }
                 }
             }
             // Less frequent actions stay one level down, so the menu itself stays short.

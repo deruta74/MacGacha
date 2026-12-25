@@ -6,6 +6,10 @@ import LauncherCore
 public struct FreezeCaptureResult: Sendable {
     public let processes: Int
     public let directory: URL
+
+    public init(processes: Int, directory: URL) {
+        self.processes = processes; self.directory = directory
+    }
 }
 
 struct FreezeCapture: Sendable {

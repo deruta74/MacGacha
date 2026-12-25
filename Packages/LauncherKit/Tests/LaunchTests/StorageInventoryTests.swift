@@ -20,6 +20,80 @@ struct StorageInventoryTests {
         #expect(snapshot.candidates.isEmpty)
     }
 
+    @Test func showsAndRemovesOnlyUnclaimedFinishedRecordings() async throws {
+        let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let fs = try ContainedFileSystem(root: paths.root), store = RecordingStore(paths: paths)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let inventory = StorageInventory(paths: paths), context = StorageContext(region: .global)
+        let candidate: StorageCleanupCandidate
+        let url: URL
+        var manifest = RecordingManifest(game: "genshin", startedAt: start, bootSessionUUID: UUID().uuidString,
+            uptimeOffset: 0, profile: "graphics", topics: [], reducedForSpace: false)
+        do {
+            let (finished, lock, directory) = try store.create(game: "genshin", at: start, timeZone: .gmt)
+            url = directory
+            try RecordingStore.write(manifest, fs: finished)
+            try finished.writeLaunchAtomically(Data(repeating: 1, count: 8192), to: RecordingStore.wine)
+            #expect(try await inventory.refresh(context).candidates.isEmpty)
+            manifest.endedAt = start.addingTimeInterval(60)
+            manifest.stopReason = "ended"
+            try RecordingStore.write(manifest, fs: finished)
+            #expect(try await inventory.refresh(context).candidates.isEmpty)
+            withExtendedLifetime(lock) {}
+        }
+        let snapshot = try await inventory.refresh(context)
+        candidate = try #require(snapshot.candidates.first)
+        #expect(snapshot.candidates.count == 1)
+        #expect(candidate.kind == .recording && candidate.gameID == "genshin" && candidate.recordedAt == start)
+        #expect(candidate.bytes >= 8192)
+        #expect(snapshot.logs.bytes == (try fs.allocatedBytes(at: SafeRelativePath("Logs"), excluding: [RecordingStore.root])))
+        do {
+            let claim = try #require(try store.claim(url.lastPathComponent))
+            #expect(try await inventory.refresh(context).candidates.isEmpty)
+            await #expect(throws: (any Error).self) { try await inventory.cleanUp(candidate, context: context) }
+            try claim.0.removePinnedRoot(onlyIfEmpty: false)
+            withExtendedLifetime(claim.1) {}
+        }
+        // A stale candidate cannot delete a replacement at the same name.
+        do {
+            let (replacement, replacementLock, _) = try store.create(game: "genshin", at: start, timeZone: .gmt)
+            try RecordingStore.write(manifest, fs: replacement)
+            withExtendedLifetime(replacementLock) {}
+        }
+        await #expect(throws: (any Error).self) { try await inventory.cleanUp(candidate, context: context) }
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func recordingCleanupRechecksTheJournalUnderTheFolderClaim() async throws {
+        let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let store = RecordingStore(paths: paths), now = Date(timeIntervalSince1970: 1_800_000_000)
+        let url: URL
+        do {
+            let (folder, lock, directory) = try store.create(game: "genshin", at: now, timeZone: .gmt)
+            try RecordingStore.write(.init(game: "genshin", startedAt: now, bootSessionUUID: UUID().uuidString,
+                uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false, endedAt: now, stopReason: "ended"), fs: folder)
+            url = directory
+            withExtendedLifetime(lock) {}
+        }
+        let inventory = StorageInventory(paths: paths), context = StorageContext(region: .global)
+        let candidate = try #require(try await inventory.refresh(context).candidates.first)
+        let fs = try ContainedFileSystem(root: paths.root)
+        let journal = try SafeRelativePath("Games/genshin/launch-session.json")
+        let session = LaunchSession(sessionID: UUID(), game: "genshin", installRoot: paths.games,
+            installIdentity: .init(volumeUUID: nil, device: 1, inode: 1), prefix: paths.prefixes,
+            bundleID: "test", runtimeDigest: try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)),
+            wineBinary: paths.runtimes.appendingPathComponent("wine"), wineserver: paths.runtimes.appendingPathComponent("wineserver"),
+            componentIDs: [], recipeVersion: 1, settings: .defaults(for: "genshin"), recording: url.lastPathComponent)
+        try LaunchJournal(paths: paths).write(session)
+        #expect(try await inventory.refresh(context).candidates.isEmpty)
+        await #expect(throws: (any Error).self) { try await inventory.cleanUp(candidate, context: context) }
+        try fs.removeFile(at: journal)
+        try await inventory.cleanUp(candidate, context: context)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func yaaglCleanupIsContainedAndRevalidated() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

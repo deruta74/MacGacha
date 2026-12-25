@@ -89,11 +89,7 @@ package struct RecordingStore: Sendable {
 
     func create(game: String, at date: Date, timeZone: TimeZone) throws -> (ContainedFileSystem, InstallLock, URL) {
         _ = try SafeIdentifier(game)
-        let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
-        try fs.createRootDurably()
-        let app = try fs.pinRoot()
-        let logs = try app.pinOrCreateChildDirectory(at: SafeRelativePath("Logs")).directory
-        let recordings = try logs.pinOrCreateChildDirectory(at: SafeRelativePath("Recordings")).directory
+        let recordings = try createRoot()
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = timeZone
@@ -109,6 +105,14 @@ package struct RecordingStore: Sendable {
             }
         }
         throw LauncherError.io("Cannot allocate recording directory")
+    }
+
+    func createRoot() throws -> ContainedFileSystem {
+        let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
+        try fs.createRootDurably()
+        let app = try fs.pinRoot()
+        let logs = try app.pinOrCreateChildDirectory(at: SafeRelativePath("Logs")).directory
+        return try logs.pinOrCreateChildDirectory(at: SafeRelativePath("Recordings")).directory
     }
 
     package func list() throws -> [Entry] {
@@ -362,6 +366,19 @@ package struct RecordingStore: Sendable {
         return (folder, manifest)
     }
 
+    /// A missing or ineligible recording returns nil. Preserve the busy error
+    /// from the folder lock so an explicit export can wait for maintenance.
+    func claimFinished(_ name: String, game: String, startedAt: Date?)
+        throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
+        guard let (folder, previous) = try openFinished(name), previous.game == game,
+            startedAt == nil || startedAt == previous.startedAt else { return nil }
+        let lock = try InstallLock(fs: folder, path: Self.lock)
+        let current = try Self.read(folder)
+        guard current.game == game, current.startedAt == previous.startedAt, current.endedAt != nil,
+            try folder.itemType(at: Self.wineMerge, allowingLeafSymlink: true) == nil else { return nil }
+        return (folder, lock, current)
+    }
+
     func claim(_ name: String) throws -> (ContainedFileSystem, InstallLock, RecordingManifest)? {
         guard let root = try openRoot() else { return nil }
         return try claim(name, in: root)
@@ -420,7 +437,11 @@ package struct RecordingStore: Sendable {
     /// Recheck after acquiring the recording lock. A launcher may have published
     /// the journal and then quit since the maintenance scan began.
     private func journalAllowsMaintenance(_ entry: Entry) -> Bool {
-        do { return try LaunchJournal(paths: paths).read(game: entry.manifest.game)?.recording != entry.name }
+        journalAllowsMaintenance(entry.name, game: entry.manifest.game)
+    }
+
+    func journalAllowsMaintenance(_ name: String, game: String) -> Bool {
+        do { return try LaunchJournal(paths: paths).read(game: game)?.recording != name }
         catch { return false }
     }
 

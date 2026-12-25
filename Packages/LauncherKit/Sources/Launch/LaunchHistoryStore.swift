@@ -89,6 +89,7 @@ public struct LaunchHistoryStore: Sendable {
                 case .other(let recent):
                     try recent.configuration.validate(game: game)
                     guard recent.sessionID != state.games[game]?.sessionID,
+                        recent.recording.map({ RecordingStore.game(for: $0) == game }) ?? true,
                         recent.endedAt?.timeIntervalSinceReferenceDate.isFinite ?? (recent.freezeStage != nil) else { return nil }
                 }
             }
@@ -122,7 +123,7 @@ public struct LaunchHistoryStore: Sendable {
                 state.setLast(.promoted(sessionID: id, replacing: state.games[game]), for: game)
                 state.games[game] = SuccessfulLaunch(sessionID: id, endedAt: endedAt, configuration: configuration)
             } else {
-                let recent = RecentLaunch(sessionID: id, configuration: configuration, endedAt: endedAt, freezeStage: stage)
+                let recent = RecentLaunch(sessionID: id, configuration: configuration, endedAt: endedAt, freezeStage: stage, recording: session.recording)
                 state.setLast(.other(recent), for: game)
             }
             return true
@@ -137,7 +138,7 @@ public struct LaunchHistoryStore: Sendable {
 
     /// Only the manager may supply a live configuration, under its session lock.
     /// A race with verified end is safe in either order under the history lock.
-    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage, live: LaunchConfiguration? = nil) throws {
+    func markFreeze(game: String, sessionID: UUID, stage: FreezeStage, live: LaunchConfiguration? = nil, recording: String? = nil) throws {
         try live?.validate(game: game)
         try update { state in
             var recent: RecentLaunch
@@ -145,7 +146,7 @@ public struct LaunchHistoryStore: Sendable {
                 recent = last
                 if case .promoted(_, let previous) = state.latest?[game] { state.games[game] = previous }
             } else if let live {
-                recent = RecentLaunch(sessionID: sessionID, configuration: live, endedAt: nil)
+                recent = RecentLaunch(sessionID: sessionID, configuration: live, endedAt: nil, recording: recording)
             } else {
                 throw LauncherError.busy("Launch session changed")
             }

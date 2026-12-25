@@ -36,12 +36,14 @@ public struct RecentLaunch: Codable, Equatable, Sendable {
     public let configuration: LaunchConfiguration
     public let endedAt: Date?
     public internal(set) var freezeStage: FreezeStage?
+    public let recording: String?
 
-    public init(sessionID: UUID, configuration: LaunchConfiguration, endedAt: Date?, freezeStage: FreezeStage? = nil) {
+    public init(sessionID: UUID, configuration: LaunchConfiguration, endedAt: Date?, freezeStage: FreezeStage? = nil, recording: String? = nil) {
         self.sessionID = sessionID
         self.configuration = configuration
         self.endedAt = endedAt
         self.freezeStage = freezeStage
+        self.recording = recording
     }
 }
 

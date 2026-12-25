@@ -7,6 +7,39 @@ import Foundation
 import LauncherCore
 import Synchronization
 
+/// Current launch-owned recording work and the most recent completion per edition.
+public struct LaunchRecordingUpdate: Equatable, Sendable {
+    public struct Completion: Equatable, Sendable {
+        public let attemptID: UUID
+        public let name: String
+
+        public init(attemptID: UUID, name: String) {
+            self.attemptID = attemptID; self.name = name
+        }
+    }
+
+    public let pending: Set<String>
+    public let completed: [String: Completion]
+    public let revision: UInt64
+
+    public init(pending: Set<String> = [], completed: [String: Completion] = [:], revision: UInt64 = 0) {
+        self.pending = pending; self.completed = completed; self.revision = revision
+    }
+}
+
+/// A live snapshot of the recorder bound to the observed launch.
+public struct LaunchRecordingActivity: Equatable, Sendable {
+    public let name: String
+    public let profile: DebugModeSettings.Profile
+    public let reduced: Bool
+    public let canCaptureFreeze: Bool
+
+    public init(name: String, profile: DebugModeSettings.Profile, reduced: Bool, canCaptureFreeze: Bool) {
+        self.name = name; self.profile = profile; self.reduced = reduced
+        self.canCaptureFreeze = canCaptureFreeze
+    }
+}
+
 package final class LaunchRecorder: Sendable {
     package struct Limits: Sendable {
         var headBytes = 64 << 20
@@ -102,6 +135,8 @@ package final class LaunchRecorder: Sendable {
     private let socket: LogOutputSocket?
     private let fs: ContainedFileSystem
     private let manifest: Mutex<RecordingManifest>
+    private let profile: DebugModeSettings.Profile
+    private let reducedForSpace: Bool
     private let wine: RecordingLog?
     private let hud: ContainedFileSystem.OwnedRegularFile?
     private let timeline: ContainedFileSystem.OwnedRegularFile
@@ -113,7 +148,12 @@ package final class LaunchRecorder: Sendable {
 
     package let directory: URL
     package var name: String { directory.lastPathComponent }
-    var isCapturing: Bool { pending.withLock { $0.reason == nil } }
+    var isCapturing: Bool { pending.withLock { $0.reason == nil && $0.failureReason == nil } }
+    var activity: LaunchRecordingActivity? {
+        guard isCapturing else { return nil }
+        return LaunchRecordingActivity(name: name, profile: profile, reduced: reducedForSpace,
+            canCaptureFreeze: canCaptureFreeze)
+    }
     func pinForSession() -> InstallLock? {
         guard isCapturing else { return nil }
         return owner.withLock { $0 }
@@ -192,6 +232,8 @@ package final class LaunchRecorder: Sendable {
         self.directory = directory
         owner = Mutex(lock)
         self.manifest = Mutex(manifest)
+        profile = DebugModeSettings.Profile(rawValue: manifest.profile) ?? .standard
+        reducedForSpace = manifest.reducedForSpace
         self.plan = plan
         childWriter = Mutex(ChildWriterState(limiter: plan?.limitsRepeatedWineLines == true ? WineLogLimiter() : nil))
         timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true, timeZone: timeZone)

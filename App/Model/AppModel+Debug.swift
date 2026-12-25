@@ -11,6 +11,8 @@ extension AppModel {
     static func debugPreview(defaults: UserDefaults) -> AppModel? {
         let region = initialRegion(defaults: defaults, locale: .current)
         let name = defaults.string(forKey: "MacGachaDebugGameState")
+        let recording = defaults.string(forKey: "MacGachaDebugRecording")
+        let storagePreview = defaults.bool(forKey: "MacGachaDebugStorage")
         let notice = defaults.bool(forKey: "MacGachaDebugRecoveryNotice")
         let games = LauncherGame.games(in: region)
         let model: AppModel?
@@ -89,7 +91,12 @@ extension AppModel {
             Task { await preview.loadDebugDependencies(installing: name == "dependenciesInstalling", autoUpdate: scenario) }
             model = preview
         } else {
-            model = debugLaunchPreview(state: name, recoveryNotice: notice, region: region,
+            let recordingState = switch recording {
+            case "capturing", "captured": "playing"
+            case "finished": "ready"
+            default: storagePreview ? "ready" : nil
+            }
+            model = debugLaunchPreview(state: name ?? recordingState, recoveryNotice: notice, region: region,
                 hostsNote: defaults.bool(forKey: "MacGachaDebugHostsNote"))
         }
         if notice, let recovery = debugRecoveryNotice(in: region) { model?.recoveryNotices = [recovery] }
@@ -130,15 +137,34 @@ extension AppModel {
             model.updatePlay?.phase = .ready(build)
             model.applyLocalGameRecord(record, id: game.id, status: .installed(tag: build.tag))
         }
-        if defaults.bool(forKey: "MacGachaDebugStorage"), let model {
-            // Inert sample sizes for screenshots of the Storage panel; cleanup candidates come only from a real inventory.
+        if storagePreview, let model {
+            // These candidates have no filesystem targets.
             let gb: Int64 = 1_000_000_000
             model.storage = StorageSnapshot(editions: [
                 EditionStorage(id: "genshin", game: .available(98 * gb), prefixes: .available(gb * 12 / 10), preDownload: .available(84 * gb / 10)),
                 EditionStorage(id: "starrail", game: .available(71 * gb), prefixes: .available(gb * 9 / 10), preDownload: .available(0)),
                 EditionStorage(id: "zzz", game: .unavailable, prefixes: .available(gb * 11 / 10), preDownload: .available(0)),
             ], runtimes: .available(46 * gb / 10), logs: .available(120_000_000), artCache: .available(310_000_000),
-                eventsCache: .available(2_000_000), candidates: [])
+                eventsCache: .available(2_000_000), candidates: [
+                    .previewRecording(game: "genshin", recordedAt: Date(timeIntervalSince1970: 1_798_054_714), bytes: 248_000_000),
+                    .previewRecording(game: "zzz", recordedAt: Date(timeIntervalSince1970: 1_798_058_314), bytes: 164_000_000)
+                ])
+        }
+        if let model, storagePreview || recording != nil {
+            model.previewRecordings = true
+            model.recordingsStatus = RecordingsOverview(count: 3, bytes: 412_000_000)
+            if let recording, let game = model.launchSlotOwner ?? games.first?.id {
+                let profile = DebugModeSettings.Profile(rawValue: recording) ?? .standard
+                model.globalLaunchSettings.debugMode = DebugModeSettings(enabled: true, profile: profile)
+                if recording == "finished" {
+                    model.previewFinishedRecordingGame = game
+                } else if model.launchSlotOwner == game, model.launchStates[game] == .running {
+                    model.recordingActivities[game] = LaunchRecordingActivity(name: "\(game)-20261223-175834",
+                        profile: profile, reduced: false, canCaptureFreeze: recording != "capturing")
+                    if recording == "capturing" { model.freezeCaptureStates[game] = .capturing }
+                    if recording == "captured" { model.freezeCaptureStates[game] = .captured(processes: 3) }
+                }
+            }
         }
         if defaults.bool(forKey: "MacGachaDebugPlayTime") {
             // Inert sample totals for screenshots: 42 h in all, last session 1 h 20 min a day ago.

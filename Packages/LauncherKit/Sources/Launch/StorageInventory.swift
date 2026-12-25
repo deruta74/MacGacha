@@ -24,7 +24,7 @@ public struct EditionStorage: Equatable, Sendable, Identifiable {
 
 public struct StorageCleanupCandidate: Equatable, Sendable, Identifiable {
     public enum Kind: Equatable, Sendable {
-        case foreignPreDownload, orphanedPrefix, runtimeVersion, oldSessionLog, inactiveRegionCache
+        case foreignPreDownload, orphanedPrefix, runtimeVersion, oldSessionLog, inactiveRegionCache, recording
     }
     public let id: UUID
     public let kind: Kind
@@ -33,11 +33,19 @@ public struct StorageCleanupCandidate: Equatable, Sendable, Identifiable {
     public let runtimeID: String?
     public let prefixIdentity: String?
     public let region: Region?
+    public let recordedAt: Date?
     // Only a fresh inventory can mint a deletion target. No public path API.
     let targets: [SafeRelativePath]
     let stamps: [ContainedFileSystem.ClaimStamp]
     let cache: Bool
     let installation: GameRecord?
+
+    #if DEBUG
+    public static func previewRecording(game: String, recordedAt: Date, bytes: Int64) -> Self {
+        .init(id: UUID(), kind: .recording, bytes: bytes, gameID: game, runtimeID: nil, prefixIdentity: nil,
+            region: nil, recordedAt: recordedAt, targets: [], stamps: [], cache: false, installation: nil)
+    }
+    #endif
 }
 
 public struct StorageSnapshot: Equatable, Sendable {
@@ -227,6 +235,22 @@ public struct StorageInventory: StorageServicing {
                 let item = try candidate(.inactiveRegionCache, targets: targets, bytes: bytes,
                     fs: cacheFS, region: inactive, cache: true) { candidates.append(item) }
         }
+        if item == nil || item?.kind == .recording {
+            let store = RecordingStore(paths: paths)
+            for entry in (try? store.list()) ?? [] where entry.manifest.endedAt != nil {
+                try Task.checkCancellation()
+                let target = try SafeRelativePath("\(RecordingStore.root)/\(entry.name)")
+                guard item == nil || item?.targets == [target],
+                    store.journalAllowsMaintenance(entry.name, game: entry.manifest.game),
+                    let (folder, lock, manifest) = try? store.claim(entry.name),
+                    manifest.startedAt == entry.manifest.startedAt, manifest.endedAt != nil,
+                    try folder.itemType(at: RecordingStore.wineMerge, allowingLeafSymlink: true) == nil,
+                    let bytes = try sum(fs, [target]),
+                    let candidate = try candidate(.recording, targets: [target], bytes: bytes, fs: fs,
+                        game: entry.manifest.game, recordedAt: entry.manifest.startedAt) else { continue }
+                withExtendedLifetime(lock) { candidates.append(candidate) }
+            }
+        }
         try Task.checkCancellation()
         // Game locations are user-selected. Even a cache-named directory must
         // be retained if it overlaps a saved installation. Unknown records fail
@@ -253,7 +277,8 @@ public struct StorageInventory: StorageServicing {
                 artCache: .unavailable, eventsCache: .unavailable, candidates: candidates)
         }
         return .init(editions: editions, runtimes: try measure(fs, at: SafeRelativePath("Runtimes")),
-            logs: try measure(fs, at: SafeRelativePath("Logs")), artCache: art, eventsCache: events, candidates: candidates)
+            logs: try measure(fs, at: SafeRelativePath("Logs"), excluding: [RecordingStore.root]),
+            artCache: art, eventsCache: events, candidates: candidates)
     }
 
     public func cleanUp(_ item: StorageCleanupCandidate, context: StorageContext) async throws {
@@ -267,16 +292,16 @@ public struct StorageInventory: StorageServicing {
             defer { withExtendedLifetime(session) {} }
             let lease = try await GameRecordStore(directory: paths.games).acquireOperationLease()
             defer { withExtendedLifetime(lease) {} }
-            try LaunchMutationBarrier.requireNoJournals(paths: paths)
+            if item.kind != .recording { try LaunchMutationBarrier.requireNoJournals(paths: paths) }
             // A fresh scan rechecks records, selection, newest-log retention and region.
             let current = try scan(context, validating: item, heldGame: item.gameID)
             guard current.candidates.contains(where: {
                 $0.kind == item.kind && $0.gameID == item.gameID && $0.installation == item.installation &&
-                    $0.targets == item.targets && $0.stamps == item.stamps
+                    $0.targets == item.targets && $0.stamps == item.stamps && $0.recordedAt == item.recordedAt
             }) else {
                 throw LauncherError.busy("Storage cleanup candidate changed")
             }
-            if item.kind != .foreignPreDownload { try verify(item, fs: fs) }
+            if item.kind != .foreignPreDownload, item.kind != .recording { try verify(item, fs: fs) }
             switch item.kind {
             case .foreignPreDownload:
                 guard let record = item.installation else { throw LauncherError.busy("Storage target changed") }
@@ -303,6 +328,20 @@ public struct StorageInventory: StorageServicing {
                     throw LauncherError.busy("Session logs changed")
                 }
                 try SessionLog.removeOldStorageLog(fs: logFS, game: game, path: SafeRelativePath(item.targets[0].components.last!))
+            case .recording:
+                let store = RecordingStore(paths: paths)
+                guard let name = item.targets.first?.components.last,
+                    let (folder, lock, manifest) = try store.claim(name) else {
+                    throw LauncherError.busy("Storage target changed")
+                }
+                defer { withExtendedLifetime(lock) {} }
+                guard manifest.game == item.gameID, manifest.startedAt == item.recordedAt,
+                    manifest.endedAt != nil, try folder.itemType(at: RecordingStore.wineMerge, allowingLeafSymlink: true) == nil,
+                    store.journalAllowsMaintenance(name, game: manifest.game) else {
+                    throw LauncherError.busy("Storage target changed")
+                }
+                try verify(item, fs: fs)
+                try folder.removePinnedRoot(onlyIfEmpty: false)
             case .inactiveRegionCache:
                 guard item.region != context.region else { throw LauncherError.busy("Cache is active") }
                 for target in item.targets { try Task.checkCancellation(); try fs.removeItem(at: target) }
@@ -397,12 +436,12 @@ public struct StorageInventory: StorageServicing {
 
     private func candidate(_ kind: StorageCleanupCandidate.Kind, targets: [SafeRelativePath], bytes: Int64,
         fs: ContainedFileSystem, game: String? = nil, runtime: String? = nil, region: Region? = nil,
-        cache: Bool = false, installation: GameRecord? = nil) throws -> StorageCleanupCandidate? {
+        cache: Bool = false, installation: GameRecord? = nil, recordedAt: Date? = nil) throws -> StorageCleanupCandidate? {
         let stamps = try targets.compactMap { try fs.entryStamp(at: $0) }
         guard !targets.isEmpty, stamps.count == targets.count else { return nil }
         return .init(id: UUID(), kind: kind, bytes: bytes, gameID: game, runtimeID: runtime,
             prefixIdentity: kind == .orphanedPrefix ? targets.first?.components.last.map { String($0.dropFirst((game?.count ?? 0) + 1)) } : nil,
-            region: region, targets: targets, stamps: stamps, cache: cache, installation: installation)
+            region: region, recordedAt: recordedAt, targets: targets, stamps: stamps, cache: cache, installation: installation)
     }
     private func verify(_ item: StorageCleanupCandidate, fs: ContainedFileSystem) throws {
         for (path, stamp) in zip(item.targets, item.stamps) {

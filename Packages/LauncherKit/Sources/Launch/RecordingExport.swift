@@ -2,6 +2,7 @@
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Darwin
 import Diagnostics
+import DownloadEngine
 import Foundation
 import LauncherCore
 
@@ -10,20 +11,20 @@ public struct RecordingExport: Sendable {
     private let paths: AppPaths
     private let runner: any ProcessRunner
     private let crashRoot: URL?
-    private let temporaryRoot: URL
+    private let clock: AnyLaunchClock
     private let byteLimit: Int
 
     public init(paths: AppPaths) {
         self.init(paths: paths, runner: SystemProcessRunner(stdoutLimit: 16 << 10, stderrLimit: 16 << 10),
-            crashRoot: Self.systemCrashRoot, temporaryRoot: FileManager.default.temporaryDirectory)
+            crashRoot: Self.systemCrashRoot)
     }
 
-    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, temporaryRoot: URL,
+    init(paths: AppPaths, runner: any ProcessRunner, crashRoot: URL?, clock: any Clock<Duration> = ContinuousClock(),
         byteLimit: Int = Self.maximumBytes) {
         self.paths = paths
         self.runner = runner
         self.crashRoot = crashRoot
-        self.temporaryRoot = temporaryRoot
+        self.clock = AnyLaunchClock(clock)
         self.byteLimit = min(Self.maximumBytes, max(1024, byteLimit))
     }
 
@@ -31,45 +32,106 @@ public struct RecordingExport: Sendable {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
     }
 
+    public struct Listing: Equatable, Sendable {
+        public let game: String
+        public let name: String
+        public let bytes: Int64
+        public let startedAt: Date
+        public let finished: Bool
+    }
+
+    /// Oldest first, using the store's manifest dates to order repeated local times.
+    public static func recordings(paths: AppPaths) async throws -> [Listing] {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            return try store.list().map { entry in
+                try Task.checkCancellation()
+                return Listing(game: entry.manifest.game, name: entry.name, bytes: entry.bytes, startedAt: entry.manifest.startedAt,
+                    finished: entry.manifest.endedAt != nil && (try? store.openFinished(entry.name)) != nil)
+            }
+        }
+    }
+
+    public static func directory(for game: String? = nil, paths: AppPaths) async throws -> URL {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            let root = try store.createRoot()
+            let directory = RecordingStore.root.resolved(against: paths.root)
+            if let game, let entry = try store.list().last(where: { $0.manifest.game == game }),
+                try root.pinDirectoryIfPresent(at: SafeRelativePath(entry.name)) != nil {
+                return directory.appendingPathComponent(entry.name, isDirectory: true)
+            }
+            return directory
+        }
+    }
+
     public static func latest(for game: String, paths: AppPaths) async throws -> URL? {
         try await BlockingIO.run {
             let store = RecordingStore(paths: paths)
-            guard let entry = try store.list().reversed().first(where: { $0.manifest.game == game && $0.manifest.endedAt != nil }),
-                try store.openFinished(entry.name) != nil else { return nil }
-            return RecordingStore.root.resolved(against: paths.root).appendingPathComponent(entry.name, isDirectory: true)
+            for entry in try store.list().reversed() where entry.manifest.game == game && entry.manifest.endedAt != nil {
+                if (try? store.openFinished(entry.name)) != nil {
+                    return RecordingStore.root.resolved(against: paths.root).appendingPathComponent(entry.name, isDirectory: true)
+                }
+            }
+            return nil
         }
     }
 
-    /// The caller owns the private ZIP in the temporary directory.
+    /// The caller owns the private ZIP in the app’s export directory.
     public func make(recording: URL) async throws -> URL {
-        try await BlockingIO.run {
-            try await makeOnIO(recording: recording)
-        }
-    }
-
-    private func makeOnIO(recording: URL) async throws -> URL {
         let recordings = RecordingStore.root.resolved(against: paths.root)
         guard recording.isFileURL, recording.deletingLastPathComponent().standardizedFileURL.path == recordings.standardizedFileURL.path,
-            let (source, manifest) = try RecordingStore(paths: paths).openFinished(recording.lastPathComponent) else {
+            let game = RecordingStore.game(for: recording.lastPathComponent) else {
             throw LauncherError.busy("Recording unavailable")
         }
-        let temporary = try ContainedFileSystem(root: temporaryRoot)
-        let id = UUID().uuidString
-        let workName = try SafeRelativePath("macgacha-recording-\(id)")
-        let workURL = workName.resolved(against: temporaryRoot)
-        let work = try temporary.createExclusiveDirectory(at: workName)
-        let result: Result<URL, any Error>
-        do {
-            result = .success(try await buildArchive(from: source, manifest: manifest, work: work,
-                workURL: workURL, workName: workName, temporary: temporary, id: id))
-        } catch { result = .failure(error) }
-        try? await BlockingIO.finish { try work.removePinnedRoot(onlyIfEmpty: false) }
-        return try result.get()
+        return try await make(game: game, name: recording.lastPathComponent, expectedStart: nil,
+            workspace: Workspace(paths: paths))
+    }
+
+    public func make(game: String, name: String, startedAt: Date, workspace: Workspace) async throws -> URL {
+        try await make(game: game, name: name, expectedStart: startedAt, workspace: workspace)
+    }
+
+    private func make(game: String, name: String, expectedStart: Date?, workspace: Workspace) async throws -> URL {
+        try await BlockingIO.run {
+            let (source, lock, manifest) = try await claimForExport(game: game, name: name, startedAt: expectedStart)
+            defer { withExtendedLifetime(lock) {} }
+            do {
+                let (work, workURL) = try workspace.prepare()
+                let archive = try await buildArchive(from: source, manifest: manifest, work: work,
+                    workURL: workURL, workspace: workspace)
+                try? await BlockingIO.finish { workspace.clearStaging() }
+                return archive
+            } catch {
+                try? await BlockingIO.finish { workspace.discard() }
+                throw error
+            }
+        }
+    }
+
+    private func claimForExport(game: String, name: String, startedAt: Date?) async throws
+        -> (ContainedFileSystem, InstallLock, RecordingManifest) {
+        let store = RecordingStore(paths: paths)
+        let deadline = clock.now + .seconds(120)
+        while true {
+            try Task.checkCancellation()
+            do {
+                guard let claimed = try store.claimFinished(name, game: game, startedAt: startedAt) else {
+                    throw LauncherError.busy("Recording unavailable")
+                }
+                return claimed
+            } catch LauncherError.busy("install root in use") {
+                let remaining = deadline - clock.now
+                guard remaining > .zero else { throw LauncherError.busy("Recording unavailable") }
+                // Only a per-recording contention result retries. The store's
+                // retention lock is never acquired by the exporter.
+                try await clock.sleep(for: min(remaining, .milliseconds(200)))
+            }
+        }
     }
 
     private func buildArchive(from source: ContainedFileSystem, manifest: RecordingManifest,
-        work: ContainedFileSystem, workURL: URL, workName: SafeRelativePath, temporary: ContainedFileSystem,
-        id: String) async throws -> URL {
+        work: ContainedFileSystem, workURL: URL, workspace: Workspace) async throws -> URL {
         let stagePath = try SafeRelativePath("archive")
         let stage = try work.createExclusiveDirectory(at: stagePath)
         let digests = Set([manifest.launch?.digest].compactMap { $0 })
@@ -82,8 +144,12 @@ public struct RecordingExport: Sendable {
         if manifest.logIdentities?.timeline != nil, verifiedTimeline != nil {
             try staging.add(RecordingStore.timeline, from: source)
         } else { staging.omissions.append("timeline.log: omitted because ownership could not be verified") }
-        for path in [RecordingStore.hud, RecordingCollectors.gameLog, RecordingCollectors.systemLog] {
+        for path in [RecordingStore.hud, RecordingCollectors.gameLog] {
             try staging.add(path, from: source)
+        }
+
+        if RecordingCollectors.selectsSystemLog(manifest) {
+            try staging.add(RecordingCollectors.systemLog, from: source)
         }
 
         let evidence = (try? RecordingCollectors.timelineEvidence(in: source, manifest: manifest)) ?? .init()
@@ -112,12 +178,7 @@ public struct RecordingExport: Sendable {
             throw LauncherError.io("Recording archive could not be created")
         }
         try Task.checkCancellation()
-        let file = try work.openForWriting(at: archiveName, truncate: false)
-        defer { try? file.close() }
-        guard fchmod(file.fileDescriptor, 0o600) == 0 else { throw LauncherError.fileSystemFailure("Cannot protect recording archive") }
-        let name = try SafeRelativePath("MacGacha-Recording-\(id).zip")
-        try temporary.rename(from: SafeRelativePath("\(workName)/\(archiveName)"), to: name)
-        return name.resolved(against: temporaryRoot)
+        return try workspace.publish(archiveName, in: work)
     }
 
     private func stageCrashes(source: ContainedFileSystem,
@@ -311,7 +372,7 @@ public struct RecordingExport: Sendable {
 
         func addSummary(_ report: String, budget: Int) throws {
             let notice = "Check this archive for private details before you share it.\n"
-            let notes = omissions.prefix(100).map { sanitizer.sanitize($0) }
+            let notes = omissions.prefix(100).map(sanitizer.sanitizeFileNote)
             let suffix = Data((notes.joined(separator: "\n") + (notes.isEmpty ? "" : "\n") + notice).utf8)
             let output = try fs.openForWriting(at: RecordingSummary.path, truncate: true)
             defer { try? output.close() }

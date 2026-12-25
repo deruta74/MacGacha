@@ -10,7 +10,21 @@ public struct LogSanitizer: Sendable {
     private static let multipartLookbehindLimit = 8 << 20
     private let digests: Set<String>
 
-    public init(knownDigests: Set<String> = []) {
+    private let account: NSRegularExpression?
+    private let accountBytes: [UInt8]
+    private static let commonAccounts: Set<String> = ["wine", "game", "user", "users", "admin", "macos",
+        "steam", "system", "windows", "unity", "test"]
+
+    public init(knownDigests: Set<String> = [], accountName: String = NSUserName()) {
+        let name = accountName.lowercased()
+        if name.count >= 3, !Self.commonAccounts.contains(name) {
+            let literal = NSRegularExpression.escapedPattern(for: accountName)
+            account = try? NSRegularExpression(pattern: "(?i)(?<![\\w])" + literal + "(?![\\w])")
+            accountBytes = Array(name.utf8)
+        } else {
+            account = nil
+            accountBytes = []
+        }
         digests = Set(knownDigests.prefix(64).filter {
             [32, 40, 64, 96, 128].contains($0.utf8.count) && $0.utf8.allSatisfy { byte in
                 (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
@@ -62,14 +76,14 @@ public struct LogSanitizer: Sendable {
     /// Redacts one complete text line. The streaming interface additionally
     /// protects cut boundaries and multiline values.
     public func sanitize(_ line: String) -> String {
-        if line.utf8.withContiguousStorageIfAvailable({ Self.safeWine(UnsafeRawBufferPointer($0)) }) == true { return line }
+        if safeWineLine(line) { return line }
         return sanitizeSlow(line)
     }
 
     package func sanitizeSlow(_ line: String) -> String {
         guard line.utf8.count <= Self.lineLimit else { return "[omitted line of \(line.utf8.count) bytes]" }
         let wineHeader = Self.wineHeader(line)
-        let header = wineHeader ?? line.startIndex
+        let header = wineHeader ?? Self.receiptEnd(line) ?? line.startIndex
         let prefix = line[..<header]
         var text = String(line[header...])
         if let policy = line.utf8.withContiguousStorageIfAvailable({ bytes in
@@ -130,7 +144,7 @@ public struct LogSanitizer: Sendable {
                 return octets.count == 4 && octets.first != 127 ? "<redacted>" : nil
             }
         }
-        guard text.utf8.count >= 24 else { return prefix + text }
+        guard text.utf8.count >= 24 else { return prefix + redactAccount(text) }
         let cleaned = Self.transform(Self.opaque, in: text, contextual: { value, range in
             if value == "yaagl-fsr-framegeneration", range.upperBound < text.endIndex,
                 text[range.upperBound] == ":" { return nil }
@@ -141,7 +155,49 @@ public struct LogSanitizer: Sendable {
                 Self.matches(Self.guid, value) { return nil }
             return "<redacted>"
         })
-        return prefix + cleaned
+        return prefix + redactAccount(cleaned)
+    }
+
+    /// For notes whose filename is emitted by the launcher. The message
+    /// still passes through the same sanitizer as other diagnostic text.
+    package func sanitizeFileNote(_ line: String) -> String {
+        guard let separator = line.range(of: ": ") else { return sanitize(line) }
+        let label = line[..<separator.lowerBound]
+        guard !label.contains(where: \.isWhitespace),
+            label.contains(".") || label.hasPrefix("hang/") || label == "crash/" else { return sanitize(line) }
+        return line[..<separator.upperBound] + sanitize(String(line[separator.upperBound...]))
+    }
+
+    private static func receiptEnd(_ line: String) -> String.Index? {
+        guard line.hasPrefix("~"), let match = receipt.firstMatch(in: line,
+            range: NSRange(line.startIndex..., in: line)), let range = Range(match.range, in: line) else { return nil }
+        return range.upperBound
+    }
+
+    private func redactAccount(_ line: String) -> String {
+        guard let account else { return line }
+        return Self.replace(account, in: line, with: "<redacted>")
+    }
+
+    private func safeWineLine(_ line: String) -> Bool {
+        line.utf8.withContiguousStorageIfAvailable { storage in
+            let bytes = UnsafeRawBufferPointer(storage)
+            guard let header = Self.wineHeader(bytes), Self.safeWine(bytes, header: header) else { return false }
+            guard let first = accountBytes.first else { return true }
+            // The Wine fast path only admits ASCII. Unicode case folding can
+            // still match an ASCII spelling, so use the regex for such names.
+            if first >= 128 || accountBytes.contains(where: { $0 >= 128 }) {
+                return account.map { !Self.matches($0, String(decoding: bytes[header.body...], as: UTF8.self)) } ?? true
+            }
+            guard bytes.count - header.body >= accountBytes.count else { return true }
+            let upper = (97...122).contains(first) ? first - 32 : first
+            for index in header.body...(bytes.count - accountBytes.count) where bytes[index] == first || bytes[index] == upper {
+                if zip(bytes[index..<(index + accountBytes.count)], accountBytes).allSatisfy({ byte, expected in
+                    byte == expected || ((65...90).contains(byte) && byte + 32 == expected)
+                }) { return false }
+            }
+            return true
+        } ?? false
     }
 
     private static func stripURLSecrets(_ input: String) -> String {
@@ -355,8 +411,8 @@ public struct LogSanitizer: Sendable {
 
     // Reject punctuation that opens an address, quoted string, assignment or
     // path. Check the remaining words for opaque and structured token shapes.
-    private static func safeWine(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        guard bytes.count <= lineLimit, let header = wineHeader(bytes), networkPolicy(bytes, header: header) == nil else { return false }
+    private static func safeWine(_ bytes: UnsafeRawBufferPointer, header: WineHeader) -> Bool {
+        guard bytes.count <= lineLimit, networkPolicy(bytes, header: header) == nil else { return false }
         var run = header.body
         var dots = 0
         var i = header.body
@@ -603,7 +659,7 @@ public struct LogSanitizer: Sendable {
                 seekingRecord = false
             }
             // A complete Wine header cannot be part of the preceding opaque word.
-            let fast = raw.utf8.withContiguousStorageIfAvailable({ LogSanitizer.safeWine(UnsafeRawBufferPointer($0)) }) == true
+            let fast = sanitizer.safeWineLine(raw)
             if fast, !continued, !quotedContinuation, compositeDepth <= 0 {
                 if let pending { try emit(pending) }
                 pending = raw
@@ -709,9 +765,7 @@ public struct LogSanitizer: Sendable {
         }
 
         private static func receiptBody(_ line: String) -> Substring {
-            guard line.hasPrefix("~"), let match = LogSanitizer.receipt.firstMatch(in: line,
-                range: NSRange(line.startIndex..., in: line)), let range = Range(match.range, in: line) else { return line[...] }
-            return line[range.upperBound...]
+            line[(LogSanitizer.receiptEnd(line) ?? line.startIndex)...]
         }
 
         private static func isOpaqueByte(_ byte: UInt8) -> Bool {

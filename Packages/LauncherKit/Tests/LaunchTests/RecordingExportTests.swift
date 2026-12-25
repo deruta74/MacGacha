@@ -7,6 +7,200 @@ import Testing
 @testable import Launch
 
 struct RecordingExportTests {
+    @Test func archiveClaimsTheSelectedIdentityAndKeepsItFromCleanup() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let name = recorder.directory.lastPathComponent
+        let date = try manifest(ContainedFileSystem(root: recorder.directory)).startedAt
+        let entered = TestEvent(), release = TestEvent()
+        let runner = FakeProcessRunner { call in
+            entered.signal()
+            try await release.wait()
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let exporter = RecordingExport(paths: paths, runner: runner, crashRoot: nil)
+        let workspace = RecordingExport.Workspace(paths: AppPaths(root: temp.url))
+        await #expect(throws: (any Error).self) {
+            try await exporter.make(game: "zzz", name: name, startedAt: date.addingTimeInterval(1), workspace: workspace)
+        }
+        #expect(runner.invocations.isEmpty)
+        let task = Task {
+            try await exporter.make(game: "zzz", name: name, startedAt: date, workspace: workspace)
+        }
+        defer { task.cancel(); release.signal(); workspace.discard() }
+        try await entered.wait()
+        #expect(try RecordingStore(paths: paths).claim(name) == nil)
+        #expect(try await StorageInventory(paths: paths).refresh(.init(region: .global)).candidates.isEmpty)
+        release.signal()
+        let archive = try await task.value
+        #expect(try Data(contentsOf: archive) == Data("zip".utf8))
+        workspace.discard()
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
+    }
+
+    @Test func workspaceDiscardRemovesStagingBeforeTheBuilderReturns() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let date = try manifest(ContainedFileSystem(root: recorder.directory)).startedAt
+        let entered = TestEvent(), release = TestEvent()
+        let workspace = RecordingExport.Workspace(paths: AppPaths(root: temp.url))
+        let runner = FakeProcessRunner { _ in
+            entered.signal()
+            try await release.wait()
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let exporter = RecordingExport(paths: paths, runner: runner, crashRoot: nil)
+        let task = Task {
+            try await exporter.make(game: "zzz", name: recorder.name, startedAt: date, workspace: workspace)
+        }
+        defer { task.cancel(); release.signal() }
+        try await entered.wait()
+        workspace.discard()
+        let root = try ContainedFileSystem(root: temp.url.appendingPathComponent("RecordingExports"))
+        #expect(try root.contentsOfRootDirectory().isEmpty)
+        release.signal()
+        await #expect(throws: (any Error).self) { try await task.value }
+    }
+
+    @Test func cancelledDisposalStillRemovesStaging() async throws {
+        let temp = try TempDir()
+        let workspace = RecordingExport.Workspace(paths: AppPaths(root: temp.url))
+        let work = try workspace.prepare()
+        let task = Task {
+            try? await Task.sleep(for: .seconds(60))
+            await workspace.release()
+        }
+        task.cancel()
+        await task.value
+        #expect(!FileManager.default.fileExists(atPath: work.url.path))
+    }
+
+    @Test func exportNeverReplacesAnExistingArchiveName() throws {
+        let temp = try TempDir()
+        let workspace = RecordingExport.Workspace(paths: AppPaths(root: temp.url))
+        defer { workspace.discard() }
+        let work = try workspace.prepare()
+        let root = try ContainedFileSystem(root: work.url.deletingLastPathComponent())
+        let uuid = work.url.lastPathComponent.dropFirst("macgacha-recording-".count)
+        let existing = try SafeRelativePath("MacGacha-Recording-\(uuid).zip")
+        try root.writeLaunchAtomically(Data([1]), to: existing)
+        let archive = try SafeRelativePath("recording.zip")
+        try work.fs.writeLaunchAtomically(Data([2]), to: archive)
+        #expect(throws: (any Error).self) { try workspace.publish(archive, in: work.fs) }
+        #expect(try root.readFile(at: existing, maxBytes: 8) == Data([1]))
+    }
+
+    @Test func sweepChecksExactNamesAgeAndOwnership() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let workspace = RecordingExport.Workspace(paths: paths)
+        let active = try workspace.prepare().url
+        let root = try ContainedFileSystem(root: active.deletingLastPathComponent())
+        let outside = try ContainedFileSystem(root: temp.url)
+        defer { workspace.discard() }
+        let oldStage = "macgacha-recording-\(UUID().uuidString)"
+        let oldArchive = "MacGacha-Recording-\(UUID().uuidString).zip"
+        let young = "MacGacha-Recording-\(UUID().uuidString).zip"
+        let foreign = "MacGacha-Recording-not-a-uuid.zip"
+        let link = "MacGacha-Recording-\(UUID().uuidString).zip"
+        let permissive = "MacGacha-Recording-\(UUID().uuidString).zip"
+        _ = try root.createExclusiveDirectory(at: SafeRelativePath(oldStage))
+        _ = try outside.createExclusiveDirectory(at: SafeRelativePath(oldStage))
+        try outside.writeLaunchAtomically(Data([1]), to: SafeRelativePath(oldArchive))
+        for name in [oldArchive, young, foreign, permissive] {
+            try root.writeLaunchAtomically(Data([1]), to: SafeRelativePath(name))
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: active.deletingLastPathComponent().appendingPathComponent(permissive).path)
+        try root.createSymbolicLink(at: SafeRelativePath(link), target: temp.url.appendingPathComponent(foreign).path)
+        let now = Date().addingTimeInterval(7200)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3599)],
+            ofItemAtPath: active.deletingLastPathComponent().appendingPathComponent(young).path)
+        try await RecordingExport.sweepAbandoned(paths: paths, now: now)
+        #expect(try outside.itemType(at: SafeRelativePath(oldStage)) == .directory)
+        #expect(try outside.itemType(at: SafeRelativePath(oldArchive)) == .regularFile)
+        #expect(try root.itemType(at: SafeRelativePath(oldStage)) == nil)
+        #expect(try root.itemType(at: SafeRelativePath(oldArchive)) == nil)
+        for name in [young, foreign, link, permissive, active.lastPathComponent] {
+            #expect(try root.itemType(at: SafeRelativePath(name), allowingLeafSymlink: true) != nil)
+        }
+    }
+
+    @Test(arguments: ["release", "cancel", "deadline"])
+    func exportWaitsForBusyClaimsOutsideMaintenance(outcome: String) async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), clock = ManagerClock()
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let date = try manifest(ContainedFileSystem(root: recorder.directory)).startedAt
+        let store = RecordingStore(paths: paths)
+        let claim = try #require(try store.claim(recorder.name))
+        defer { claim.1.release() }
+        let runner = FakeProcessRunner { call in
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        let workspace = RecordingExport.Workspace(paths: paths)
+        let exporter = RecordingExport(paths: paths, runner: runner, crashRoot: nil, clock: clock)
+        let task = Task {
+            try await exporter.make(game: "zzz", name: recorder.name, startedAt: date, workspace: workspace)
+        }
+        defer { task.cancel(); workspace.discard() }
+        await clock.waitForSleep(1)
+        #expect(runner.invocations.isEmpty)
+
+        // Another store pass can finish while the export is waiting on the claim.
+        try await store.maintain(finalize: true, running: [recorder.name])
+        switch outcome {
+        case "release":
+            claim.1.release()
+            clock.advance(by: .seconds(1))
+            #expect(FileManager.default.fileExists(atPath: try await task.value.path))
+        case "cancel":
+            task.cancel()
+            await #expect(throws: (any Error).self) { try await task.value }
+        default:
+            clock.advance(by: .seconds(120))
+            await #expect(throws: LauncherError.busy("Recording unavailable")) { try await task.value }
+        }
+    }
+
+    @Test func aMissingRecordingNeverWaitsForAClaim() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url), clock = ManagerClock()
+        let runner = FakeProcessRunner()
+        let exporter = RecordingExport(paths: paths, runner: runner, crashRoot: nil, clock: clock)
+        await #expect(throws: LauncherError.busy("Recording unavailable")) {
+            try await exporter.make(game: "zzz", name: "zzz-20261225-123000", startedAt: Date(),
+                workspace: RecordingExport.Workspace(paths: paths))
+        }
+        #expect(clock.sleepCount == 0)
+        #expect(runner.invocations.isEmpty)
+    }
+
+    @Test func sweepDoesNotRemoveAReplacementForTheLockedStagingDirectory() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let workspace = RecordingExport.Workspace(paths: paths)
+        let staged = try workspace.prepare().url
+        let root = staged.deletingLastPathComponent()
+        workspace.discard()
+        let fs = try ContainedFileSystem(root: root)
+        let path = try SafeRelativePath(staged.lastPathComponent)
+        _ = try fs.createExclusiveDirectory(at: path)
+        let moved = root.appendingPathComponent("moved")
+        try await BlockingIO.run {
+            try RecordingExport.Workspace.sweep(in: paths, now: Date().addingTimeInterval(7200), beforeRemoving: { candidate in
+                #expect(candidate == path)
+                try FileManager.default.moveItem(at: staged, to: moved)
+                _ = try fs.createExclusiveDirectory(at: path)
+            })
+        }
+        #expect(FileManager.default.fileExists(atPath: staged.path))
+        #expect(FileManager.default.fileExists(atPath: moved.path))
+    }
+
     @Test func cancellationDoesNotLeaveTemporaryStaging() async throws {
         let temp = try TempDir()
         let recorder = try makeRecorder(temp.url, game: "zzz")
@@ -19,23 +213,21 @@ struct RecordingExportTests {
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
         }
         let exporter = RecordingExport(paths: AppPaths(root: temp.url), runner: runner,
-            crashRoot: nil, temporaryRoot: temp.url)
+            crashRoot: nil)
         let work = Task { try await exporter.make(recording: recorder.directory) }
         defer { work.cancel(); hold.signal() }
         try await entered.wait()
         work.cancel()
         await #expect(throws: (any Error).self) { try await work.value }
         let fs = try ContainedFileSystem(root: temp.url)
-        let contents = try fs.contentsOfRootDirectory()
-        #expect(contents.map(\.description) == ["Logs"])
+        let exports = try #require(try fs.pinDirectoryIfPresent(at: SafeRelativePath("RecordingExports")))
+        #expect(try exports.contentsOfRootDirectory().isEmpty)
     }
 
     @Test(arguments: [false, true]) func unityTailWaitsForABlankLineAndReportsMissingContext(hasBoundary: Bool) async throws {
         let temp = try TempDir()
         let paths = AppPaths(root: temp.url)
-        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz",
-            at: Date(timeIntervalSince1970: 1_800_000_000), timeZone: .gmt)
-        defer { withExtendedLifetime(lock) {} }
+        let (folder, directory) = try makeFinishedExportFolder(paths: paths, at: Date(timeIntervalSince1970: 1_800_000_000))
         let manifest = RecordingManifest(game: "zzz", startedAt: Date(timeIntervalSince1970: 1_800_000_000),
             bootSessionUUID: UUID().uuidString, uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false,
             endedAt: Date(timeIntervalSince1970: 1_800_000_030), stopReason: "ended")
@@ -62,7 +254,7 @@ struct RecordingExportTests {
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
         }
-        _ = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil, temporaryRoot: temp.url).make(recording: directory)
+        _ = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil).make(recording: directory)
     }
 
     @Test func makesBoundedRedactedArchiveWithoutChangingRecordingAndChecksLateReports() async throws {
@@ -71,8 +263,7 @@ struct RecordingExportTests {
         let crashRoot = temp.url.appendingPathComponent("reports")
         let crashes = try root.createExclusiveDirectory(at: SafeRelativePath("reports"))
         let date = Date(timeIntervalSince1970: 1_800_000_000)
-        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz", at: date, timeZone: .gmt)
-        defer { withExtendedLifetime(lock) {} }
+        let (folder, directory) = try makeFinishedExportFolder(paths: paths, at: date)
         let wine = try #require(try folder.createOwnedFile(at: RecordingStore.wine))
         let timeline = try #require(try folder.createOwnedFile(at: RecordingStore.timeline))
         let manifest = RecordingManifest(game: "zzz", startedAt: date, bootSessionUUID: UUID().uuidString,
@@ -136,11 +327,16 @@ struct RecordingExportTests {
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
         }
-        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: crashRoot, temporaryRoot: temp.url,
+        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: crashRoot,
             byteLimit: 8000).make(recording: directory)
         #expect(try Data(contentsOf: archive) == Data("zip".utf8))
         #expect(try folder.readFile(at: RecordingStore.wine, maxBytes: 1 << 20) == before)
         #expect(try folder.readFile(at: RecordingStore.manifestPath, maxBytes: 8192) == beforeManifest)
         #expect(try folder.itemType(at: SafeRelativePath("crash")) == nil)
+    }
+    private func makeFinishedExportFolder(paths: AppPaths, at date: Date) throws -> (ContainedFileSystem, URL) {
+        let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: "zzz", at: date, timeZone: .gmt)
+        withExtendedLifetime(lock) {}
+        return (folder, directory)
     }
 }

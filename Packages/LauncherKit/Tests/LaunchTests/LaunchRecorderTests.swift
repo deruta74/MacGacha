@@ -77,10 +77,14 @@ import Testing
                 disk: disk, clock: clock, now: { Date(timeIntervalSince1970: 1_800_000_060) },
                 failure: { reason in events.withLock { $0.append(reason) } })
         }
+        #expect(recorder.activity?.profile == .standard)
+        #expect(recorder.activity?.reduced == true)
+        #expect(recorder.activity?.canCaptureFreeze == true)
         await clock.waitForSleep(1, duration: .seconds(60))
         disk.bytes.withLock { $0 = 1 << 30 }
         clock.advance(by: .seconds(60))
         await recorder.waitUntilFinished()
+        #expect(recorder.activity == nil)
         let fs = try ContainedFileSystem(root: recorder.directory)
         let result = try manifest(fs)
         #expect(result.reducedForSpace)

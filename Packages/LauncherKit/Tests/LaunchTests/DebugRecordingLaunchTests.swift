@@ -54,12 +54,13 @@ import Testing
         await consumer.value
         await manager.flushLogs()
         await recorder.waitUntilFinished()
+        #expect(try await manager.launchHistory().recent[f.game.id]?.recording == recorder.name)
         try await f.assertOriginalRestored()
         try await BlockingIO.run {
             let recording = try ContainedFileSystem(root: recorder.directory)
             #expect(try read(recording, "wine.log").contains("recorded child output"))
             let timeline = try read(recording, "timeline.log")
-            #expect(timeline.contains("stage restore"))
+            #expect(timeline.contains("process exit verified"))
             #expect(timeline.contains("globaldp-prod-os01.starrails.com:443 block"))
             #expect(try manifest(recording).endedAt != nil)
             if let ordinaryLog = session.sessionLogURL {
@@ -72,6 +73,35 @@ import Testing
             #expect(try RuntimeAutomaticUpdateStore(paths: paths).load().replacements.first?.verified == false)
             #expect((try PlayTimeStore(paths: paths).load()[f.game.id]?.totalSeconds ?? 0) >= 120)
         }
+    }
+
+    @Test func recorderFinalizesWhileVerifiedExitIsWaitingOnJournalIO() async throws {
+        let f = try await ManagerFixture.make()
+        let prepared = TestEvent(), pause = EndPublicationPause()
+        let capture = Mutex<LaunchRecorder?>(nil)
+        defer { pause.release.signal() }
+        try GlobalLaunchSettingsStore(paths: f.paths).save(GlobalLaunchSettings(debugMode: DebugModeSettings(enabled: true)))
+        let manager = f.manager(journalFileOps: pause, inspectHostsFile: { _ in try? await prepared.wait(); return nil },
+            recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
+                capture.withLock { $0 = recorder }
+                prepared.signal()
+            })
+        let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
+        await events.waitForRunning()
+        await manager.markReady(game: f.game.id)
+        let recorder = try #require(capture.withLock { $0 })
+        try await f.end(manager)
+        try await pause.entered.wait()
+        #expect(!recorder.isCapturing)
+        if !recorder.isCapturing {
+            await recorder.waitUntilFinished()
+            #expect(try manifest(ContainedFileSystem(root: recorder.directory)).stopReason == "ended")
+            #expect(try RecordingStore(paths: f.paths).claim(recorder.name) != nil)
+        }
+        try await f.assertHidden()
+        pause.release.signal()
+        await consumer.value
+        try await f.assertOriginalRestored()
     }
 
     @Test(arguments: [false, true])
@@ -242,9 +272,14 @@ import Testing
                 capture.withLock { $0 = recorder }
                 prepared.signal()
             })
+        let updates = await manager.recordingUpdates()
+        var iterator = updates.makeAsyncIterator()
+        _ = await iterator.next()
         let events = ManagerEvents(), consumer = await f.consume(manager, events: events)
         await events.waitForRunning()
         #expect(await manager.liveSession(for: f.game.id)?.recording == nil)
+        let pending = await iterator.next()
+        #expect(pending?.pending == [f.game.id])
         try await f.end(manager)
         await consumer.value
         try await f.assertOriginalRestored()
@@ -254,6 +289,30 @@ import Testing
         await recorder.waitUntilFinished()
         let fs = try ContainedFileSystem(root: recorder.directory)
         #expect(try manifest(fs).stopReason == "notReady")
+        let completed = await iterator.next()
+        #expect(completed?.pending.isEmpty == true)
+        #expect(completed?.completed[f.game.id]?.name == recorder.name)
+    }
+
+    @Test func startupMaintenancePublishesAnInventoryUpdate() async throws {
+        let f = try await ManagerFixture.make(initialGame: false)
+        let paths = f.paths
+        let name = try await BlockingIO.run {
+            let (folder, lock, directory) = try RecordingStore(paths: paths).create(game: f.game.id,
+                at: Date(), timeZone: .gmt)
+            try RecordingStore.write(.init(game: f.game.id, startedAt: Date(), bootSessionUUID: UUID().uuidString,
+                uptimeOffset: 0, profile: "standard", topics: [], reducedForSpace: false), fs: folder)
+            withExtendedLifetime(lock) {}
+            return directory.lastPathComponent
+        }
+        let manager = f.manager()
+        let updates = await manager.recordingUpdates()
+        var iterator = updates.makeAsyncIterator()
+        let initial = await iterator.next()
+        _ = await manager.reattachStartup()
+        let maintained = await iterator.next()
+        #expect(maintained?.revision != initial?.revision)
+        #expect(try await RecordingExport.recordings(paths: paths).first { $0.name == name }?.finished == true)
     }
 
     @Test func olderJournalWithoutRecordingStillDecodes() async throws {
@@ -291,5 +350,35 @@ private final class SlowLaunchTestDisk: DiskSpaceProbe {
             throw LauncherError.io("Test did not release recording capacity check")
         }
         return 10 << 30
+    }
+}
+
+private final class EndPublicationPause: FileOps, Sendable {
+    let entered = TestEvent()
+    let release = DispatchSemaphore(value: 0)
+    func write(_ descriptor: Int32, bytes: UnsafeRawBufferPointer) throws -> Int {
+        try SystemFileOps().write(descriptor, bytes: bytes)
+    }
+    func synchronize(_ descriptor: Int32, durable: Bool) throws {
+        try SystemFileOps().synchronize(descriptor, durable: durable)
+    }
+    func rename(from source: String, in sourceDirectory: Int32, to destination: String, in destinationDirectory: Int32,
+        exclusive: Bool) throws {
+        if destination == "launch-session.json",
+            let data = try readSnapshot(source, in: sourceDirectory), data.state == .ending && data.endLogged != true {
+            entered.signal()
+            release.wait()
+        }
+        try SystemFileOps().rename(from: source, in: sourceDirectory, to: destination, in: destinationDirectory, exclusive: exclusive)
+    }
+    private func readSnapshot(_ source: String, in directory: Int32) throws -> LaunchSession? {
+        let fd = openat(directory, source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard let bytes = try file.read(upToCount: 1 << 20) else { return nil }
+        return try JSONDecoder().decode(LaunchSession.self, from: bytes)
+    }
+    func unlink(_ name: String, in directory: Int32, isDirectory: Bool) throws {
+        try SystemFileOps().unlink(name, in: directory, isDirectory: isDirectory)
     }
 }

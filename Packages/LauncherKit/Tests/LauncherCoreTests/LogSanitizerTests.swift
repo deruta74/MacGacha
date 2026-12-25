@@ -6,6 +6,33 @@ import TestSupport
 import Testing
 
 struct LogSanitizerTests {
+    @Test func accountRedactionKeepsStructuralTimestampsAndWineHeaders() {
+        let trace = LogSanitizer(accountName: "trace")
+        let header = "109.900:0010:0012:trace:seh:trace"
+        #expect(trace.sanitize(header + " TRACE /tmp/trace") == header + " <redacted> /tmp/<redacted>")
+        #expect(trace.sanitizeSlow(header + " TRACE") == header + " <redacted>")
+        let year = LogSanitizer(accountName: "2026")
+        let receipt = "~2026-12-25T05:48:01.123+01:00 "
+        #expect(year.sanitize(receipt + "account 2026") == receipt + "account <redacted>")
+        let log = LogSanitizer(accountName: "log")
+        #expect(log.sanitizeFileNote("game.log: diagnostic log mentions /tmp/log")
+            == "game.log: diagnostic <redacted> mentions /tmp/<redacted>")
+        #expect(log.sanitize("game.log appeared at /tmp/log") == "game.<redacted> appeared at /tmp/<redacted>")
+    }
+
+    @Test func redactsAccountWordsWithoutChangingExistingPathRules() {
+        let sanitizer = LogSanitizer(accountName: "Ada")
+        let wine = "109.900:0010:0012:trace:seh:report ADA adaptive ada_code"
+        let safe = "109.900:0010:0012:trace:seh:report <redacted> adaptive ada_code"
+        #expect(sanitizer.sanitize(wine) == safe)
+        #expect(sanitizer.sanitizeSlow(wine) == safe)
+        #expect(sanitizer.sanitize("Ada /Users/Ada/Games") == "<redacted> ~/Games")
+        #expect(sanitizer.sanitize("name %41da") == "name <redacted>")
+        #expect(LogSanitizer(accountName: "WiNe").sanitize("Wine") == "Wine")
+        #expect(LogSanitizer(accountName: "ab").sanitize("ab") == "ab")
+        #expect(LogSanitizer(accountName: "ann.lee").sanitize("ANN.LEE annZlee") == "<redacted> annZlee")
+    }
+
     @Test func redactsPlantedCorpusAndKeepsDiagnosticFields() {
         let digest = String(repeating: "a", count: 64)
         let sanitizer = LogSanitizer(knownDigests: [digest])

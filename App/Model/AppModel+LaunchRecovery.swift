@@ -26,6 +26,7 @@ import Launch
     }
 
     func recordVerifiedEnd(_ id: String) {
+        applyRecordingActivity(nil, id: id)
         knownEndedLaunchGames.insert(id)
         liveLaunchGames.remove(id)
         switch launchStates[id] {
@@ -82,7 +83,10 @@ import Launch
                 recordVerifiedEnd(id)
                 await refreshPlayTime()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
-            } else { liveLaunchGames.insert(id) }
+            } else {
+                liveLaunchGames.insert(id)
+                applyRecordingActivity(observation.recording, id: id)
+            }
             switch observation.session.state {
             case .running where !hasEnded:
                 if launchStates[id] != .ready && launchStates[id] != .running {

@@ -44,7 +44,7 @@ import Testing
         #expect(DebugModeSettings.validChannels(text))
     }
 
-    @Test(arguments: ["+relay +seh", "x=y", "x;y", "x\ny", "é", "+x,,+y", ",+x", "+x,",
+    @Test(arguments: ["+relay +seh", "x=y", "x;y", "x\ny", "é", "+x,,+y", ",+x", "+x,", "+", "-", "bogus+d3d", "err+", "--relay", "warn+d3d+dxgi",
         String(repeating: "a", count: 513)])
     func rejectsInvalidChannels(text: String) {
         #expect(!DebugModeSettings.validChannels(text))

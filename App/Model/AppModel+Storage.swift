@@ -110,6 +110,9 @@ import Launch
             log.post(.info, "storage", "Storage cleanup completed", metadata: ["bytes": String(freed)])
         }
         // Join reconciliation even when the initiating task has been cancelled.
+        if candidates.contains(where: { $0.kind == .recording }) {
+            await Task { await self.recordingsChanged() }.value
+        }
         do { _ = try await Task { try await self.refreshStorage() }.value }
         catch { if failure == nil { throw error } }
         if let failure { throw failure }
