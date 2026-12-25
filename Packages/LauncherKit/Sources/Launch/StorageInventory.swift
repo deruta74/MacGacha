@@ -242,11 +242,13 @@ public struct StorageInventory: StorageServicing {
                 let target = try SafeRelativePath("\(RecordingStore.root)/\(entry.name)")
                 guard item == nil || item?.targets == [target],
                     store.journalAllowsMaintenance(entry.name, game: entry.manifest.game),
-                    (try? store.openFinished(entry.name)) != nil,
+                    let (folder, lock, manifest) = try? store.claim(entry.name),
+                    manifest.startedAt == entry.manifest.startedAt, manifest.endedAt != nil,
+                    try folder.itemType(at: RecordingStore.wineMerge, allowingLeafSymlink: true) == nil,
                     let bytes = try sum(fs, [target]),
                     let candidate = try candidate(.recording, targets: [target], bytes: bytes, fs: fs,
                         game: entry.manifest.game, recordedAt: entry.manifest.startedAt) else { continue }
-                candidates.append(candidate)
+                withExtendedLifetime(lock) { candidates.append(candidate) }
             }
         }
         try Task.checkCancellation()

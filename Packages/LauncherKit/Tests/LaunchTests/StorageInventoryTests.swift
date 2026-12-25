@@ -39,18 +39,23 @@ struct StorageInventoryTests {
             manifest.endedAt = start.addingTimeInterval(60)
             manifest.stopReason = "ended"
             try RecordingStore.write(manifest, fs: finished)
-            let snapshot = try await inventory.refresh(context)
-            candidate = try #require(snapshot.candidates.first)
-            #expect(snapshot.candidates.count == 1)
-            #expect(candidate.kind == .recording && candidate.gameID == "genshin" && candidate.recordedAt == start)
-            #expect(candidate.bytes >= 8192)
-            #expect(snapshot.logs.bytes == (try fs.allocatedBytes(at: SafeRelativePath("Logs"), excluding: [RecordingStore.root])))
-            await #expect(throws: (any Error).self) { try await inventory.cleanUp(candidate, context: context) }
+            #expect(try await inventory.refresh(context).candidates.isEmpty)
             withExtendedLifetime(lock) {}
-
-            // A stale candidate cannot delete a replacement at the same name.
-            try finished.removePinnedRoot(onlyIfEmpty: false)
         }
+        let snapshot = try await inventory.refresh(context)
+        candidate = try #require(snapshot.candidates.first)
+        #expect(snapshot.candidates.count == 1)
+        #expect(candidate.kind == .recording && candidate.gameID == "genshin" && candidate.recordedAt == start)
+        #expect(candidate.bytes >= 8192)
+        #expect(snapshot.logs.bytes == (try fs.allocatedBytes(at: SafeRelativePath("Logs"), excluding: [RecordingStore.root])))
+        do {
+            let claim = try #require(try store.claim(url.lastPathComponent))
+            #expect(try await inventory.refresh(context).candidates.isEmpty)
+            await #expect(throws: (any Error).self) { try await inventory.cleanUp(candidate, context: context) }
+            try claim.0.removePinnedRoot(onlyIfEmpty: false)
+            withExtendedLifetime(claim.1) {}
+        }
+        // A stale candidate cannot delete a replacement at the same name.
         do {
             let (replacement, replacementLock, _) = try store.create(game: "genshin", at: start, timeZone: .gmt)
             try RecordingStore.write(manifest, fs: replacement)

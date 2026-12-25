@@ -35,6 +35,7 @@ public struct RecordingExport: Sendable {
         public let game: String
         public let name: String
         public let bytes: Int64
+        public let startedAt: Date
         public let finished: Bool
     }
 
@@ -44,7 +45,7 @@ public struct RecordingExport: Sendable {
             let store = RecordingStore(paths: paths)
             return try store.list().map { entry in
                 try Task.checkCancellation()
-                return Listing(game: entry.manifest.game, name: entry.name, bytes: entry.bytes,
+                return Listing(game: entry.manifest.game, name: entry.name, bytes: entry.bytes, startedAt: entry.manifest.startedAt,
                     finished: entry.manifest.endedAt != nil && (try? store.openFinished(entry.name)) != nil)
             }
         }
@@ -76,35 +77,44 @@ public struct RecordingExport: Sendable {
     }
 
     /// The caller owns the private ZIP in the temporary directory.
-    public func make(recording: URL) async throws -> URL {
-        try await BlockingIO.run {
-            try await makeOnIO(recording: recording)
-        }
-    }
-
-    private func makeOnIO(recording: URL) async throws -> URL {
+    func make(recording: URL) async throws -> URL {
         let recordings = RecordingStore.root.resolved(against: paths.root)
         guard recording.isFileURL, recording.deletingLastPathComponent().standardizedFileURL.path == recordings.standardizedFileURL.path,
-            let (source, manifest) = try RecordingStore(paths: paths).openFinished(recording.lastPathComponent) else {
+            let game = RecordingStore.game(for: recording.lastPathComponent) else {
             throw LauncherError.busy("Recording unavailable")
         }
-        let temporary = try ContainedFileSystem(root: temporaryRoot)
-        let id = UUID().uuidString
-        let workName = try SafeRelativePath("macgacha-recording-\(id)")
-        let workURL = workName.resolved(against: temporaryRoot)
-        let work = try temporary.createExclusiveDirectory(at: workName)
-        let result: Result<URL, any Error>
-        do {
-            result = .success(try await buildArchive(from: source, manifest: manifest, work: work,
-                workURL: workURL, workName: workName, temporary: temporary, id: id))
-        } catch { result = .failure(error) }
-        try? await BlockingIO.finish { try work.removePinnedRoot(onlyIfEmpty: false) }
-        return try result.get()
+        return try await make(game: game, name: recording.lastPathComponent, expectedStart: nil,
+            workspace: Workspace(temporaryRoot: temporaryRoot))
+    }
+
+    public func make(game: String, name: String, startedAt: Date, workspace: Workspace) async throws -> URL {
+        try await make(game: game, name: name, expectedStart: startedAt, workspace: workspace)
+    }
+
+    private func make(game: String, name: String, expectedStart: Date?, workspace: Workspace) async throws -> URL {
+        try await BlockingIO.run {
+            let store = RecordingStore(paths: paths)
+            guard let (source, lock, manifest) = try store.claim(name), manifest.game == game, manifest.endedAt != nil,
+                expectedStart == nil || expectedStart == manifest.startedAt,
+                try source.itemType(at: RecordingStore.wineMerge, allowingLeafSymlink: true) == nil else {
+                throw LauncherError.busy("Recording unavailable")
+            }
+            defer { withExtendedLifetime(lock) {} }
+            do {
+                let (work, workURL) = try workspace.prepare()
+                let archive = try await buildArchive(from: source, manifest: manifest, work: work,
+                    workURL: workURL, workspace: workspace)
+                workspace.clearStaging()
+                return archive
+            } catch {
+                try? await BlockingIO.finish { workspace.discard() }
+                throw error
+            }
+        }
     }
 
     private func buildArchive(from source: ContainedFileSystem, manifest: RecordingManifest,
-        work: ContainedFileSystem, workURL: URL, workName: SafeRelativePath, temporary: ContainedFileSystem,
-        id: String) async throws -> URL {
+        work: ContainedFileSystem, workURL: URL, workspace: Workspace) async throws -> URL {
         let stagePath = try SafeRelativePath("archive")
         let stage = try work.createExclusiveDirectory(at: stagePath)
         let digests = Set([manifest.launch?.digest].compactMap { $0 })
@@ -151,12 +161,7 @@ public struct RecordingExport: Sendable {
             throw LauncherError.io("Recording archive could not be created")
         }
         try Task.checkCancellation()
-        let file = try work.openForWriting(at: archiveName, truncate: false)
-        defer { try? file.close() }
-        guard fchmod(file.fileDescriptor, 0o600) == 0 else { throw LauncherError.fileSystemFailure("Cannot protect recording archive") }
-        let name = try SafeRelativePath("MacGacha-Recording-\(id).zip")
-        try temporary.rename(from: SafeRelativePath("\(workName)/\(archiveName)"), to: name)
-        return name.resolved(against: temporaryRoot)
+        return try workspace.publish(archiveName, in: work)
     }
 
     private func stageCrashes(source: ContainedFileSystem,
