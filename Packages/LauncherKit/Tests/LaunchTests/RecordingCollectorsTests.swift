@@ -7,6 +7,26 @@ import Testing
 @testable import Launch
 
 struct RecordingCollectorsTests {
+    @Test(arguments: ["standard", "custom-off", "custom-on"])
+    func systemLogTopicControlsCollection(profile: String) async throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let runner = FakeProcessRunner { _ in ProcessResult(exitCode: 0, stdout: Data("synthetic log".utf8), stderr: Data()) }
+        let collectors = RecordingCollectors(paths: AppPaths(root: temp.url), runner: runner, crashRoot: nil)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let manifest = RecordingManifest(game: "zzz", startedAt: start, bootSessionUUID: UUID().uuidString,
+            uptimeOffset: 0, profile: profile == "standard" ? profile : "custom",
+            topics: profile == "custom-on" ? ["systemLog"] : [], reducedForSpace: false,
+            endedAt: start.addingTimeInterval(60), stopReason: "ended")
+        let result = try await collectors.collect(in: fs, manifest: manifest)
+        #expect(runner.invocations.count == (profile == "custom-off" ? 0 : 1))
+        #expect(result.collected?["system.log"] == (profile == "custom-off" ? "not selected" : "collected"))
+        if profile == "custom-off" {
+            #expect(try fs.itemType(at: RecordingCollectors.systemLog) == nil)
+            #expect(try RecordingSummary.render(in: fs, manifest: manifest).contains("system.log: not selected"))
+        }
+    }
+
     @Test func copiesOnlyFreshPlayerLogAndKeepsHeadAndTail() async throws {
         let temp = try TempDir()
         let root = try ContainedFileSystem(root: temp.url)

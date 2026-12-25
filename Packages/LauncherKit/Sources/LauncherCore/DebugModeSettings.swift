@@ -38,9 +38,17 @@ public struct DebugModeSettings: Codable, Equatable, Sendable {
         guard !text.isEmpty else { return true }
         guard text.utf8.count <= 512 else { return false }
         return text.utf8.split(separator: 44, omittingEmptySubsequences: false).allSatisfy { item in
-            !item.isEmpty && item.allSatisfy { byte in
+            let channel: Substring.UTF8View
+            if let sign = item.firstIndex(where: { $0 == 43 || $0 == 45 }) {
+                let level = item[..<sign]
+                guard level.isEmpty || ["err", "warn", "fixme", "trace"].contains(String(decoding: level, as: UTF8.self)) else {
+                    return false
+                }
+                channel = item[item.index(after: sign)...]
+            } else { channel = item }
+            return !channel.isEmpty && channel.allSatisfy { byte in
                 switch byte {
-                case 43, 45, 48...57, 65...90, 95, 97...122: return true
+                case 48...57, 65...90, 95, 97...122: return true
                 default: return false
                 }
             }

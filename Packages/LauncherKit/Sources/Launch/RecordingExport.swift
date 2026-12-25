@@ -117,8 +117,12 @@ public struct RecordingExport: Sendable {
         if manifest.logIdentities?.timeline != nil, verifiedTimeline != nil {
             try staging.add(RecordingStore.timeline, from: source)
         } else { staging.omissions.append("timeline.log: omitted because ownership could not be verified") }
-        for path in [RecordingStore.hud, RecordingCollectors.gameLog, RecordingCollectors.systemLog] {
+        for path in [RecordingStore.hud, RecordingCollectors.gameLog] {
             try staging.add(path, from: source)
+        }
+
+        if RecordingCollectors.selectsSystemLog(manifest) {
+            try staging.add(RecordingCollectors.systemLog, from: source)
         }
 
         let evidence = (try? RecordingCollectors.timelineEvidence(in: source, manifest: manifest)) ?? .init()

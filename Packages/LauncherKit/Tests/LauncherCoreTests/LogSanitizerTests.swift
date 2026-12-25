@@ -6,6 +6,19 @@ import TestSupport
 import Testing
 
 struct LogSanitizerTests {
+    @Test func redactsAccountWordsWithoutChangingExistingPathRules() {
+        let sanitizer = LogSanitizer(accountName: "Ada")
+        let wine = "109.900:0010:0012:trace:seh:report ADA adaptive ada_code"
+        let safe = "109.900:0010:0012:trace:seh:report <redacted> adaptive ada_code"
+        #expect(sanitizer.sanitize(wine) == safe)
+        #expect(sanitizer.sanitizeSlow(wine) == safe)
+        #expect(sanitizer.sanitize("Ada /Users/Ada/Games") == "<redacted> ~/Games")
+        #expect(sanitizer.sanitize("name %41da") == "name <redacted>")
+        #expect(LogSanitizer(accountName: "WiNe").sanitize("Wine") == "Wine")
+        #expect(LogSanitizer(accountName: "ab").sanitize("ab") == "ab")
+        #expect(LogSanitizer(accountName: "ann.lee").sanitize("ANN.LEE annZlee") == "<redacted> annZlee")
+    }
+
     @Test func redactsPlantedCorpusAndKeepsDiagnosticFields() {
         let digest = String(repeating: "a", count: 64)
         let sanitizer = LogSanitizer(knownDigests: [digest])

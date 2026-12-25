@@ -24,9 +24,15 @@ package struct RecordingCollectors: Sendable {
     static let summaryReservation: Int64 = 1 << 20
     private static let receiptLimits: [String: Int64] = ["game.log": 32 << 20, "system.log": 32 << 20, "crash/": 80 << 20]
 
+    static func selectsSystemLog(_ manifest: RecordingManifest) -> Bool {
+        manifest.profile != "custom" || manifest.topics.contains("systemLog")
+    }
+
     static func reservation(for manifest: RecordingManifest) -> Int64 {
         receiptLimits.reduce(0) { total, entry in
-            manifest.collected?[entry.key] == nil ? total + entry.value : total
+            guard manifest.collected?[entry.key] == nil,
+                entry.key != "system.log" || selectsSystemLog(manifest) else { return total }
+            return total + entry.value
         }
     }
     private static let maxIdentities = 256
@@ -43,12 +49,16 @@ package struct RecordingCollectors: Sendable {
     /// The recording lock spans these per-file, durable receipts. Reopening
     /// after interruption repeats only work whose receipt did not publish.
     func collect(in folder: ContainedFileSystem, manifest: RecordingManifest) async throws -> RecordingManifest {
-        let reservation = Self.reservation(for: manifest)
-        guard reservation > 0, let endedAt = manifest.endedAt, endedAt >= manifest.startedAt,
-            try hasRoom(in: folder, keeping: reservation) else { return manifest }
-        let interval = manifest.startedAt...endedAt
+        guard let endedAt = manifest.endedAt, endedAt >= manifest.startedAt else { return manifest }
         var result = manifest
         var collected = manifest.collected ?? [:]
+        if !Self.selectsSystemLog(manifest), collected["system.log"] != "not selected" {
+            collected["system.log"] = "not selected"
+            try Self.checkpoint(collected, manifest: &result, in: folder)
+        }
+        let reservation = Self.reservation(for: result)
+        guard reservation > 0, try hasRoom(in: folder, keeping: reservation) else { return result }
+        let interval = manifest.startedAt...endedAt
         let needsEvidence = collected["system.log"] == nil || collected["crash/"] == nil
         let evidence = needsEvidence ? (try? Self.timelineEvidence(in: folder, manifest: manifest)) ?? TimelineEvidence() : TimelineEvidence()
         if collected["game.log"] == nil, try hasRoom(in: folder, keeping: 32 << 20) {

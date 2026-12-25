@@ -135,7 +135,8 @@ enum RecordingSummary {
         section("Last lines", values: wine.lastLines, rows: &rows)
         let frequent = wine.repeats.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map { "\($0.key) \($0.value)" }
         section("Most repeated", values: Array(frequent), rows: &rows)
-        let outcomes = manifest.collected ?? [:]
+        var outcomes = manifest.collected ?? [:]
+        if !RecordingCollectors.selectsSystemLog(manifest) { outcomes["system.log"] = "not selected" }
         let collected = ["game.log", "system.log", "crash/"].map { "\($0): \(outcomes[$0] ?? "collection pending")" }
         section("Collected", values: (collected + failures).map(sanitizer.sanitize), rows: &rows)
         rows.append("Check this archive for private details before you share it.")
