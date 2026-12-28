@@ -40,8 +40,17 @@ extension LaunchConfiguration {
         for (kind, selected) in unpinned.helpers { unpinned.helpers[kind] = .init(id: selected.id) }
         let compatible = try captured.replacingSelections(unpinned).selectingBundle(id: SafeIdentifier(bundleID), pinned: false)
         var selections = compatible.selections
-        // D3DMetal is chosen as a bundle, not as a helper. matches(_:) still compares its version.
-        for (kind, id) in compatibilityComponentIDs where kind != .d3dmetal { selections.helpers[kind] = .init(id: try SafeIdentifier(id)) }
+        for (kind, id) in compatibilityComponentIDs {
+            let id = try SafeIdentifier(id)
+            if kind == .d3dmetal {
+                // DXMT borrowed it from a D3DMetal bundle, so restore one with that exact version.
+                let bundles = captured.catalog.manifest.bundles.filter { $0.backend == .d3dmetal && $0.components.contains(id) }
+                guard let bundle = bundles.first(where: { $0.id == captured.selections.bundles[.d3dmetal]?.id }) ?? bundles.first else {
+                    throw LaunchConfigurationError.previousUnavailable
+                }
+                selections.bundles[.d3dmetal] = .init(id: bundle.id)
+            } else { selections.helpers[kind] = .init(id: id) }
+        }
         return try compatible.replacingSelections(selections)
     }
     func matches(_ selection: LaunchRuntimeSelection) -> Bool {
