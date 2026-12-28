@@ -86,6 +86,7 @@ public enum LaunchResolver {
             required.append(.surroundAudio)
         }
         if settings.unlockFPS && GenshinFps.applies(to: recipe.game) { required.append(.genshinFps) }
+        if RosettaCodeRegions.needsD3DMetalLibrary(game: recipe.game, backend: settings.backend) { required.append(.d3dmetal) }
         return required
     }
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
@@ -163,6 +164,10 @@ public enum LaunchResolver {
                 source: try SafeRelativePath("x86_64-windows/crypt32.dll"), toSystem32: "crypt32.dll"))
         }
         if surroundActive { environment["MACGACHA_SURROUND"] = "1" }
+        if requiredComponents.contains(.d3dmetal) {
+            environment[RosettaCodeRegions.variable] = RosettaCodeRegions.libraryPath
+                .resolved(against: try requiredRoot(.d3dmetal, in: componentRoots)).path
+        }
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { environment[key] = proxy }

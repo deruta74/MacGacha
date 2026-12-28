@@ -332,6 +332,25 @@ import GameLibrary
         #expect(try await service.snapshot().selections == current.selections)
     }
 
+    @Test func previousSnapshotAcceptsD3DMetalBorrowedByDXMT() async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let manifestURL = root.appendingPathComponent("App/Resources/runtime-manifest.json")
+        let manifest = try await BlockingIO.run { try RuntimeManifest.load(from: manifestURL) }
+        let captured = try await RuntimeCatalogService(baseline: manifest).snapshot()
+        let bundle = try #require(captured.selectedBundle(for: .dxmt)), metal = try #require(captured.selectedBundle(for: .d3dmetal))
+        let graphics = try #require(captured.manifest.components.first { $0.kind == .d3dmetal && metal.components.contains($0.id) })
+        var settings = LaunchSettings.defaults(for: "petit-planet"); settings.backend = .dxmt
+        let configuration = LaunchConfiguration(gameBuild: "1", bundleID: bundle.id.rawValue,
+            runtimeProfileID: try #require(captured.profile(for: bundle.id)).rawValue,
+            runtimeDigest: try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)),
+            componentIDs: bundle.components.map(\.rawValue), compatibilityComponentIDs: [.d3dmetal: graphics.id.rawValue],
+            recipeVersion: 1, settings: settings)
+        let retry = try configuration.selectingPrevious(in: captured)
+        #expect(retry.selections.helpers[.d3dmetal] == nil)
+        #expect(retry.selectedBundle(for: .d3dmetal)?.id == metal.id)
+    }
+
     @Test func staleCapturedBuildIDIsRejectedUnderSessionExclusionBeforeSpawn() async throws {
         let f = try await ManagerFixture.make(logsEnabled: false)
         let identity = try await BlockingIO.run { try ContainedFileSystem(root: f.installRoot).rootIdentity() }

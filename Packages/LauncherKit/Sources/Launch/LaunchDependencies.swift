@@ -40,7 +40,8 @@ extension LaunchConfiguration {
         for (kind, selected) in unpinned.helpers { unpinned.helpers[kind] = .init(id: selected.id) }
         let compatible = try captured.replacingSelections(unpinned).selectingBundle(id: SafeIdentifier(bundleID), pinned: false)
         var selections = compatible.selections
-        for (kind, id) in compatibilityComponentIDs { selections.helpers[kind] = .init(id: try SafeIdentifier(id)) }
+        // D3DMetal is chosen as a bundle, not as a helper. matches(_:) still compares its version.
+        for (kind, id) in compatibilityComponentIDs where kind != .d3dmetal { selections.helpers[kind] = .init(id: try SafeIdentifier(id)) }
         return try compatible.replacingSelections(selections)
     }
     func matches(_ selection: LaunchRuntimeSelection) -> Bool {
@@ -101,6 +102,11 @@ public struct LiveLaunchRuntimes: LaunchRuntimeProviding {
             var roots: [ComponentKind: URL] = [:], ids: [ComponentKind: String] = [:]
             if let graphics = manifest.components.first(where: { $0.kind == .d3dmetal && definition.components.contains($0.id) }) {
                 roots[.d3dmetal] = store.installURL(for: graphics)
+            } else if let bundle = manifest.defaultBundle(for: .d3dmetal),
+                let graphics = manifest.components.first(where: { $0.kind == .d3dmetal && bundle.components.contains($0.id) }),
+                records.contains(where: { $0.kind == .d3dmetal && $0.version == graphics.version.rawValue }) {
+                // Some DXMT launches borrow a library from it (see RosettaCodeRegions).
+                roots[.d3dmetal] = store.installURL(for: graphics); ids[.d3dmetal] = graphics.id.rawValue
             }
             for component in manifest.components where [.jadeite, .steamShim, .crypt32Fix, .surroundAudio, .genshinFps].contains(component.kind) {
                 if let current {

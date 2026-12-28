@@ -42,10 +42,33 @@ import Launch
             let wrapper: ComponentKind = recipe.wrapper == .jadeite ? .jadeite : .steamShim
             expected.append(try #require(manifest.components.first { $0.kind == wrapper }).id.rawValue)
         }
+        let borrowsMetal = configuration.backend == .dxmt && GameDefinition.find(configuration.game)?.family == .petitPlanet
+        if borrowsMetal { expected.insert(try #require(manifest.defaultBundle(for: .d3dmetal)).id.rawValue, at: 1) }
         #expect(plan.items.map(\.id) == expected)
         #expect(plan.totalSize != nil)
-        #expect(plan.needsAppleTerms == (configuration.backend == .d3dmetal))
+        #expect(plan.needsAppleTerms == (configuration.backend == .d3dmetal || borrowsMetal))
         #expect(model.missingComponents(for: configuration.game) == !plan.items.isEmpty)
+    }
+
+    @Test(arguments: ["petit-planet", "petit-planet-cn"])
+    func petitPlanetOnDXMTAlsoNeedsD3DMetal(game: String) async throws {
+        let (model, fake, manifest) = try fixture(game, backend: .dxmt, patches: false)
+        let dxmt = try #require(manifest.defaultBundle(for: .dxmt)), metal = try #require(manifest.defaultBundle(for: .d3dmetal))
+        let plan = try #require(model.runtimeSetupPlan(for: game))
+        #expect(plan.items.map(\.id) == [dxmt.id.rawValue, metal.id.rawValue])
+        #expect(plan.needsAppleTerms)
+        // Both bundles share Wine, so its download is counted once.
+        let ids = Set(dxmt.components + metal.components)
+        #expect(plan.totalSize == RuntimeSetupPlan.total(manifest.components.filter { ids.contains($0.id) }.map(\.size)))
+
+        try publish(dxmt.id.rawValue, fake: fake, manifest: manifest)
+        await model.refreshRuntimes()
+        #expect(model.runtimeSetupPlan(for: game)?.items.map(\.id) == [metal.id.rawValue])
+        #expect(model.missingComponents(for: game))
+        try publish(metal.id.rawValue, fake: fake, manifest: manifest)
+        await model.refreshRuntimes()
+        #expect(model.runtimeSetupPlan(for: game) == nil)
+        #expect(!model.missingComponents(for: game))
     }
 
     @Test(arguments: ["genshin-cn", "zzz-cn"], [true, false])
@@ -389,7 +412,10 @@ import Launch
             let root = URL(fileURLWithPath: "/inert/\(id)")
             let installed = InstalledRuntimeBundle(id: bundle.id, root: root, wineBinary: root.appendingPathComponent("bin/wine"),
                 digest: try Digest(algorithm: .sha256, hex: String(repeating: "0", count: 64)), source: .download)
-            fake.state.withLock { $0.bundles[id] = installed }
+            // D3DMetal's own record matters to games that borrow a library from it.
+            let graphics = try manifest.components.filter { $0.kind == .d3dmetal && bundle.components.contains($0.id) }
+                .map { try InstalledComponent(kind: $0.kind, version: $0.version.rawValue, installedAt: Date(), source: .download) }
+            fake.state.withLock { $0.bundles[id] = installed; $0.components.append(contentsOf: graphics) }
         } else {
             let component = try #require(manifest.components.first { $0.id.rawValue == id })
             let installed = try InstalledComponent(kind: component.kind, version: component.version.rawValue, installedAt: Date(), source: .download)
