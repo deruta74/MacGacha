@@ -960,7 +960,7 @@ public actor LaunchManager {
         enableRecoveredLog(context)
         if let name = snapshot.recording, context.recordingAttempt == nil {
             context.recordingAttempt = resumeRecording(name: name, game: snapshot.game)
-            context.recordingAttempt?.append("recording gap: launcher was closed and child output cannot be reattached")
+            context.recordingAttempt?.append(LaunchRecorder.reattachmentGap)
         }
     }
 

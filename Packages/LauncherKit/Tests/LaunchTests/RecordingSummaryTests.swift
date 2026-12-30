@@ -8,6 +8,32 @@ import Testing
 @testable import Launch
 
 struct RecordingSummaryTests {
+    @Test func separatesKnownCaptureGapsFromOutputLostBeforeReception() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let timeline = """
+        2027-01-15T08:00:01.000+00:00 recording gap: launcher was closed and child output cannot be reattached
+        [… 72 bytes dropped by recorder …]
+        """
+        let wine = """
+        ~2027-01-15T08:00:00.000+00:00 [… 15000 bytes dropped by recorder …]
+        [… 12 bytes dropped by recorder …]
+        [… 17 bytes left out …]
+        [… 51 bytes dropped by recorder …]
+        """
+        try fs.writeLaunchAtomically(Data((timeline + "\n").utf8), to: RecordingStore.timeline)
+        try fs.writeLaunchAtomically(Data((wine + "\n").utf8), to: RecordingStore.wine)
+        let report = try RecordingSummary.render(in: fs, manifest: fixture())
+        #expect(report.contains("wine.log: 63 bytes dropped by the recorder queue"))
+        #expect(report.contains("wine.log: 17 bytes omitted between the start and end"))
+        #expect(report.contains("timeline.log: 72 bytes dropped by the recorder queue"))
+        #expect(report.contains("Child output stopped when the launcher closed"))
+        #expect(report.contains("before reaching the recorder"))
+        let withoutInputs = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false, allowWine: false)
+        #expect(!withoutInputs.contains("dropped by the recorder queue"))
+        #expect(!withoutInputs.contains("omitted between"))
+        #expect(!withoutInputs.contains("Child output stopped"))
+    }
+
     @Test func browserSectionNamesEvidenceWithoutCopyingURLsOrBlamingThePage() throws {
         let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
         let game = """

@@ -131,6 +131,10 @@ enum RecordingSummary {
             skip.name + ": " + skip.reason.explanation
         }, rows: &rows)
         if let reason = manifest.stopReason { rows.append("Recording       \(reason)") }
+        var limits = wine.gaps.notes(file: "wine.log") + timeline.gaps.notes(file: "timeline.log")
+        if timeline.reattached { limits.append("Child output stopped when the launcher closed.") }
+        if allowWine { limits.append("Child output is nonblocking. Lines lost before reaching the recorder cannot be counted.") }
+        section("Capture limits", values: limits, rows: &rows)
         if hud.total.frames > 0 {
             let low = wine.slowest.lowFPS.map { "\(decimal($0)) 1% low (retained intervals)" } ?? "1% low unavailable"
             rows.append("FPS             \(decimal(hud.total.fps)) average, \(low), \(decimal(hud.longest)) ms longest frame")
@@ -210,7 +214,31 @@ enum RecordingSummary {
 
     private static func decimal(_ value: Double) -> String { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value) }
 
+    /// Only count explicit markers in retained data. The child writes to a
+    /// nonblocking socket, so the receiver cannot count failed writes there.
+    private struct Gaps {
+        private var dropped: UInt64 = 0
+        private var omitted: UInt64 = 0
+
+        mutating func consume(_ line: String) {
+            guard line.utf8.first == 91, line.utf8.count <= 80,
+                let marker = line.wholeMatch(of: /\[… ([0-9]{1,12}) bytes (dropped by recorder|left out) …\]/),
+                let bytes = UInt64(marker.1) else { return }
+            if marker.2 == "left out" { omitted += bytes }
+            else { dropped += bytes }
+        }
+
+        func notes(file: String) -> [String] {
+            var notes: [String] = []
+            if dropped > 0 { notes.append("\(file): \(dropped) bytes dropped by the recorder queue (retained markers)") }
+            if omitted > 0 { notes.append("\(file): \(omitted) bytes omitted between the start and end") }
+            return notes
+        }
+    }
+
     private struct Timeline {
+        var gaps = Gaps()
+        var reattached = false
         var readyAt: Date?
         var failureStage: String?
         var thermal: [String] = []
@@ -219,9 +247,11 @@ enum RecordingSummary {
         var browser: String?
 
         mutating func consume(_ line: String) {
+            gaps.consume(line)
             guard let space = line.firstIndex(of: " ") else { return }
             let message = line[line.index(after: space)...]
-            if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
+            if message == LaunchRecorder.reattachmentGap { reattached = true }
+            else if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
             else if message == "user marker", line.utf8.count <= 80, RecordingText.timestamp(line[..<space]) != nil {
                 if markers.count == 32 { markers.removeFirst() }
                 markers.append(line)
@@ -256,6 +286,7 @@ enum RecordingSummary {
         var repeats: [String: UInt64] = [:]
         var unhandled: Exception?
         var dispatch: Exception?
+        var gaps = Gaps()
         var browser = BrowserSignals()
         var surround = SurroundSignals()
         var slowest = Slowest()
@@ -268,6 +299,7 @@ enum RecordingSummary {
                 browser.consume(line)
                 surround.consume(line)
             }
+            if line.utf8.first == 91 { gaps.consume(line) }
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),
                 let count = UInt64(match.1) {
                 tally(String(match.2), count: count)

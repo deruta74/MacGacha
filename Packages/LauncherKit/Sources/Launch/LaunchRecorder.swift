@@ -60,7 +60,7 @@ package final class LaunchRecorder: Sendable {
             }
         }
 
-        let data: Data
+        var data: Data
         let source: Source
         let lostBefore: Int64
         let lostLineEnd: Bool
@@ -115,8 +115,24 @@ package final class LaunchRecorder: Sendable {
         var reason: String?
         var closed = false
         var failureReason: String?
+
+        // Keep the packet limit from evicting many small writes in one
+        // millisecond. Never combine across a partial line or a loss marker.
+        mutating func coalesce(_ data: Data, receipt: Receipt, maxBytes: Int) -> Bool {
+            guard receipt.startsLine, data.last == 10, child.lost == 0,
+                data.count <= maxBytes - child.bytes, let index = packets.indices.last,
+                case .child(let previous) = packets[index].source,
+                packets[index].data.count <= block - data.count, packets[index].data.last == 10 else { return false }
+            func millisecond(_ date: Date) -> Double { (date.timeIntervalSinceReferenceDate * 1000).rounded(.down) }
+            let stamp = millisecond(previous.remaining)
+            guard millisecond(receipt.first) == stamp, millisecond(receipt.remaining) == stamp else { return false }
+            packets[index].data.append(data)
+            child.bytes += data.count
+            return true
+        }
     }
 
+    static let reattachmentGap = "recording gap: launcher was closed and child output cannot be reattached"
     private static let hudMarker = Data(" metal-HUD: ".utf8)
     private static let block = 64 << 10
     private static let reducedBelow: Int64 = 5 << 30
@@ -130,7 +146,9 @@ package final class LaunchRecorder: Sendable {
     private let eventObservation = Mutex<(RecordingEvents, Task<Void, Never>)?>(nil)
     private let owner: Mutex<InstallLock?>
     private let monitor = Mutex<Task<Void, Never>?>(nil)
-    private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .utility)
+    // A utility writer can starve behind other work while the socket reader
+    // fills the bounded queue. Keep the writer below the reader's priority.
+    private let writer = DispatchQueue(label: "MacGacha.recording.writer", qos: .default)
     private let done = DispatchGroup()
     private let socket: LogOutputSocket?
     private let fs: ContainedFileSystem
@@ -247,7 +265,7 @@ package final class LaunchRecorder: Sendable {
         self.failure = failure
         self.beforeWrite = beforeWrite
         done.enter()
-        socket?.source.setEventHandler { [weak self] in self?.drain(turns: 16) }
+        socket?.source.setEventHandler { [weak self] in self?.drain(turns: 64) }
         socket?.source.activate()
         monitor.withLock { $0 = Task { [weak self, clock] in
             while !Task.isCancelled {
@@ -393,12 +411,22 @@ package final class LaunchRecorder: Sendable {
 
     private func drain(turns: Int) {
         guard let socket else { return }
-        var buffer = [UInt8](repeating: 0, count: Self.block)
-        for _ in 0..<turns {
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(socket.input, $0.baseAddress, $0.count) }
-            if count < 0 && errno == EINTR { continue }
-            guard count > 0 else { break }
-            receive(Data(buffer.prefix(count)))
+        // Batch the short writes already in the socket before using a queue
+        // slot. Never wait for another write just to fill the block.
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Self.block) { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var used = 0
+            for _ in 0..<turns {
+                let count = Darwin.read(socket.input, base + used, buffer.count - used)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { break }
+                used += count
+                if used == buffer.count {
+                    receive(Data(bytes: base, count: used))
+                    used = 0
+                }
+            }
+            if used > 0 { receive(Data(bytes: base, count: used)) }
         }
     }
 
@@ -409,6 +437,12 @@ package final class LaunchRecorder: Sendable {
         let receivedAt = now()
         frame.withLock { frame in
             let first = frame.receivedAt ?? receivedAt
+            if frame.data.isEmpty, data.last == 10 {
+                let receipt = Receipt(startsLine: frame.startsLine, first: first, remaining: receivedAt)
+                enqueue(data, source: .child(receipt))
+                frame = Frame()
+                return
+            }
             frame.data.append(data)
             if let newline = frame.data.lastIndex(of: 10) {
                 let end = frame.data.index(after: newline)
@@ -436,6 +470,9 @@ package final class LaunchRecorder: Sendable {
     private func enqueue(_ data: Data, source: Packet.Source, requireActive: Bool = false) -> Bool {
         pending.withLock { pending in
             guard !pending.closed, !requireActive || pending.reason == nil else { return false }
+            if case .child(let receipt) = source, pending.coalesce(data, receipt: receipt, maxBytes: limits.bufferBytes) {
+                return true
+            }
             let child = source.isChild
             let lost = if child {
                 pending.child.admit(data.count, maxBytes: limits.bufferBytes, maxPackets: limits.bufferPackets)
@@ -577,25 +614,24 @@ package final class LaunchRecorder: Sendable {
             guard let base = bytes.baseAddress else { return data }
             var output = Data()
             var offset = 0, copied = 0
-            var firstPrefix: Data?, laterPrefix: Data?
+            var laterPrefix: Data?
             var changed = false
-            let start = data.startIndex
             while offset < bytes.count {
                 let newline = memchr(base.advanced(by: offset), 10, bytes.count - offset)
                 let end = newline.map { base.distance(to: UnsafeRawPointer($0)) + 1 } ?? bytes.count
                 let first = offset == 0
                 let startsLine = !first || receipt.startsLine
-                let decision = startsLine ? state.limiter?.inspect(UnsafeRawBufferPointer(rebasing: bytes[offset..<end])) : nil
+                let line = UnsafeRawBufferPointer(rebasing: bytes[offset..<end])
+                let decision = startsLine ? state.limiter?.inspect(line) : nil
                 if startsLine { state.suppressContinuation = decision?.suppress == true }
-                let stamp = startsLine && decision?.isWine != true && !Self.hasTimestamp(data[(start + offset)..<(start + end)])
+                let stamp = startsLine && decision?.isWine != true && !Self.hasTimestamp(line)
                 if decision?.summaries != nil || stamp || state.suppressContinuation {
-                    output.append(data[(start + copied)..<(start + offset)])
+                    if !changed && stamp { output.reserveCapacity(bytes.count + bytes.count / 8) }
+                    if copied < offset { output.append(contentsOf: bytes[copied..<offset]) }
                     if let summaries = decision?.summaries { output.append(summaries) }
                     if stamp {
-                        if first {
-                            let prefix = firstPrefix ?? timestampPrefix(receipt.first)
-                            firstPrefix = prefix
-                            output.append(prefix)
+                        if first && receipt.first != receipt.remaining {
+                            output.append(timestampPrefix(receipt.first))
                         } else {
                             let prefix = laterPrefix ?? timestampPrefix(receipt.remaining)
                             laterPrefix = prefix
@@ -609,7 +645,7 @@ package final class LaunchRecorder: Sendable {
                 offset = end
             }
             guard changed else { return data }
-            output.append(data[(start + copied)...])
+            if copied < bytes.count { output.append(contentsOf: bytes[copied...]) }
             return output
         }
     }
@@ -618,7 +654,7 @@ package final class LaunchRecorder: Sendable {
         Data(("~" + time.formatted(timestampStyle) + " ").utf8)
     }
 
-    private static func hasTimestamp(_ line: Data.SubSequence) -> Bool {
+    private static func hasTimestamp(_ line: UnsafeRawBufferPointer) -> Bool {
         let start = line.startIndex
         // NSLog emits a calendar date followed by a wall-clock time.
         if line.count >= 19, line[start + 4] == 45 {
