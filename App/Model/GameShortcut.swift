@@ -74,6 +74,7 @@ enum GameShortcut {
             "CFBundleExecutable": "launch", "CFBundleIdentifier": bundleID(gameID, profile),
             "CFBundleName": name, "CFBundleDisplayName": name, "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleInfoDictionaryVersion": "6.0",
+            "LSApplicationCategoryType": "public.app-category.games",
             "LSUIElement": true, gameIDKey: gameID,
         ]
         if hasIcon { plist["CFBundleIconFile"] = "AppIcon" }

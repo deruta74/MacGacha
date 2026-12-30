@@ -235,6 +235,10 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 5. If the change adds a module, script, feature or rule, update this file in the same PR, and `ROADMAP.md` (plus the README Features list when it changes) when a user-visible feature lands.
 6. Workflow actions use immutable commit references, checked by the catalog policy suite. CI (`.github/workflows/ci.yml`) must pass on the PR's latest commit. PRs are squash-merged.
 
+## Shortcut category
+
+- New and recreated game shortcuts, including fixed Wine profiles, declare the Games category. Apple Games decides whether to list them.
+
 ## Game update queue
 
 - `UpdateQueue`, `AppModel+UpdateQueue` and `UpdateQueueEnvironment` own the ordered queue and its settings. The contained `update-queue.json` under the app data root is loaded and atomically saved on BlockingIO. Migrate `updateQueue.v1` defaults after a successful write. Keep launcher edition order and display names, with all five HI3 servers grouped in the automatic-check picker.
