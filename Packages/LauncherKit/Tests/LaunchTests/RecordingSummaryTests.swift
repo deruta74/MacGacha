@@ -62,6 +62,27 @@ struct RecordingSummaryTests {
         #expect(!withoutWine.contains("Vulkan error"))
     }
 
+    @Test func commandFailuresUseTheNewestTimestampInEitherLog() {
+        func event(_ timestamp: String) -> String {
+            "[\(timestamp):ERROR:command_buffer_proxy_impl.cc(125)] ContextResult::kTransientFailure: Failed to send GpuControl.CreateCommandBuffer."
+        }
+        for (earlier, later, expected) in [
+            ("1226/223021.043", "1226/223030.930", "22:30:30.930"),
+            ("1226/223030.909", "1226/223030.919", "22:30:30.919"),
+            ("1226/235959.999", "1227/000001.001", "00:00:01.001"),
+            ("1231/235959.999", "0101/000000.000", "00:00:00.000")
+        ] {
+            var first = BrowserSignals(), second = BrowserSignals()
+            first.consume(event(earlier))
+            second.consume("~2026-12-26T22:30:30.930+01:00 " + event(later))
+            let result = [expected + " last GPU command buffer failure"]
+            #expect(first.observations(supplementedBy: second) == result)
+            #expect(second.observations(supplementedBy: first) == result)
+            second.consume(event(earlier))
+            #expect(second.observations(supplementedBy: .init()) == result)
+        }
+    }
+
     @Test func browserExitMetadataKeepsOnlySigned32BitCodes() {
         for raw in ["-1073741819", "2147483648", "1504875130_private", "42 https://example.org", "unavailable"] {
             var signals = BrowserSignals()
