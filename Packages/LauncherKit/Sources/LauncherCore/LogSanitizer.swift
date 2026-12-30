@@ -32,6 +32,15 @@ public struct LogSanitizer: Sendable {
         }.map { $0.lowercased() })
     }
 
+    // CEF logs page text and sometimes a complete inline document, even
+    // through Wine's quoted dispatch_exception copies. Keep only the receipt
+    // or Wine header. URL query stripping cannot bound the document itself.
+    private static let pageContent = try! NSRegularExpression(
+        pattern: #"(?i):console\(|\bjavascript:|\bdata:(?=\S|[ \t]*(?:[,;]|[a-z0-9!#$&^_.+-]++/))"#)
+    private static let consoleStart = try! NSRegularExpression(pattern: #"(?i):console\([0-9]+\)\]"#)
+    private static let consoleSource = try! NSRegularExpression(pattern: #"(?i)",[ \t]+source:"#)
+    private static let cefRecord = try! NSRegularExpression(
+        pattern: #"^\[(?:[0-9]+:[0-9]+:)?[0-9]{4}/[0-9]{6}\.[0-9]{3,6}:[A-Z]+:[A-Za-z0-9_.-]+\([0-9]+\)\] "#)
     private static let url = try! NSRegularExpression(
         pattern: #"(?i)(\b[a-z][a-z0-9+.-]{1,20}:(?://|\\/\\/)[^\s"'<>?#]*?)(?:[?#]|%3f|%23)[^\s"'<>]*"#)
     private static let userInfo = try! NSRegularExpression(pattern: #"(?i)(\b[a-z][a-z0-9+.-]{1,20}://)[^/\s"'<>@]+@"#)
@@ -110,6 +119,9 @@ public struct LogSanitizer: Sendable {
         let header = wineHeader ?? Self.receiptEnd(line) ?? line.startIndex
         let prefix = line[..<header]
         var text = String(line[header...])
+        if text.contains(":"), Self.matches(Self.pageContent, text) {
+            return prefix + (wineHeader == nil ? "<redacted>" : " <redacted>")
+        }
         if let policy = line.utf8.withContiguousStorageIfAvailable({ bytes in
             Self.wineHeader(UnsafeRawBufferPointer(bytes)).flatMap {
                 Self.networkPolicy(UnsafeRawBufferPointer(bytes), header: $0)
@@ -130,7 +142,10 @@ public struct LogSanitizer: Sendable {
             text = Self.redactFormFields(text)
         }
         text = Self.stripURLSecrets(text)
-        if text.contains("%") { text = Self.stripURLSecrets(Self.decodePercent(text)) }
+        if text.contains("%") {
+            text = Self.stripURLSecrets(Self.decodePercent(text))
+            if Self.matches(Self.pageContent, text) { return prefix + (wineHeader == nil ? "<redacted>" : " <redacted>") }
+        }
         if Self.containsPrivateOption(text) { return prefix + (wineHeader == nil ? "<redacted>" : " <redacted>") }
         if text.contains("/") {
             if text.localizedCaseInsensitiveContains("/Volumes/") { text = Self.replace(Self.volume, in: text, with: "/Volumes/<volume>") }
@@ -620,6 +635,7 @@ public struct LogSanitizer: Sendable {
         private var mayFold = false
         private var compositeDepth = 0
         private var quotedContinuation = false
+        private var consoleContinuation = false
         private var multipartRemaining = 0
         private var outputBuffer = Data()
         private var records: [String] = []
@@ -639,8 +655,8 @@ public struct LogSanitizer: Sendable {
             self.unityTail = unityTail
         }
 
-        /// Replay just enough preceding lines to recover a multipart part at
-        /// a cut. Read a partial first line whole so its header can be seen.
+        /// Recover multipart and console context at an excerpt cut. Read
+        /// a partial first line whole so its header can be seen.
         mutating func prepareCut(in input: FileHandle, at cut: Int64) throws -> Int64 {
             guard cut > 0 else { return cut }
             if unityTail {
@@ -684,7 +700,7 @@ public struct LogSanitizer: Sendable {
                 var cursor = complete || offset > 0 ? start + 1 : context.startIndex
                 while cursor < firstSelectedLine, let newline = context[cursor..<firstSelectedLine].firstIndex(of: 10) {
                     if newline - cursor <= LogSanitizer.lineLimit {
-                        _ = dropsMultipart(String(decoding: context[cursor..<newline], as: UTF8.self))
+                        observeSkippedLine(String(decoding: context[cursor..<newline], as: UTF8.self))
                     } else if multipartRemaining > 0 {
                         multipartRemaining -= 1
                     }
@@ -702,7 +718,7 @@ public struct LogSanitizer: Sendable {
                 // A spliced line fragment cannot establish a multipart boundary.
                 if unityTail { return }
                 if length <= LogSanitizer.lineLimit, let raw = String(data: data, encoding: .utf8) {
-                    _ = dropsMultipart(raw)
+                    observeSkippedLine(raw)
                 } else if multipartRemaining > 0 {
                     multipartRemaining -= 1
                 }
@@ -726,9 +742,10 @@ public struct LogSanitizer: Sendable {
                 mayFold = false
                 compositeDepth = 0
                 quotedContinuation = false
+                consoleContinuation = false
                 return
             }
-            if multipartBody { return }
+            if multipartBody || dropsConsoleContinuation(raw) { return }
             if seekingRecord {
                 if unityTail {
                     let blank = raw.isEmpty || raw == "\r"
@@ -774,6 +791,11 @@ public struct LogSanitizer: Sendable {
             mayFold = false
             let safe = sanitizer.sanitize(next)
             let changes = safe != raw && safe.contains("<redacted>")
+            if changes, Self.matches(LogSanitizer.consoleStart, raw) {
+                consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+                pending = safe
+                return
+            }
             if changes, let last = raw.lastIndex(where: { $0 == ":" || $0 == "=" }) {
                 let value = raw[raw.index(after: last)...].trimmingCharacters(in: .whitespacesAndNewlines)
                 if value.hasPrefix("{") || value.hasPrefix("[") { compositeDepth = max(0, Self.bracketDelta(value)) }
@@ -785,6 +807,25 @@ public struct LogSanitizer: Sendable {
             continued = compositeDepth <= 0 && !quotedContinuation && (Self.opensValue(raw)
                 || (changes && (raw.hasSuffix("\\") || LogSanitizer.containsPrivateOption(raw, awaitingValue: true))))
             pending = safe
+        }
+
+        private mutating func observeSkippedLine(_ raw: String) {
+            if dropsMultipart(raw) || dropsConsoleContinuation(raw) { return }
+            if Self.matches(LogSanitizer.consoleStart, raw) {
+                consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+            }
+        }
+
+        private mutating func dropsConsoleContinuation(_ raw: String) -> Bool {
+            guard consoleContinuation else { return false }
+            // The recorder timestamps every physical line. Page text can
+            // itself contain quotes. CEF appends a source field at the end.
+            if LogSanitizer.wineHeader(raw) != nil || Self.matches(LogSanitizer.cefRecord, String(Self.receiptBody(raw))) {
+                consoleContinuation = false
+                return false
+            }
+            if Self.matches(LogSanitizer.consoleSource, raw) { consoleContinuation = false }
+            return true
         }
 
         private mutating func dropsMultipart(_ raw: String) -> Bool {

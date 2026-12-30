@@ -19,6 +19,9 @@ struct RecordingExportTests {
         101.105:0001:0002:trace:process:spawn ["--password", "ArraySecret!"]
         101.205:0001:0002:trace:process:spawn --pass"word" SplitSecret!
         101.305:0001:0002:trace:process:spawn --password\u{00A0}HiddenSecret!
+        [1230/042513.298:INFO:CONSOLE(1)] "Local Alias", source: data:text/html,<body>Hidden Page</body>
+        101.400:0001:0002:warn:seh:dispatch_exception "[1230/042513.298:INFO:CONSOLE(1)] \\"Console Alias\\", source: data:text/html,<body>Page Copy</body>\\n"
+        [1230/042513.460:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-1073741819
         102.005:0001:0002:err:browser:render Failed to create surface
 
         """
@@ -39,7 +42,9 @@ struct RecordingExportTests {
         for path in [RecordingStore.wine, RecordingSummary.path] {
             let text = String(decoding: try extracted.readFile(at: path, maxBytes: 1 << 20), as: UTF8.self)
             #expect(text.contains("Failed to create surface"))
-            for word in ["Winter Garden", "Hidden Flower", "TinyCanary", "ArraySecret!", "SplitSecret!", "HiddenSecret!"] {
+            if path == RecordingSummary.path { #expect(text.contains("STATUS_ACCESS_VIOLATION")) }
+            for word in ["Winter Garden", "Hidden Flower", "TinyCanary", "ArraySecret!", "SplitSecret!", "HiddenSecret!",
+                "Local Alias", "Hidden Page", "Console Alias", "Page Copy"] {
                 #expect(!text.contains(word))
             }
         }

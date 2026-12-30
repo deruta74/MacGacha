@@ -41,7 +41,8 @@ struct RecordingMaintenanceTests {
         await running.waitUntilFinished()
     }
 
-    @Test func oldSummaryIsWithheldUntilSanitizedWithCurrentRules() async throws {
+    @Test(arguments: [nil, 3] as [Int?])
+    func oldSummaryIsWithheldUntilSanitizedWithCurrentRules(version: Int?) async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url)
         let recorder = try makeRecorder(temp.url, game: "zzz")
         recorder.finish(reason: "ended")
@@ -49,6 +50,7 @@ struct RecordingMaintenanceTests {
         let fs = try ContainedFileSystem(root: recorder.directory)
         var manifest = try RecordingStore.read(fs)
         manifest.summarySanitized = true
+        manifest.summarySanitizerVersion = version
         try RecordingStore.write(manifest, fs: fs)
         try fs.writeLaunchAtomically(Data("stale untrusted summary".utf8), to: RecordingSummary.path)
         #expect(try RecordingExport.diagnosticRecordings(paths: paths).first?.summarySanitized == false)

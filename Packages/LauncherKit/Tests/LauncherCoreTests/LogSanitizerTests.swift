@@ -6,6 +6,68 @@ import TestSupport
 import Testing
 
 struct LogSanitizerTests {
+    @Test func dropsBrowserConsoleTextAndInlinePageSources() throws {
+        let sanitizer = LogSanitizer()
+        let wine = "109297.780:0020:0024:warn:seh:dispatch_exception "
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let page = #"[1230/042513.298:INFO:CONSOLE(1)] "Login for Magnolia", source: data:text/html,<body style="color: red">Orchid</body> (1)"#
+        let lines = [page, stamp + page, wine + "\"" + page.replacingOccurrences(of: "\"", with: #"\""#) + #"\n""#,
+            #"[1230/042514.500:WARNING:CONSOLE(12)] "Orchid", source: https://example.test/Magnolia"#,
+            "Navigation to DaTa:text/plain;charset=utf-8,Magnolia Orchid",
+            "open data:;base64,T3JjaGlk", "load data:,Orchid", "source: data: text/plain,Orchid",
+            wine + "nav data%253Atext%252Fhtml%252COrchid", "source: javascript:show('Orchid')"]
+        for line in lines {
+            let clean = sanitizer.sanitize(line)
+            #expect(clean.contains("<redacted>"))
+            #expect(!clean.contains("Orchid") && !clean.contains("Magnolia") && !clean.contains("T3JjaGlk"))
+            #expect(clean == sanitizer.sanitizeSlow(line))
+            #expect(sanitizer.sanitize(clean) == clean)
+        }
+        #expect(sanitizer.sanitize(wine + page).hasPrefix(wine))
+        #expect(sanitizer.sanitize(stamp + page).hasPrefix(stamp))
+        let gpu = "[1230/042513.460:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-1073741819"
+        let ordinary = "metadata: sample frames, data: 12 bytes"
+        for line in [gpu, ordinary, wine + "data received"] { #expect(sanitizer.sanitize(line) == line) }
+        let input = (lines + [gpu]).joined(separator: "\n")
+        let log = String(decoding: try sanitizer.sanitizeDiagnosticLog(Data(input.utf8)), as: UTF8.self)
+        #expect(log.contains(gpu))
+        #expect(!log.contains("Orchid") && !log.contains("Magnolia") && !log.contains("T3JjaGlk"))
+    }
+
+    @Test func protectsConsoleContinuationsAcrossQuotesAndExcerptCuts() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let error = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled"
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"My \"private\" page\r\n"
+        let extra = stamp + "\"quoted\" title\r\n"
+        let last = stamp + "Hidden name\", source: https://example.test/Account (3)\r\n"
+        let next = stamp + "Browser ready\r\n" + stamp + error + "\r\n"
+        let input = first + extra + last + next
+        for offset in [0, 11, first.utf8.count, first.utf8.count + 4, (first + extra).utf8.count] {
+            let log = try copyLog(input, cut: offset)
+            for text in ["private", "quoted", "Hidden name", "Account"] { #expect(!log.contains(text)) }
+            #expect(log.contains(next))
+        }
+        let unfinished = first + extra + stamp + "Hidden detail\r\n"
+        for fresh in [stamp + error, "109.900:0010:0012:trace:seh:keep ()"] {
+            let log = try copyLog(unfinished + fresh + "\n")
+            #expect(!log.contains("Hidden detail"))
+            #expect(log.contains(fresh))
+        }
+    }
+
+    @Test func hidesWrappedConsoleMessagesBeforeSavingTheNextBrowserError() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let error = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled"
+        for prefix in ["", stamp] {
+            let lines = ["[1230/042513.298:INFO:CONSOLE(1)] \"Private page",
+                "Jane's shopping list", "April visit\", source: https://example.test/Account (3)", error]
+            let data = Data(lines.map { prefix + $0 }.joined(separator: "\r\n").utf8)
+            let log = String(decoding: try LogSanitizer().sanitizeDiagnosticLog(data), as: UTF8.self)
+            for text in ["Private page", "shopping list", "April visit", "Account"] { #expect(!log.contains(text)) }
+            #expect(log.contains(error))
+        }
+    }
+
     @Test(arguments: [#"--pass"word" RoseGarden!"#, "--password\u{00A0}RoseGarden!",
         #"--pass\word RoseGarden!"#, #"["--password", "RoseGarden!"]"#,
         #"argv={L\"--password\", L\"RoseGarden!\"}"#, #"["--access-token","RoseGarden!"]"#,
