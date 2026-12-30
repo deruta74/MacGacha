@@ -840,7 +840,14 @@ public struct LogSanitizer: Sendable {
         }
 
         private mutating func observeConsoleStart(_ raw: String) -> Bool {
-            guard raw.utf8.contains(93), Self.matches(LogSanitizer.consoleStart, raw) else { return false }
+            // A CEF console opener always ends in a closing bracket. Check its
+            // UTF-8 byte before invoking the regex on every Wine trace line.
+            var line = raw
+            let possibleOpener = line.withUTF8 { bytes in
+                guard let base = bytes.baseAddress else { return false }
+                return memchr(base, 93, bytes.count) != nil
+            }
+            guard possibleOpener, Self.matches(LogSanitizer.consoleStart, raw) else { return false }
             console = Self.matches(LogSanitizer.consoleSource, raw) ? .clear : .message
             return true
         }

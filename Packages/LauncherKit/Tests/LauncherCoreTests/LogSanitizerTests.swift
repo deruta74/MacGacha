@@ -103,9 +103,11 @@ struct LogSanitizerTests {
         let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"Private page\n"
         let last = stamp + "Private name\", source: https://example.test/Account (3)\n"
         let next = stamp + "Browser ready\n"
-        let log = try copyLog("password=\n" + first + last + next)
-        #expect(!log.contains("Private") && !log.contains("Account"))
-        #expect(log.contains(next))
+        for prefix in ["", "日志 🔎 "] {
+            let log = try copyLog("password=\n" + prefix + first + last + next)
+            #expect(!log.contains("Private") && !log.contains("Account"))
+            #expect(log.contains(next))
+        }
     }
 
     @Test func hidesWrappedConsoleMessagesBeforeSavingTheNextBrowserError() throws {
