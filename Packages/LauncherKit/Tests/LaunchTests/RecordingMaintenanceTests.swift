@@ -41,6 +41,24 @@ struct RecordingMaintenanceTests {
         await running.waitUntilFinished()
     }
 
+    @Test func oldSummaryIsWithheldUntilSanitizedWithCurrentRules() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        var manifest = try RecordingStore.read(fs)
+        manifest.summarySanitized = true
+        try RecordingStore.write(manifest, fs: fs)
+        try fs.writeLaunchAtomically(Data("stale untrusted summary".utf8), to: RecordingSummary.path)
+        #expect(try RecordingExport.diagnosticRecordings(paths: paths).first?.summarySanitized == false)
+        let collectors = RecordingCollectors(paths: paths, runner: FakeProcessRunner(), crashRoot: nil)
+        try await RecordingStore(paths: paths).maintain(finalize: true, running: [], collectors: collectors)
+        #expect(try RecordingExport.diagnosticRecordings(paths: paths).first?.summarySanitized == true)
+        let updated = try fs.readFile(at: RecordingSummary.path, maxBytes: 512 << 10)
+        #expect(!String(decoding: updated, as: UTF8.self).contains("stale untrusted"))
+    }
+
     @Test func backfillDefersWithoutSpaceAndAutomaticallyContinuesPastOnePass() async throws {
         let temp = try TempDir()
         let paths = AppPaths(root: temp.url), store = RecordingStore(paths: paths)

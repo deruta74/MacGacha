@@ -6,6 +6,61 @@ import TestSupport
 import Testing
 
 struct LogSanitizerTests {
+    @Test(arguments: [#"--pass"word" RoseGarden!"#, "--password\u{00A0}RoseGarden!",
+        #"--pass\word RoseGarden!"#, #"["--password", "RoseGarden!"]"#,
+        #"argv={L\"--password\", L\"RoseGarden!\"}"#, #"["--access-token","RoseGarden!"]"#,
+        "--" + String(repeating: "a", count: 128) + "password RoseGarden!",
+        "GST_" + String(repeating: "A", count: 128) + "TOKEN = RoseGarden!"])
+    func protectsDumpedArguments(_ input: String) {
+        let sanitizer = LogSanitizer()
+        let wine = "101.005:0001:0002:trace:process:spawn "
+        for prefix in ["", wine] {
+            let clean = sanitizer.sanitize(prefix + input)
+            #expect(!clean.contains("RoseGarden!"))
+            #expect(clean.hasPrefix(prefix))
+            #expect(clean == sanitizer.sanitizeSlow(prefix + input))
+        }
+        #expect(sanitizer.sanitize(wine + "end-secret") == wine + "end-secret")
+        let safe = wine + #"["-label", "two words"]"#
+        let clean = sanitizer.sanitize(safe)
+        #expect(clean.contains("-label") && clean.contains("two words"))
+    }
+
+    @Test(arguments: [#"argv = ["--password","#, #"pass --pass"word""#, #"argv[1] = "--access-token""#, "GST_API_KEY = "])
+    func protectsPrivateOptionValuesOnFollowingLines(_ flag: String) throws {
+        let receipt = "~2026-12-25T05:48:01.123+01:00 "
+        for stamp in ["", receipt] {
+            let input = stamp + flag + "\n" + stamp + "\n" + stamp + "\"RoseGarden!\"]\n" + stamp + "Browser resumed\n"
+            let output = try copyLog(input)
+            #expect(!output.contains("RoseGarden!"))
+            #expect(output.contains("Browser resumed"))
+        }
+    }
+
+    @Test(arguments: ["name=\"password\"", "--partial"])
+    func splicedTailIgnoresTheHeaderFragmentAndItsNext64Lines(_ fragment: String) throws {
+        let head = String(repeating: "head\n", count: 80)
+        let input = head + fragment + "\n"
+            + String(repeating: "private text\n", count: 61) + "\nlast private line\nstill private\n\nUnity resumed here\n"
+        let output = try copyLog(input, cut: head.utf8.count, unity: true)
+        #expect(!output.contains("private"))
+        #expect(output.contains("Unity resumed here"))
+    }
+
+    @Test func receiptStampDoesNotEndMultipart() throws {
+        let receipt = "~2026-12-25T05:48:01.123+01:00 "
+        let start = receipt + "Content-Disposition: form-data; name=\"password\"\r\n" + receipt + "\r\n"
+        let part = receipt + "Winter Garden!\r\n" + receipt + "Another private line\r\n"
+        let next = receipt + "--request-body--\r\n" + receipt + "Browser ready\n"
+        let input = start + part + next
+        for offset in [0, 12, start.utf8.count, start.utf8.count + 2] {
+            let output = try copyLog(input, cut: offset)
+            #expect(!output.contains("Winter Garden"))
+            #expect(!output.contains("Another private line"))
+            #expect(output.contains("Browser ready"))
+        }
+    }
+
     @Test func accountRedactionKeepsStructuralTimestampsAndWineHeaders() {
         let trace = LogSanitizer(accountName: "trace")
         let header = "109.900:0010:0012:trace:seh:trace"

@@ -10,6 +10,21 @@ import Testing
 @Suite struct LaunchOptionResolverTests {
     static let capabilities: Set<String> = ["WINEMSYNC", "D3DM_MTL4", "D3DM_ENABLE_METALFX", "D3DM_SUPPORT_DXR"]
 
+    @Test(arguments: [#"--pass"word" RoseGarden!"#, "--password\u{00A0}RoseGarden!", #"--pass\word RoseGarden!"#])
+    func recordsOnlySafeArguments(_ raw: String) throws {
+        let launch = try resolve("starrail", backend: .d3dmetal, options: LaunchOptions(arguments: raw))
+        #expect(launch.arguments.suffix(2) == ["--password", "RoseGarden!"])
+        #expect(launch.launchOptionChanges.first?.value == "<redacted>")
+    }
+
+    @Test func privateVariablesReachTheGameButStayOutOfRecordedChanges() throws {
+        let launch = try resolve("starrail", backend: .d3dmetal,
+            options: LaunchOptions(variables: "GST_AUTH_TOKEN=Sample Secret\nWINE_TEST=safe"))
+        #expect(launch.environment["GST_AUTH_TOKEN"] == "Sample Secret")
+        #expect(launch.launchOptionChanges.first { $0.name == "GST_AUTH_TOKEN" }?.value == "<redacted>")
+        #expect(launch.launchOptionChanges.first { $0.name == "WINE_TEST" }?.value == "safe")
+    }
+
     struct RowCase: Sendable {
         let row: LaunchOptions.Row
         let choice: String

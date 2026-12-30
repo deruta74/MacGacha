@@ -7,6 +7,73 @@ import Testing
 @testable import Launch
 
 struct RecordingExportTests {
+    @Test func exportedZipRemovesStampedFormsAndSecretArguments() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        let lines = """
+        Content-Disposition: form-data; name="password"
+
+        Winter Garden!
+        --request-body--
+        101.005:0001:0002:trace:process:spawn --access-token TinyCanary
+        101.105:0001:0002:trace:process:spawn ["--password", "ArraySecret!"]
+        101.205:0001:0002:trace:process:spawn --pass"word" SplitSecret!
+        101.305:0001:0002:trace:process:spawn --password\u{00A0}HiddenSecret!
+        102.005:0001:0002:err:browser:render Failed to create surface
+
+        """
+        recorder.receiveForTesting(Data(lines.utf8))
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        var details = try RecordingStore.read(fs)
+        details.launchOptionChanges = [.init(name: "arguments", value: #"--pass"word" 'Hidden Flower'"#, replaced: nil)]
+        try RecordingStore.write(details, fs: fs)
+        let runner = SystemProcessRunner()
+        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil).make(recording: recorder.directory)
+        let unpack = temp.url.appendingPathComponent("unpacked")
+        let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/ditto"), arguments: ["-x", "-k", archive.path, unpack.path],
+            environment: [:], currentDirectory: nil, timeout: .seconds(30), timeoutWait: { try await Task.sleep(for: $0) })
+        #expect(result.exitCode == 0)
+        let extracted = try ContainedFileSystem(root: unpack)
+        for path in [RecordingStore.wine, RecordingSummary.path] {
+            let text = String(decoding: try extracted.readFile(at: path, maxBytes: 1 << 20), as: UTF8.self)
+            #expect(text.contains("Failed to create surface"))
+            for word in ["Winter Garden", "Hidden Flower", "TinyCanary", "ArraySecret!", "SplitSecret!", "HiddenSecret!"] {
+                #expect(!text.contains(word))
+            }
+        }
+    }
+
+    @Test func splicedUnityLogDoesNotExportAMultipartBodyAcrossTheCut() async throws {
+        let temp = try TempDir(), paths = AppPaths(root: temp.url)
+        let recorder = try makeRecorder(temp.url, game: "zzz")
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let fs = try ContainedFileSystem(root: recorder.directory)
+        let prefix = try ContainedFileSystem(root: temp.url).createExclusiveDirectory(at: SafeRelativePath("prefix"))
+        let log = try #require(LaunchLogFiles.gameLogPaths(for: "zzz").first { $0.components.last == "output_log.txt" })
+        let file = try prefix.openForWriting(at: SafeRelativePath("drive_c/users/a/\(log)"), truncate: true)
+        let start = "Content-Disposition: form-data; "
+        let tail = "name=\"password\"\r\n\r\nWinter Garden!\r\n--request--\r\n\r\nUnity resumed safely\n"
+        let lines = Data(String(repeating: "ordinary log line\n", count: 80).utf8)
+        try file.write(contentsOf: Data(repeating: 120, count: (8 << 20) - lines.count - 1))
+        try file.write(contentsOf: Data([10]) + lines)
+        try file.write(contentsOf: Data(repeating: 120, count: (1 << 20) - start.utf8.count - 1))
+        try file.write(contentsOf: Data(("\n" + start + tail).utf8))
+        try file.write(contentsOf: Data(repeating: 120, count: (24 << 20) - tail.utf8.count))
+        try file.close()
+        #expect(try RecordingCollectors.copyPlayerLog(game: "zzz", prefix: prefix, to: fs, interval: .distantPast ... .distantFuture))
+        let runner = SystemProcessRunner()
+        let archive = try await RecordingExport(paths: paths, runner: runner, crashRoot: nil).make(recording: recorder.directory)
+        let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/unzip"), arguments: ["-p", archive.path, "game.log"],
+            environment: [:], currentDirectory: nil, timeout: .seconds(30), timeoutWait: { try await Task.sleep(for: $0) })
+        #expect(result.exitCode == 0)
+        let text = String(decoding: result.stdout, as: UTF8.self)
+        #expect(!text.contains("Winter Garden"))
+        #expect(text.contains("Unity resumed safely"))
+    }
+
     @Test func archiveClaimsTheSelectedIdentityAndKeepsItFromCleanup() async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url)
         let recorder = try makeRecorder(temp.url, game: "zzz")
@@ -234,7 +301,9 @@ struct RecordingExportTests {
         try RecordingStore.write(manifest, fs: folder)
         let output = try folder.openForWriting(at: RecordingCollectors.gameLog, truncate: true)
         let padding = Data(String(repeating: String(repeating: "x", count: 65_536) + "\n", count: 16).utf8)
-        let tail = "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
+        // The first 64 lines after a splice have no trusted multipart context.
+        let tail = "fragment\n\npossibly detached private value\n" + String(repeating: "continuation\n", count: 64)
+            + "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
             + (hasBoundary ? "\n  indented-credential\n\n[Unity] Loaded scene from local assets\n" : "[Unity] No boundary\n")
         var bytes = 0
         for _ in 0..<7 { try output.write(contentsOf: padding); bytes += padding.count }
@@ -250,6 +319,7 @@ struct RecordingExportTests {
             let summary = String(decoding: try stage.readFile(at: RecordingSummary.path, maxBytes: 64 << 10), as: UTF8.self)
             #expect(game.contains("Loaded scene from local assets") == hasBoundary)
             #expect(summary.contains("game.log: tail discarded because no complete Unity record was found") == !hasBoundary)
+            #expect(!game.contains("possibly detached private value"))
             for secret in ["partial-credential", "continuing-password", "indented-credential", "folded password value"] { #expect(!game.contains(secret)) }
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())

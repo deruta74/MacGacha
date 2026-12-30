@@ -66,6 +66,30 @@ public struct LogSanitizer: Sendable {
         pattern: #"(?i)(?<![0-9a-z.:])(?=[0-9a-f:.]*:[0-9a-f:.]*:)[0-9a-f:.]+(?:%[0-9a-z_.-]+)?(?![0-9a-z.:])"#)
     private static let opaque = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9_+/-])[A-Za-z0-9_+/-]{24,}={0,2}(?![A-Za-z0-9_+/-])"#)
+    // Find whole names first so even very long names need just one scan.
+    private static let optionName = try! NSRegularExpression(
+        pattern: #"(?i)(?<![a-z0-9_])L?(?:--?|GST_|WINE|MTL_|D3DM_|DXMT_|MACGACHA_)[a-z0-9_][a-z0-9_-]*+"#)
+    private static let privateName = try! NSRegularExpression(
+        pattern: #"(?i)pass|secret|token|ticket|cookie|credential|auth|api[_-]?key|session[_-]?id"#)
+
+    /// Wine may log a command line, an escaped string or an argv array. A
+    /// sensitive name anywhere makes the argument boundaries untrustworthy.
+    package static func containsPrivateOption(_ input: String, awaitingValue: Bool = false) -> Bool {
+        guard input.contains("-") || input.contains("=") || input.contains(":") else { return false }
+        let text = input.contains("\"") || input.contains("'") || input.contains("\\")
+            ? String(decoding: input.utf8.filter { $0 != 34 && $0 != 39 && $0 != 92 }, as: UTF8.self) : input
+        for match in optionName.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let token = text[range]
+            let name = String(token.first == "L" || token.first == "l" ? token.dropFirst() : token[...])
+            guard matches(privateName, name) || Redactor.isSensitive(String(name.drop(while: { $0 == "-" }))) else { continue }
+            if !awaitingValue || text[range.upperBound...].allSatisfy({ $0.isWhitespace || $0 == ":" || $0 == "=" || $0 == "," }) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static let openValue = try! NSRegularExpression(
         pattern: #"(?i)(?:token|ticket|password|passwd|secret|session|cookie|auth_?key|authorization|uid|aid|mid|account|device_?id)["']?\s*[:=]\s*(?:(?:bearer|basic)\s*)?["']?\s*$"#)
     private static let receipt = try! NSRegularExpression(
@@ -107,6 +131,7 @@ public struct LogSanitizer: Sendable {
         }
         text = Self.stripURLSecrets(text)
         if text.contains("%") { text = Self.stripURLSecrets(Self.decodePercent(text)) }
+        if Self.containsPrivateOption(text) { return prefix + (wineHeader == nil ? "<redacted>" : " <redacted>") }
         if text.contains("/") {
             if text.localizedCaseInsensitiveContains("/Volumes/") { text = Self.replace(Self.volume, in: text, with: "/Volumes/<volume>") }
             text = Self.replace(Self.home, in: text, with: "~")
@@ -432,6 +457,8 @@ public struct LogSanitizer: Sendable {
                 dots = 0
                 continue
             }
+            if byte == 45, i + 1 < bytes.count,
+                bytes[i + 1] == 45 || (65...90).contains(bytes[i + 1]) || (97...122).contains(bytes[i + 1]) { return false }
             if identifier(byte) || byte == 45 || byte == 43 {
                 if byte == 101, i + 2 < bytes.count, bytes[i + 1] == 121, bytes[i + 2] == 74 { return false }
                 if byte == 118, i + 2 < bytes.count, bytes[i + 1] == 50, bytes[i + 2] == 95 { return false }
@@ -477,6 +504,31 @@ public struct LogSanitizer: Sendable {
         outputLimit: Int) throws -> CopyResult {
         try process(from: input, to: output, range: range, outputLimit: outputLimit, dropFirst: true,
             unityTail: true)
+    }
+
+    /// Ordinary session and Unity excerpts already have a bounded snapshot
+    /// with multiline JSON redacted. Apply the recording rules to that same
+    /// snapshot before Diagnostics selects any head, tail or line budget.
+    package func sanitizeDiagnosticLog(_ data: Data) throws -> Data {
+        var stream = Stream(sanitizer: self, output: nil, limit: 64 << 20, skipFirst: false, seekingRecord: false, unityTail: false)
+        var result = Data()
+        func append(_ line: String) {
+            result.append(contentsOf: line.utf8)
+            result.append(10)
+        }
+        var start = data.startIndex
+        while start < data.endIndex, !stream.exhausted {
+            try Task.checkCancellation()
+            let end = data[start...].firstIndex(of: 10) ?? data.endIndex
+            try stream.accept(data[start..<end], length: end - start)
+            try stream.deliver(append)
+            start = end + 1
+        }
+        try stream.flush()
+        guard !stream.exhausted else { throw LauncherError.io("Optional log exceeds safe redaction limit") }
+        try stream.deliver(append)
+        if data.last != 10, result.last == 10 { result.removeLast() }
+        return result
     }
 
     package func records(from input: FileHandle, size: Int64, deadline: ContinuousClock.Instant,
@@ -563,6 +615,13 @@ public struct LogSanitizer: Sendable {
         /// a cut. Read a partial first line whole so its header can be seen.
         mutating func prepareCut(in input: FileHandle, at cut: Int64) throws -> Int64 {
             guard cut > 0 else { return cut }
+            if unityTail {
+                // The collector splices the last 24 MiB onto an unrelated
+                // head. Even a blank line may still belong to a multipart
+                // header lost in that gap. Allow a real boundary to end it.
+                multipartRemaining = LogSanitizer.multipartLineLimit
+                return cut
+            }
             let limit = Int(min(cut, Int64(LogSanitizer.multipartLookbehindLimit)))
             var count = min(64 << 10, limit)
             while true {
@@ -612,9 +671,10 @@ public struct LogSanitizer: Sendable {
         mutating func accept(_ data: Data, length: Int) throws {
             if skipFirst {
                 skipFirst = false
+                // A spliced line fragment cannot establish a multipart boundary.
+                if unityTail { return }
                 if length <= LogSanitizer.lineLimit, let raw = String(data: data, encoding: .utf8) {
                     _ = dropsMultipart(raw)
-                    if unityTail { continued = Self.opensValue(raw) }
                 } else if multipartRemaining > 0 {
                     multipartRemaining -= 1
                 }
@@ -678,7 +738,7 @@ public struct LogSanitizer: Sendable {
             }
             if continued {
                 // Drop a detached or folded value, including blank lines before it.
-                continued = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                continued = Self.receiptBody(raw).allSatisfy(\.isWhitespace)
                 return
             }
             let body = Self.receiptBody(raw)
@@ -694,7 +754,8 @@ public struct LogSanitizer: Sendable {
                 }
             }
             mayFold = changes
-            continued = Self.opensValue(raw) || (changes && raw.hasSuffix("\\"))
+            continued = compositeDepth <= 0 && !quotedContinuation && (Self.opensValue(raw)
+                || (changes && (raw.hasSuffix("\\") || LogSanitizer.containsPrivateOption(raw, awaitingValue: true))))
             pending = safe
         }
 
@@ -704,8 +765,12 @@ public struct LogSanitizer: Sendable {
             guard possibleHeader || multipartRemaining > 0 else { return false }
             let body = Self.multipartBody(raw)
             if multipartRemaining > 0 {
-                guard Self.matches(LogSanitizer.multipartBoundary, String(body)) || Self.independentRecord(raw) else {
-                    multipartRemaining -= 1
+                // Receipt timestamps also prefix untimed, multiword form values.
+                let independent = LogSanitizer.receiptEnd(raw) == nil && Self.independentRecord(raw)
+                guard Self.matches(LogSanitizer.multipartBoundary, String(body)) || independent else {
+                    if possibleHeader, Self.matches(LogSanitizer.multipartHeader, String(body)) {
+                        multipartRemaining = LogSanitizer.multipartLineLimit
+                    } else { multipartRemaining -= 1 }
                     return true
                 }
                 multipartRemaining = 0

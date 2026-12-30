@@ -105,6 +105,32 @@ struct RecordingSummaryTests {
         #expect(!excluded.contains("renderer fallback") && !excluded.contains("headphones"))
     }
 
+    @Test(arguments: [#"--pass"word" RoseGarden!"#, "--password\u{00A0}RoseGarden!",
+        #"--pass\word RoseGarden!"#, #"["--password", "RoseGarden!"]"#, #"--password "RoseGarden!"#])
+    func protectsArgumentsInEarlierRecordings(_ raw: String) throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        var data = fixture()
+        data.launchOptionChanges = [.init(name: "arguments", value: raw, replaced: raw)]
+        let text = try RecordingSummary.render(in: fs, manifest: data)
+        #expect(!text.contains("RoseGarden!"))
+        #expect(text.contains("<redacted>"))
+    }
+
+    @Test func summaryMasksPrivateOptions() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        var data = fixture()
+        data.launchOptionChanges = [
+            .init(name: "arguments", value: "--password \"Winter Garden!\" --token MapleGlow5", replaced: nil),
+            .init(name: "GST_AUTH_TOKEN", value: "Star Bloom", replaced: "Pine Forest"),
+            .init(name: "WINEMSYNC", value: "0", replaced: "1")
+        ]
+        let text = try RecordingSummary.render(in: fs, manifest: data)
+        for secret in ["Winter", "Garden!", "MapleGlow5", "Star Bloom", "Pine Forest"] {
+            #expect(!text.contains(secret))
+        }
+        #expect(text.contains("WINEMSYNC = 0 (was 1)"))
+    }
+
     @Test(arguments: [
         ("ended", "", "", false, "ended, cause unknown"),
         ("interrupted", "", "", false, "ended, cause unknown"),

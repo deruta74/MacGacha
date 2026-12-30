@@ -246,7 +246,7 @@ public struct RecordingExport: Sendable {
             guard let (_, manifest) = try? store.openFinished(entry.name) else { continue }
             latest[manifest.game] = DiagnosticRecording(game: manifest.game, folder: entry.name,
                 wine: manifest.logIdentities?.wine, timeline: manifest.logIdentities?.timeline,
-                digests: Set([manifest.launch?.digest].compactMap { $0 }), summarySanitized: manifest.summarySanitized == true)
+                digests: Set([manifest.launch?.digest].compactMap { $0 }), summarySanitized: manifest.hasCurrentSummary)
         }
         return latest.values.sorted { $0.game < $1.game }
     }
