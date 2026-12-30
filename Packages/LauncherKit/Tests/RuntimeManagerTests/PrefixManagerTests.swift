@@ -152,26 +152,27 @@ func readyPrefixKeepsItsFilesAndWineLinksUntouched() async throws {
     #expect(try preserved.map(prefixTestModificationDate) == mtimes)
 }
 
-@Test
+@Test(.timeLimit(.minutes(1)))
 func prefixCancellationPropagatesAndReleasesLock() async throws {
     let temp = try TempDir(); let paths = AppPaths(root: temp.url); let fs = try ContainedFileSystem(root: paths.root)
-    let wine = try prefixTestWine(paths); let started = Mutex(false); let cancelled = Mutex(false)
+    let wine = try prefixTestWine(paths); let started = TestEvent(), hold = TestEvent(), cancelled = Mutex(false)
     let runner = FakeProcessRunner { _ in
-        started.withLock { $0 = true }
-        do { try await Task.sleep(for: .seconds(30)); return prefixTestSuccess() }
+        started.signal()
+        do { try await hold.wait(); return prefixTestSuccess() }
         catch { cancelled.withLock { $0 = true }; throw error }
     }
     let task = Task { try await PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector()).createPrefix(game: "cancel", backend: .dxmt, wineBinary: wine) }
     defer { task.cancel() }
-    try await prefixTestWait { started.withLock { $0 } }
+    try await started.wait()
     task.cancel()
     await #expect(throws: LauncherError.cancelled) { try await task.value }
     #expect(cancelled.withLock { $0 })
     #expect(try fs.itemType(at: prefixTestMarker("cancel", .dxmt)) == nil)
-    let retry = Task { try await PrefixManager(paths: paths, runner: FakeProcessRunner(), inspector: IdlePrefixInspector()).createPrefix(game: "cancel", backend: .dxmt, wineBinary: wine) }
-    let watchdog = Task { try await Task.sleep(for: .seconds(5)); retry.cancel() }
-    defer { watchdog.cancel(); retry.cancel() }
-    _ = try await retry.value
+    // Check release directly before doing any more disk work.
+    let lock = try InstallLock(fs: fs, path: SafeRelativePath("Prefixes/.macgacha-prefix-cancel-dxmt.lock"))
+    lock.release()
+    _ = try await PrefixManager(paths: paths, runner: FakeProcessRunner(), inspector: IdlePrefixInspector())
+        .createPrefix(game: "cancel", backend: .dxmt, wineBinary: wine)
 }
 
 @Test(arguments: ["", "../genshin", "a/b", ".hidden", "a\\b", "white space", String(repeating: "a", count: 129)])
@@ -201,26 +202,31 @@ func symlinkedPrefixesAncestorIsRejected(prefixLeaf: Bool) async throws {
     #expect(try FileManager.default.contentsOfDirectory(atPath: outside.url.path).isEmpty)
 }
 
-@Test
+@Test(.timeLimit(.minutes(1)))
 func concurrentPrefixCallsRunWinebootOnce() async throws {
     let temp = try TempDir(); let paths = AppPaths(root: temp.url); let wine = try prefixTestWine(paths)
-    let started = Mutex(false); let released = Mutex(false)
+    let fs = try ContainedFileSystem(root: paths.root)
+    let lockPath = try SafeRelativePath("Prefixes/.macgacha-prefix-shared-dxmt.lock")
+    let started = TestEvent(), release = TestEvent()
     let runner = FakeProcessRunner { _ in
-        started.withLock { $0 = true }
-        while !released.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+        started.signal()
+        try await release.wait()
         return prefixTestSuccess()
     }
-    let first = Task { try await PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector()).createPrefix(game: "shared", backend: .dxmt, wineBinary: wine) }
-    defer { released.withLock { $0 = true }; first.cancel() }
-    try await prefixTestWait { started.withLock { $0 } }
-    let second = Task { try await PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector()).createPrefix(game: "shared", backend: .dxmt, wineBinary: wine) }
-    defer { second.cancel() }
-    try await Task.sleep(for: .milliseconds(50))
+    let manager = PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector())
+    async let first = manager.createPrefix(game: "shared", backend: .dxmt, wineBinary: wine)
+    try await started.wait()
+    // Keep wineboot suspended until the second call is inside its I/O executor.
+    let contenderEntered = TestEvent()
+    async let second = BlockingIO.$executorObserver.withValue({ _ in contenderEntered.signal() }) {
+        try await PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector())
+            .createPrefix(game: "shared", backend: .dxmt, wineBinary: wine)
+    }
+    try await contenderEntered.wait()
+    #expect(throws: LauncherError.busy("install root in use")) { try InstallLock(fs: fs, path: lockPath) }
     #expect(runner.invocations.count == 1)
-    released.withLock { $0 = true }
-    let watchdog = Task { try await Task.sleep(for: .seconds(5)); first.cancel(); second.cancel() }
-    defer { watchdog.cancel() }
-    let firstURL = try await first.value; let secondURL = try await second.value
+    release.signal()
+    let (firstURL, secondURL) = try await (first, second)
     #expect(firstURL == secondURL)
     #expect(runner.invocations.count == 1)
 }
@@ -357,7 +363,7 @@ func failedPrefixUpgradeIsRetriedWithOldRuntimeAndPreservesData(changedPath: Boo
     #expect(runner.invocations.count == 1)
 }
 
-@Test
+@Test(.timeLimit(.minutes(1)))
 func cancelledPrefixUpgradeIsRetriedWithOldRuntimeAndPreservesData() async throws {
     let temp = try TempDir(); let paths = AppPaths(root: temp.url); let fs = try ContainedFileSystem(root: paths.root)
     let wine = try prefixTestWine(paths)
@@ -369,19 +375,19 @@ func cancelledPrefixUpgradeIsRetriedWithOldRuntimeAndPreservesData() async throw
     try fs.writeAtomically(Data("saved game".utf8), to: save)
     try fs.writeAtomically(Data("user settings".utf8), to: registry)
     let nextWine = try prefixTestWine(paths, version: "2.0", body: "wine-v2")
-    let modified = Mutex(false)
+    let modified = TestEvent(), hold = TestEvent()
     let runner = FakeProcessRunner { invocation async throws in
         #expect(invocation.arguments == ["wineboot", "-u"])
         #expect(try prefixTestJSON(fs, marker)["state"] as? String == "upgrading")
         #expect(try prefixTestJSON(fs, marker)["wineBinaryPath"] as? String == nextWine.path)
         try fs.writeAtomically(Data("partially upgraded settings".utf8), to: registry)
-        modified.withLock { $0 = true }
-        try await Task.sleep(for: .seconds(30))
+        modified.signal()
+        try await hold.wait()
         return prefixTestSuccess()
     }
     let task = Task { try await PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector()).createPrefix(game: "cancel-upgrade", backend: .dxmt, wineBinary: nextWine) }
     defer { task.cancel() }
-    try await prefixTestWait { modified.withLock { $0 } }
+    try await modified.wait()
     let upgradingBytes = try fs.readFile(at: marker, maxBytes: 16_384)
     task.cancel()
     await #expect(throws: LauncherError.cancelled) { try await task.value }
@@ -488,9 +494,4 @@ private func prefixTestJSON(_ fs: ContainedFileSystem, _ path: SafeRelativePath)
 private func prefixTestSuccess() -> ProcessResult { ProcessResult(exitCode: 0, stdout: Data(), stderr: Data()) }
 private func prefixTestModificationDate(_ url: URL) throws -> Date {
     try #require(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
-}
-private func prefixTestWait(_ condition: @Sendable () -> Bool) async throws {
-    let clock = ContinuousClock(); let deadline = clock.now.advanced(by: .seconds(5))
-    while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
-    try #require(condition())
 }
