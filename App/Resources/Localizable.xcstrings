@@ -1,6 +1,753 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Surround 3 was unavailable. This launch used your usual surround sound." : {
+      "comment" : "The test module did not load, but the regular surround module did.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 war nicht verfügbar. Das Spiel startete mit deinem gewohnten Raumklang."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 no estaba disponible. El juego se inició con el sonido envolvente habitual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 était indisponible. Le jeu a démarré avec votre son surround habituel."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 tidak tersedia. Game dijalankan dengan suara surround yang biasa digunakan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3を使用できなかったため、通常のサラウンドサウンドで起動しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3를 사용할 수 없어 기존 서라운드 사운드로 게임을 시작했습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Surround 3 estava indisponível. O jogo iniciou com o som surround habitual."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 недоступен. Игра запустилась с обычным объёмным звуком."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 ไม่พร้อมใช้งาน เกมจึงเปิดด้วยเสียงรอบทิศทางแบบเดิม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 недоступний. Гра запустилася зі звичайним об’ємним звуком."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 không khả dụng. Trò chơi đã khởi động với âm thanh vòm như thường lệ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 不可用。本次启动使用了常规环绕声。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 無法使用。本次啟動使用了平常的環繞音效。"
+          }
+        }
+      }
+    },
+    "Test Components" : {
+      "comment" : "Heading for optional test versions on the game's Debug page.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testkomponenten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Componentes de prueba"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Composants de test"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komponen uji"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テスト用コンポーネント"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트 구성 요소"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Componentes de teste"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тестовые компоненты"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ส่วนประกอบสำหรับทดสอบ"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тестові компоненти"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thành phần thử nghiệm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试组件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "測試元件"
+          }
+        }
+      }
+    },
+    "Use Surround 3 for this game" : {
+      "comment" : "Per-game switch for test revision 3 of the Surround component.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 für dieses Spiel verwenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Surround 3 en este juego"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser Surround 3 pour ce jeu"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan Surround 3 untuk game ini"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このゲームでSurround 3を使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 게임에서 Surround 3 사용"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Surround 3 neste jogo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать Surround 3 для этой игры"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้ Surround 3 กับเกมนี้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовувати Surround 3 для цієї гри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng Surround 3 cho trò chơi này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为此游戏使用 Surround 3"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為此遊戲使用 Surround 3"
+          }
+        }
+      }
+    },
+    "Remove Test Component…" : {
+      "comment" : "Removes only the test component after confirmation.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testkomponente entfernen…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar componente de prueba…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer le composant de test…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus komponen uji…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テスト用コンポーネントを削除…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트 구성 요소 제거…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover componente de teste…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить тестовый компонент…"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เอาส่วนประกอบสำหรับทดสอบออก…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видалити тестовий компонент…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gỡ thành phần thử nghiệm…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除测试组件…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除測試元件…"
+          }
+        }
+      }
+    },
+    "Remove the test version of Surround for all games?" : {
+      "comment" : "One installation of the test component is shared by all games. Stable components are unaffected.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Testversion von Surround für alle Spiele entfernen?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar la versión de prueba de Surround para todos los juegos?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer la version de test de Surround pour tous les jeux ?"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hapus versi uji Surround untuk semua game?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのゲームからSurroundのテスト版を削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 게임에서 Surround 테스트 버전을 제거할까요?"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover a versão de teste do Surround para todos os jogos?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить тестовую версию Surround для всех игр?"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เอา Surround เวอร์ชันทดสอบออกจากทุกเกมหรือไม่"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видалити тестову версію Surround для всіх ігор?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gỡ bản thử nghiệm Surround cho mọi trò chơi?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要为所有游戏移除 Surround 测试版吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要為所有遊戲移除 Surround 測試版嗎？"
+          }
+        }
+      }
+    },
+    "Surround 3 for Wine 11.22" : {
+      "comment" : "Name of an optional test component.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 für Wine 11.22"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 para Wine 11.22"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 pour Wine 11.22"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 untuk Wine 11.22"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wine 11.22用Surround 3"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wine 11.22용 Surround 3"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 para Wine 11.22"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 для Wine 11.22"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 สำหรับ Wine 11.22"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 для Wine 11.22"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surround 3 cho Wine 11.22"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于 Wine 11.22 的 Surround 3"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用於 Wine 11.22 的 Surround 3"
+          }
+        }
+      }
+    },
+    "Choose ZIP…" : {
+      "comment" : "Choose the archive for the test component.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP auswählen…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir ZIP…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir un ZIP…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih ZIP…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIPを選択…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ZIP 선택…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher ZIP…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать ZIP…"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกไฟล์ ZIP…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вибрати ZIP…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn tệp ZIP…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 ZIP…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇 ZIP…"
+          }
+        }
+      }
+    },
+    "Turn on Surround sound in Audio to try macOS Spatial Audio. Turning off Debug mode restores your usual version." : {
+      "comment" : "Audio is the game settings page. Surround sound is a switch there.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere „Surround-Sound“ unter „Audio“, um 3D-Audio von macOS zu testen. Wenn du den Debug-Modus ausschaltest, wird wieder deine gewohnte Version verwendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa «Sonido envolvente» en Audio para probar el audio espacial de macOS. Al desactivar el modo de depuración, volverás a tu versión habitual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez « Son surround » dans Audio pour essayer l’audio spatial de macOS. Désactivez le mode débogage pour revenir à votre version habituelle."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktifkan Suara surround di Audio untuk mencoba Audio Spasial macOS. Jika Mode debug dinonaktifkan, versi biasa akan digunakan kembali."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「オーディオ」で「サラウンド」をオンにすると、macOSの空間オーディオを試せます。デバッグモードをオフにすると、通常のバージョンに戻ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오에서 서라운드 사운드를 켜면 macOS 공간 음향을 사용해 볼 수 있습니다. 디버그 모드를 끄면 기존 버전으로 돌아갑니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative o Som surround em Áudio para testar o Áudio Espacial do macOS. Ao desativar o modo de depuração, você volta à versão habitual."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы попробовать пространственное аудио macOS, включите «Объёмный звук» в разделе «Звук». Когда вы выключите режим отладки, снова будет использоваться обычная версия."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปิดเสียงเซอร์ราวด์ในเมนูเสียงเพื่อลองใช้เสียงรอบทิศทางของ macOS เมื่อปิดโหมดดีบัก ระบบจะกลับไปใช้เวอร์ชันเดิม"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб спробувати просторове аудіо macOS, увімкніть «Об'ємний звук» у розділі «Звук». Коли ви вимкнете режим налагодження, знову діятиме звичайна версія."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật Âm thanh vòm trong mục Âm thanh để thử Âm thanh Không gian của macOS. Khi tắt chế độ gỡ lỗi, bạn sẽ quay lại phiên bản thường dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“音频”中开启“环绕声”即可试用 macOS 空间音频。关闭调试模式后将恢复使用原来的版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「音訊」中開啟「環繞聲」即可試用 macOS 空間音訊。關閉除錯模式後將恢復使用原本的版本。"
+          }
+        }
+      }
+    },
+    "Choose the Surround 3 ZIP provided for testing. MacGacha checks the file and keeps your usual version installed." : {
+      "comment" : "Only the verified test ZIP is accepted. The stable component stays installed.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle die für den Test bereitgestellte ZIP-Datei von Surround 3 aus. MacGacha prüft die Datei. Deine gewohnte Version bleibt installiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige el ZIP de Surround 3 facilitado para la prueba. MacGacha verificará el archivo y mantendrá instalada tu versión habitual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez le fichier ZIP de Surround 3 fourni pour le test. MacGacha vérifie le fichier et conserve votre version habituelle."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih ZIP Surround 3 yang disediakan untuk pengujian. MacGacha memeriksa berkas dan tetap mempertahankan versi biasa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テスト用に配布されたSurround 3のZIPを選んでください。MacGachaがファイルを確認し、通常のバージョンもそのまま残します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "테스트용으로 제공된 Surround 3 ZIP을 선택하세요. MacGacha가 파일을 확인하고 기존 버전도 그대로 유지합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha o ZIP do Surround 3 fornecido para o teste. O MacGacha verifica o arquivo e mantém a versão habitual instalada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите ZIP с Surround 3, который вы получили для тестирования. MacGacha проверит файл и сохранит обычную версию."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกไฟล์ ZIP ของ Surround 3 ที่ให้ไว้สำหรับการทดสอบ MacGacha จะตรวจสอบไฟล์และเก็บเวอร์ชันเดิมไว้"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть ZIP із Surround 3, який ви отримали для тестування. MacGacha перевірить файл і збереже звичайну версію."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn tệp ZIP Surround 3 được cung cấp để thử nghiệm. MacGacha sẽ kiểm tra tệp và giữ nguyên phiên bản thường dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择测试用的 Surround 3 ZIP 文件。MacGacha 会验证该文件并保留已安装的常用版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇測試用的 Surround 3 ZIP 檔案。MacGacha 會驗證檔案並保留已安裝的常用版本。"
+          }
+        }
+      }
+    },
     "Audio delay in the background" : {
       "comment" : "Launch Details row comparing the audio delay while another app is active, in milliseconds or Automatic.",
       "localizations" : {
@@ -47630,84 +48377,85 @@
         }
       }
     },
-    "The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings." : {
+    "Select surround sound in the game too. Supported headphones can play spatial audio. A 5.1 or 7.1 output receives the channels directly." : {
+      "comment" : "Game settings footer for the surround sound switch.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Spiel mischt 7.1-Audio. Auf Kopfhörern und AirPods klingt es als 3D-Audio, und ein 5.1- oder 7.1-Ausgang erhält die Kanäle direkt. Wähle auch in den Audioeinstellungen des Spiels die Surround-Ausgabe."
+            "value" : "Wähle auch im Spiel Raumklang aus. Unterstützte Kopfhörer können 3D-Audio wiedergeben. Ein 5.1- oder 7.1-Ausgang erhält die Kanäle direkt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El juego mezcla audio 7.1. En auriculares y AirPods se reproduce como audio espacial, y una salida 5.1 o 7.1 recibe los canales directamente. Elige también la salida envolvente en los ajustes de audio del juego."
+            "value" : "Selecciona también el sonido envolvente en el juego. Los auriculares compatibles pueden reproducir audio espacial. Las salidas 5.1 y 7.1 reciben los canales directamente."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le jeu mixe l'audio en 7.1. Sur un casque et des AirPods, il est lu en audio spatial, et une sortie 5.1 ou 7.1 reçoit directement les canaux. Choisissez aussi la sortie surround dans les réglages audio du jeu."
+            "value" : "Activez aussi le son surround dans le jeu. Les casques et écouteurs compatibles peuvent restituer l’audio spatial. Les sorties 5.1 et 7.1 reçoivent les canaux directement."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Game mencampur audio 7.1. Di headphone dan AirPods diputar sebagai Audio Spasial, dan output 5.1 atau 7.1 menerima kanal secara langsung. Pilih juga output surround di pengaturan audio game."
+            "value" : "Pilih juga suara surround di dalam game. Headphone yang kompatibel dapat memutar audio spasial. Output 5.1 atau 7.1 menerima saluran secara langsung."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームが 7.1 チャンネルでミックスします。ヘッドフォンや AirPods では空間オーディオで再生され、5.1 または 7.1 の出力機器には各チャンネルがそのまま送られます。ゲームのオーディオ設定でもサラウンド出力を選んでください。"
+            "value" : "ゲーム内でもサラウンドサウンドを選択してください。対応するヘッドフォンでは空間オーディオを再生できます。5.1chまたは7.1chの出力には各チャンネルが直接送られます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게임이 7.1 채널로 오디오를 믹스합니다. 헤드폰과 AirPods에서는 공간 음향으로 재생되고, 5.1 또는 7.1 출력 장치에는 각 채널이 그대로 전달됩니다. 게임의 오디오 설정에서도 서라운드 출력을 선택하세요."
+            "value" : "게임에서도 서라운드 사운드를 선택하세요. 지원되는 헤드폰에서는 공간 음향을 재생할 수 있습니다. 5.1 또는 7.1 출력에는 각 채널이 직접 전달됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O jogo mixa áudio 7.1. Em fones e AirPods, ele toca como Áudio Espacial, e uma saída 5.1 ou 7.1 recebe os canais diretamente. Escolha também a saída surround nos ajustes de áudio do jogo."
+            "value" : "Selecione o som surround também no jogo. Fones de ouvido compatíveis podem reproduzir áudio espacial. As saídas 5.1 e 7.1 recebem os canais diretamente."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Игра сводит звук в 7.1. В наушниках и AirPods он звучит как пространственное аудио, а выход 5.1 или 7.1 получает каналы напрямую. Также выберите объёмный звук в настройках звука игры."
+            "value" : "В самой игре тоже выберите объёмный звук. На совместимых наушниках доступно пространственное аудио. На выходы 5.1 и 7.1 каналы передаются напрямую."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เกมจะมิกซ์เสียงแบบ 7.1 บนหูฟังและ AirPods จะเล่นเป็นเสียงรอบทิศทาง ส่วนเอาต์พุต 5.1 หรือ 7.1 จะได้รับแต่ละช่องโดยตรง เลือกเอาต์พุตเซอร์ราวด์ในการตั้งค่าเสียงของเกมด้วย"
+            "value" : "เลือกเสียงรอบทิศทางในเกมด้วย หูฟังที่รองรับสามารถเล่นเสียงเชิงพื้นที่ได้ ส่วนเอาต์พุต 5.1 หรือ 7.1 จะรับแต่ละช่องเสียงโดยตรง"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Гра зводить звук у 7.1. У навушниках і AirPods він звучить як просторове аудіо, а вихід 5.1 або 7.1 отримує канали напряму. Також виберіть об'ємний звук у налаштуваннях звуку гри."
+            "value" : "У самій грі теж виберіть об’ємний звук. На сумісних навушниках доступне просторове аудіо. На виходи 5.1 і 7.1 канали передаються напряму."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trò chơi trộn âm thanh 7.1. Trên tai nghe và AirPods, âm thanh phát dưới dạng Âm thanh không gian, còn đầu ra 5.1 hoặc 7.1 nhận trực tiếp từng kênh. Hãy chọn cả đầu ra vòm trong cài đặt âm thanh của trò chơi."
+            "value" : "Hãy chọn âm thanh vòm cả trong trò chơi. Tai nghe tương thích có thể phát âm thanh không gian. Đầu ra 5.1 hoặc 7.1 nhận trực tiếp từng kênh âm thanh."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "游戏将混合 7.1 声道音频。在耳机和 AirPods 上以空间音频播放，5.1 或 7.1 输出设备则直接获得各声道。还需在游戏的音频设置中选择环绕声输出。"
+            "value" : "请同时在游戏中选择环绕声。兼容的耳机可播放空间音频。5.1 或 7.1 声道输出会直接接收各声道的信号。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遊戲將混合 7.1 聲道音訊。在耳機和 AirPods 上以空間音訊播放，5.1 或 7.1 輸出裝置則直接取得各聲道。也需在遊戲的音訊設定中選擇環繞聲輸出。"
+            "value" : "請同時在遊戲中選擇環繞音效。相容的耳機可播放空間音訊。5.1 或 7.1 聲道輸出會直接接收各聲道的訊號。"
           }
         }
       }
@@ -55946,85 +56694,85 @@
         }
       }
     },
-    "With macOS Spatial Audio, macOS renders the sound and tracks your head, and Control Center shows its usual Spatial Audio choices for the game. On AirPods the sound arrives a little later." : {
-      "comment" : "Game settings footer for the macOS Spatial Audio switch",
+    "Head tracking requires compatible headphones and must be enabled in Control Center. If macOS Spatial Audio fails, the game switches back to regular surround sound." : {
+      "comment" : "Head tracking and output fallback in game audio settings.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mit 3D-Audio von macOS berechnet macOS den Klang und folgt deinen Kopfbewegungen, und das Kontrollzentrum zeigt für das Spiel die gewohnten 3D-Audio-Optionen. Auf AirPods kommt der Ton etwas später an."
+            "value" : "Für die Kopferfassung brauchst du kompatible Kopfhörer und musst die Funktion im Kontrollzentrum aktivieren. Wenn 3D-Audio von macOS ausfällt, wechselt das Spiel zurück zum normalen Raumklang."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Con el audio espacial de macOS, macOS procesa el sonido y sigue el movimiento de tu cabeza, y el centro de control muestra para el juego las opciones habituales de audio espacial. En los AirPods el sonido llega un poco más tarde."
+            "value" : "El seguimiento de la cabeza requiere auriculares compatibles y debe activarse en el Centro de control. Si falla el audio espacial de macOS, el juego vuelve al sonido envolvente normal."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avec l’audio spatial de macOS, macOS calcule le son et suit les mouvements de votre tête, et le centre de contrôle affiche pour le jeu les options habituelles d’audio spatial. Sur les AirPods, le son arrive un peu plus tard."
+            "value" : "Le suivi des mouvements de la tête nécessite un casque ou des écouteurs compatibles et doit être activé dans le centre de contrôle. Si l’audio spatial de macOS échoue, le jeu revient au son surround classique."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dengan Audio Spasial macOS, macOS mengolah suara dan mengikuti gerakan kepala Anda, dan Pusat Kontrol menampilkan pilihan Audio Spasial yang biasa untuk game ini. Di AirPods, suara tiba sedikit lebih lambat."
+            "value" : "Pelacakan kepala memerlukan headphone yang kompatibel dan harus diaktifkan di Pusat Kontrol. Jika audio spasial macOS gagal, game kembali ke suara surround biasa."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOSの空間オーディオでは、macOSがサウンドを処理して頭の動きに追従し、コントロールセンターにこのゲーム用の通常の空間オーディオの選択肢が表示されます。AirPodsでは音が少し遅れて届きます。"
+            "value" : "ヘッドトラッキングには対応するヘッドフォンが必要です。コントロールセンターで有効にしてください。macOSの空間オーディオが機能しない場合、ゲームは通常のサラウンドサウンドに戻ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 공간 음향을 사용하면 macOS가 소리를 처리하고 머리 움직임을 추적하며, 제어 센터에 이 게임의 일반적인 공간 음향 옵션이 표시됩니다. AirPods에서는 소리가 조금 늦게 들립니다."
+            "value" : "머리 추적에는 호환되는 헤드폰이 필요하며 제어 센터에서 이 기능을 켜야 합니다. macOS 공간 음향에 문제가 생기면 게임이 일반 서라운드 사운드로 돌아갑니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Com o Áudio Espacial do macOS, o macOS processa o som e acompanha os movimentos da sua cabeça, e a Central de Controle mostra as opções habituais de Áudio Espacial para o jogo. Nos AirPods, o som chega um pouco mais tarde."
+            "value" : "O rastreamento da cabeça exige fones compatíveis e deve ser ativado na Central de Controle. Se o áudio espacial do macOS falhar, o jogo voltará ao som surround normal."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "С пространственным аудио macOS звук обрабатывает сама macOS и отслеживает положение головы, а в Пункте управления для игры появляются обычные варианты пространственного аудио. На AirPods звук приходит чуть позже."
+            "value" : "Для отслеживания движений головы нужны совместимые наушники. Включите эту функцию в Пункте управления. При сбое пространственного аудио macOS игра вернётся к обычному объёмному звуку."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เมื่อใช้เสียงรอบทิศทางของ macOS ระบบ macOS จะประมวลผลเสียงและติดตามการเคลื่อนไหวของศีรษะ และศูนย์ควบคุมจะแสดงตัวเลือกเสียงรอบทิศทางตามปกติสำหรับเกม บน AirPods เสียงจะมาถึงช้ากว่าเล็กน้อย"
+            "value" : "การติดตามศีรษะต้องใช้หูฟังที่รองรับและต้องเปิดในศูนย์ควบคุม หากเสียงเชิงพื้นที่ของ macOS ทำงานผิดพลาด เกมจะกลับไปใช้เสียงรอบทิศทางปกติ"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "З просторовим аудіо macOS звук обробляє сама macOS і відстежує положення голови, а в Центрі керування для гри з’являються звичайні варіанти просторового аудіо. На AirPods звук надходить трохи пізніше."
+            "value" : "Для відстеження рухів голови потрібні сумісні навушники. Увімкніть цю функцію в Центрі керування. У разі збою просторового аудіо macOS гра повернеться до звичайного об’ємного звуку."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Với Âm thanh Không gian của macOS, macOS xử lý âm thanh và theo dõi chuyển động đầu, và Trung tâm điều khiển hiện các lựa chọn Âm thanh Không gian quen thuộc cho trò chơi. Trên AirPods, âm thanh đến chậm hơn một chút."
+            "value" : "Tính năng theo dõi chuyển động đầu cần tai nghe tương thích và phải được bật trong Trung tâm điều khiển. Nếu âm thanh không gian của macOS gặp lỗi, trò chơi sẽ quay về âm thanh vòm thông thường."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 macOS 空间音频时，由 macOS 处理声音并跟踪头部动作，控制中心会为游戏显示常规的空间音频选项。在 AirPods 上声音会稍晚一些。"
+            "value" : "头部跟踪需要兼容的耳机，请在控制中心启用此功能。如果 macOS 空间音频出现故障，游戏会切回常规环绕声。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 macOS 空間音訊時，由 macOS 處理聲音並追蹤頭部動作，控制中心會為遊戲顯示一般的空間音訊選項。在 AirPods 上聲音會稍晚一些。"
+            "value" : "頭部追蹤需要相容的耳機，請在控制中心啟用此功能。如果 macOS 空間音訊發生錯誤，遊戲會切回一般環繞音效。"
           }
         }
       }

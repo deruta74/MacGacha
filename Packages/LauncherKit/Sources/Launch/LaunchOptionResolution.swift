@@ -51,7 +51,8 @@ extension LaunchOptions {
 
 struct LaunchOptionSkip: Codable, Equatable, Sendable {
     enum Reason: String, Codable, Sendable {
-        case ownedByRow, unsupportedBackend, refusedName, refusedArgument, unknownName, configTooLong, syntax, limit
+        case previewUnavailable
+        case needsNewerRuntime, ownedByRow, unsupportedBackend, refusedName, refusedArgument, unknownName, configTooLong, syntax, limit
 
         init(_ problem: LaunchOptionProblem) {
             switch problem {
@@ -68,6 +69,8 @@ struct LaunchOptionSkip: Codable, Equatable, Sendable {
 
         var explanation: String {
             switch self {
+            case .previewUnavailable: "test component missing, damaged or incompatible"
+            case .needsNewerRuntime: "requires a newer D3DMetal runtime"
             case .ownedByRow: "owned by a row"
             case .unsupportedBackend: "unavailable on this backend"
             case .refusedName: "reserved variable"
@@ -112,8 +115,12 @@ struct LaunchOptionResolution {
         var environment = defaults
         var config = defaults["DXMT_CONFIG"].flatMap(DXMTLaunchConfig.init) ?? DXMTLaunchConfig()
 
-        for row in LaunchOptions.rows(recipe: recipe, settings: settings, runtimeVariables: runtimeVariables) where !row.needsNewerRuntime {
+        for row in LaunchOptions.rows(recipe: recipe, settings: settings, runtimeVariables: runtimeVariables) {
             guard let choice = options.choice(row.row, for: settings.backend), row.choices.contains(choice) else { continue }
+            if row.needsNewerRuntime {
+                skips.append(LaunchOptionSkip(name: row.row.rawValue, reason: .needsNewerRuntime))
+                continue
+            }
             switch row.row {
             case .sync: environment["WINEMSYNC"] = "0"
             case .avx: environment["ROSETTA_ADVERTISE_AVX"] = "1"

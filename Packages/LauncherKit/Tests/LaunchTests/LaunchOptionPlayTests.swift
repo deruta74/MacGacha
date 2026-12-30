@@ -9,6 +9,42 @@ import Testing
 @testable import Launch
 
 @Suite(.timeLimit(.minutes(1))) struct LaunchOptionPlayTests {
+    @Test func runtimeCapabilitiesComeFromThePinnedSelection() async throws {
+        let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
+        try GlobalLaunchSettingsStore(paths: f.paths).save(.init(debugMode: .init(enabled: true)))
+        try LaunchOptionsStore(paths: f.paths).save(.init(d3dmetal: ["metalFX": "off"]), for: f.game.id)
+        let root = f.bundle.root
+        let fs = try ContainedFileSystem(root: root)
+        try fs.createDirectory(at: SafeRelativePath("share/macgacha"))
+        let selected = LaunchRuntimeSelection(bundle: f.bundle, componentIDs: f.runtime.selected.componentIDs,
+            componentRoots: [.jadeite: f.paths.runtimes.appendingPathComponent("jadeite"), .d3dmetal: root],
+            compatibilityComponentIDs: [.jadeite: "jadeite-a"])
+        let runtime = ChangingGraphicsCapabilities(selected: selected, root: root)
+        f.spawner.fail(.processSpawnFailed(errno: 1))
+        await (await f.consume(f.manager(runtimes: runtime), events: ManagerEvents())).value
+        #expect(LaunchOptions.runtimeVariables(at: root) == ["D3DM_ENABLE_METALFX"])
+        #expect(f.spawner.calls.first?.environment["D3DM_ENABLE_METALFX"] == "0")
+    }
+
+    private actor ChangingGraphicsCapabilities: LaunchRuntimeProviding {
+        let selected: LaunchRuntimeSelection
+        let root: URL
+        var reads = 0
+        init(selected: LaunchRuntimeSelection, root: URL) {
+            self.selected = selected; self.root = root
+        }
+        func selection(for settings: LaunchSettings) async throws -> LaunchRuntimeSelection {
+            reads += 1
+            if reads == 2 {
+                try await BlockingIO.run { [root] in
+                    let data = Data(#"{"schema":1,"variables":["D3DM_ENABLE_METALFX"]}"#.utf8)
+                    try ContainedFileSystem(root: root).writeAtomically(data, to: D3DMetalGraphics.launchOptionsPath)
+                }
+            }
+            return selected
+        }
+    }
+
     @Test func debugOffPreservesCommandAndEveryFileWithoutOpeningOptions() async throws {
         let f = try await ManagerFixture.make(logsEnabled: false, initialGame: false)
         let fs = try ContainedFileSystem(root: f.temp.url)

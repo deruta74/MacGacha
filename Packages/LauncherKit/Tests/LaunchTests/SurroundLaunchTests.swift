@@ -26,6 +26,66 @@ private final class SurroundHelper: GameModeProviding, Sendable {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SurroundLaunchTests {
+    @Test(arguments: ["disabled", "missing", "notSelected", "selected", "damaged"])
+    func trialIsPerLaunchAndPinsOnlyVerifiedAudio(_ scenario: String) async throws {
+        let f = try await ManagerFixture.make(), game = GameDefinition.find("genshin")!
+        let enabled = scenario != "disabled", selected = scenario != "notSelected"
+        let archive = ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD"]
+        if scenario != "missing", let archive {
+            let source = URL(fileURLWithPath: archive).appendingPathComponent("surround-audio-wine-11.22-3.zip")
+            for try await event in SurroundPreview.install(archive: source, paths: f.paths) {
+                if case .failed(let error) = event { throw error }
+            }
+            if scenario == "damaged" {
+                let root = RuntimeStore(paths: f.paths).installURL(for: SurroundPreview.component)
+                try ContainedFileSystem(root: root).writeLaunchAtomically(Data([0]), to: SurroundAudio.modulePath)
+            }
+        }
+        try await BlockingIO.run {
+            var settings = LaunchSettings.defaults(for: game.id)
+            settings.compatibilityPatches = false
+            settings.surroundSound = true
+            settings.surroundSystemSpatial = true
+            try LaunchSettingsStore(paths: f.paths).save(settings, for: game.id)
+            try GlobalLaunchSettingsStore(paths: f.paths).save(.init(debugMode: .init(enabled: enabled)))
+            try LaunchOptionsStore(paths: f.paths).save(.init(surroundPreview: selected), for: game.id)
+        }
+        let bundle = InstalledRuntimeBundle(id: try SafeIdentifier(SurroundAudio.wine1122BundleID),
+            root: f.bundle.root, wineBinary: f.bundle.wineBinary, digest: f.bundle.digest, source: .download)
+        let stable = SurroundAudio.wine1122Revision2ComponentID
+        let original = LaunchRuntimeSelection(bundle: bundle, componentIDs: ["wine-a"],
+            componentRoots: [.surroundAudio: f.paths.runtimes.appendingPathComponent("surroundAudio/wine-11.22-2")],
+            compatibilityComponentIDs: [.surroundAudio: stable])
+        let runtime = ManagerRuntimeProvider(selected: original)
+        let recipe = LaunchRecipe(game: game.id, recipeVersion: 1, verifiedBuilds: [], executable: try SafeRelativePath("StarRail.exe"),
+            wrapper: .none, blockedHosts: [], hidden: [], copyIfPresent: [], timeoutFix: false, supportsDirectX12: false)
+        let provider = SurroundHelper(paths: f.paths, failure: "none")
+        let manager = LaunchManager(paths: f.paths, runtimes: runtime, prefixes: f.prefixes, preparation: f.preparation,
+            spawner: f.spawner, inspector: f.inspector, runner: f.runner, clock: f.clock, log: EventLog(directory: f.paths.logs),
+            gameMode: provider, proxyFactory: { [proxy = f.proxy] _, action in proxy.start(log: action); return proxy },
+            recipeOverrides: [game.id: recipe], sessionProvenance: { (ManagerFixture.bootSessionUUID, ManagerFixture.sessionStartTime) },
+            operatingSystemVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+        let stream = await manager.launch(game: game, installRoot: f.installRoot, gameBuild: "probe"), events = ManagerEvents()
+        let consumer = Task { for await event in stream { await events.append(event) } }
+        await events.wait { if case .running = $0 { return true }; if case .failed = $0 { return true }; return false }
+        let trial = scenario == "selected" && archive != nil
+        let notices = await events.values.filter { if case .note(.surroundPreviewUnavailable) = $0 { return true }; return false }
+        #expect(notices.count == (enabled && selected && !trial ? 1 : 0))
+        #expect(f.spawner.calls.first?.environment["MACGACHA_SURROUND"] == (trial ? "system" : "1"))
+        let snapshot = try #require(await manager.liveSession(for: game.id))
+        #expect(snapshot.componentIDs.contains(SurroundPreview.id) == trial)
+        #expect(snapshot.componentIDs.contains(stable) != trial)
+        #expect((snapshot.launchOptionsApplied == true) == trial)
+        #expect(throws: (any Error).self) {
+            _ = try RuntimeStore.componentLocks(paths: f.paths, componentIDs: [trial ? SurroundPreview.id : stable], mode: .exclusive)
+        }
+        try await f.end(manager)
+        await consumer.value
+        await manager.waitForSupervision(game: game.id)
+        #expect(try LaunchOptionsStore(paths: f.paths).load(game.id).surroundPreview == selected)
+        #expect(try await runtime.selection(for: .defaults(for: game.id)).compatibilityComponentIDs[.surroundAudio] == stable)
+    }
+
     @Test(arguments: [SurroundAudio.bundleID, SurroundAudio.wine1122BundleID])
     func reattachmentKeepsCapturedAudioHelperAndRebuildsPins(bundleID: String) async throws {
         let f = try await ManagerFixture.make(), game = GameDefinition.find("genshin")!

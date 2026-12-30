@@ -380,17 +380,14 @@ public actor LaunchManager {
         note(context, "game window ready")
     }
 
-    private func readLaunchOptions(game: String, graphicsRoot: URL?) async -> (LaunchOptions?, Set<String>) {
+    private func readLaunchOptions(game: String) async -> LaunchOptions? {
         let store = launchOptionsStore
         do {
-            return try await BlockingIO.run {
-                let options = try store.load(game)
-                guard !options.isDefault else { return (nil, []) }
-                return (options, graphicsRoot.map { LaunchOptions.runtimeVariables(at: $0) } ?? [])
-            }
+            let options = try await BlockingIO.run { try store.load(game) }
+            return options.isDefault ? nil : options
         } catch {
             event("Launch options ignored", game: game, level: .warning)
-            return (nil, [])
+            return nil
         }
     }
 
@@ -458,7 +455,13 @@ public actor LaunchManager {
             if let previous {
                 guard previous.gameBuild == gameBuild, previous.gameBuildID == gameBuildID, previous.recipeVersion == recipe.recipeVersion else { throw LaunchConfigurationError.previousUnavailable }
             }
-            let selection = try await previous.mapSelection(using: runtimes, settings: settings)
+            let stable = try await previous.mapSelection(using: runtimes, settings: settings)
+            // Capture preferences once so we can pin the exact requested audio module.
+            let options = globalSettings.debugMode.enabled && previous == nil ? await readLaunchOptions(game: game.id) : nil
+            let trial = if options?.surroundPreview == true {
+                try await stable.testingSurround(paths: paths, game: game.id, settings: settings, operatingSystemVersion: operatingSystemVersion)
+            } else { nil as LaunchRuntimeSelection? }
+            let selection = trial ?? stable
             let bundle = selection.bundle
             // Catalog revisions can ship new bundle IDs for a compiled profile, so verify by profile.
             unverified = !recipe.isVerified(build: gameBuild, settings: settings, runtimeBundleID: selection.runtimeProfileID)
@@ -523,7 +526,15 @@ public actor LaunchManager {
                     throw LauncherError.busy("Game installation changed before launch")
                 }
             }
-            let validated = try await previous.mapSelection(using: runtimes, settings: settings)
+            let current = try await previous.mapSelection(using: runtimes, settings: settings)
+            let validated: LaunchRuntimeSelection
+            if trial != nil {
+                guard let verified = try await current.testingSurround(paths: paths, game: game.id, settings: settings,
+                    operatingSystemVersion: operatingSystemVersion) else {
+                    throw LauncherError.io("Surround preview changed before it could be pinned")
+                }
+                validated = verified
+            } else { validated = current }
             guard validated.bundle == bundle, validated.runtimeProfileID == selection.runtimeProfileID,
                 !surroundRequested || validated.supportsSystemSpatial == selection.supportsSystemSpatial,
                 Set(validated.componentIDs) == Set(selection.componentIDs),
@@ -548,6 +559,9 @@ public actor LaunchManager {
             if surroundRequested && !surroundActive {
                 events.yield(.note(.surroundUnavailable))
                 event("Surround audio skipped; using normal Wine audio", game: game.id, metadata: ["reason": "helperUnavailable"])
+            } else if surroundActive, options?.surroundPreview == true, trial == nil {
+                events.yield(.note(.surroundPreviewUnavailable))
+                event("Surround preview unavailable, using the selected catalog component", game: game.id)
             }
             if !globalSettings.gameModeEnabled && !surroundActive { helper = nil }
             let preview = previewChoice
@@ -627,9 +641,12 @@ public actor LaunchManager {
             }
             context.proxy = try await proxyFactory(preview.blockedHosts, logger)
             context.session.proxyPort = context.proxy?.port
-            let (options, runtimeVariables) = if globalSettings.debugMode.enabled, previous == nil {
-                await readLaunchOptions(game: game.id, graphicsRoot: settings.backend == .d3dmetal ? validated.componentRoots[.d3dmetal] : nil)
-            } else { (nil as LaunchOptions?, Set<String>()) }
+            // A dependency can change between selection and pinning. Only the
+            // revalidated graphics component can advertise launch variables.
+            let runtimeVariables: Set<String>
+            if options != nil, settings.backend == .d3dmetal, let root = validated.componentRoots[.d3dmetal] {
+                runtimeVariables = try await BlockingIO.run { LaunchOptions.runtimeVariables(at: root) }
+            } else { runtimeVariables = [] }
             let displays = displayProbe.connectedDisplays()
             let originalLaunch = try LaunchResolver.resolve(recipe: recipe, settings: settings, installRoot: installRoot, prefix: prefix,
                 wineBinary: bundle.wineBinary, proxyPort: context.proxy!.port, componentRoots: selection.componentRoots, baseEnvironment: baseEnvironment, runtimeBundleID: selection.runtimeProfileID, displays: displays, gameModeRuntime: helper, gameModeEnabled: globalSettings.gameModeEnabled,
@@ -644,14 +661,20 @@ public actor LaunchManager {
             }
             context.spawnRecorder = recorder
             context.session.recording = recorder?.name
-            context.session.launchOptionsApplied = originalLaunch.launchOptionChanges.isEmpty ? nil : true
+            var changes = originalLaunch.launchOptionChanges, skips = originalLaunch.launchOptionSkips
+            if trial != nil {
+                changes.append(.init(name: "Surround component", value: SurroundPreview.id,
+                    replaced: stable.compatibilityComponentIDs[.surroundAudio]))
+            } else if options?.surroundPreview == true {
+                skips.append(.init(name: "Surround component", reason: .previewUnavailable))
+            }
+            context.session.launchOptionsApplied = changes.isEmpty ? nil : true
             let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
-            let skips = originalLaunch.launchOptionSkips
             if !skips.isEmpty {
                 eventLog.post(.warning, "launch", "Launch option lines skipped", metadata: ["count": String(skips.count)])
             }
             recorder?.captureLaunch(prefix, paths: paths, details: recordingDetails,
-                changes: originalLaunch.launchOptionChanges, skips: skips)
+                changes: changes, skips: skips)
             let resolved = recorder?.plan?.apply(to: originalLaunch, backend: settings.backend) ?? originalLaunch
             context.fpsInjector = resolved.fpsInjector // Fresh launches only; reattachment never resolves a command.
             // The initial settings dump precedes preparation; record the actual spawn decision here.

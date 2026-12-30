@@ -12,6 +12,24 @@ public struct LaunchRuntimeSelection: Sendable {
     public let componentRoots: [ComponentKind: URL]
     public let compatibilityComponentIDs: [ComponentKind: String]
     let supportsSystemSpatial: Bool
+
+    /// Overlay the captured selection for this launch only. Re-run this check
+    /// after acquiring pins so a replacement cannot slip through preflight.
+    func testingSurround(paths: AppPaths, game: String, settings: LaunchSettings,
+        operatingSystemVersion: OperatingSystemVersion) async throws -> Self? {
+        guard settings.surroundSound, runtimeProfileID == SurroundAudio.wine1122BundleID,
+            LaunchResolver.offersSurroundSound(game, backend: settings.backend,
+                runtimeBundleID: runtimeProfileID, operatingSystemVersion: operatingSystemVersion) else { return nil }
+        let root = try await BlockingIO.run { try? SurroundPreview.verifiedRoot(in: RuntimeStore(paths: paths)) }
+        try Task.checkCancellation()
+        guard let root else { return nil }
+        var roots = componentRoots, ids = compatibilityComponentIDs
+        roots[.surroundAudio] = root
+        ids[.surroundAudio] = SurroundPreview.id
+        return Self(bundle: bundle, componentIDs: componentIDs, componentRoots: roots, compatibilityComponentIDs: ids,
+            runtimeProfileID: runtimeProfileID, surroundComponent: SurroundPreview.component)
+    }
+
     public init(bundle: InstalledRuntimeBundle, componentIDs: [String], componentRoots: [ComponentKind: URL],
         compatibilityComponentIDs: [ComponentKind: String] = [:], runtimeProfileID: String? = nil,
         surroundComponent: RuntimeComponent? = nil) {

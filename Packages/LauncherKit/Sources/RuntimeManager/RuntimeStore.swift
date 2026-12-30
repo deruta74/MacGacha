@@ -347,6 +347,10 @@ public struct RuntimeStore: Sendable {
         guard record.kind == kind, record.version == version else {
             throw BadVersion(reason: String(localized: "Runtime marker does not match its directory", bundle: .module))
         }
+        if kind == .surroundAudio, version == SurroundPreview.component.version.rawValue,
+            try !SurroundPreview.verifies(record, at: path, in: fs) {
+            throw BadVersion(reason: String(localized: "Surround 3 failed verification", bundle: .module))
+        }
         return record
     }
 

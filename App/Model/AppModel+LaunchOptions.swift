@@ -67,6 +67,7 @@ import RuntimeManager
         guard debugMode.enabled, let recipe = Recipes.recipe(for: id) else { return false }
         let options = launchOptions(for: id)
         guard !options.isDefault else { return false }
+        if usesSurroundPreview(for: id) { return true }
         let settings = launchSettings(for: id)
         return !LaunchResolver.launchOptionChanges(options, recipe: recipe, settings: settings,
             displays: connectedDisplays, runtimeVariables: launchOptionRuntimeVariables(for: settings.backend)).isEmpty

@@ -479,7 +479,7 @@ package struct RecordingStore: Sendable {
 
     private static func validSkips(_ skips: [LaunchOptionSkip]?) -> Bool {
         guard let skips else { return true }
-        return skips.count <= 34 && skips.allSatisfy { !$0.name.isEmpty && $0.name.utf8.count <= 1_024 && !$0.name.contains(where: \.isNewline) }
+        return skips.count <= 48 && skips.allSatisfy { !$0.name.isEmpty && $0.name.utf8.count <= 1_024 && !$0.name.contains(where: \.isNewline) }
     }
 
     static func end(_ fs: ContainedFileSystem, manifest: RecordingManifest, reason: String, at date: Date) throws {

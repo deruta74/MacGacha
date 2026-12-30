@@ -282,9 +282,14 @@ final class AppModel {
     @ObservationIgnored private var generations: [String: UUID] = [:]
     @ObservationIgnored private var working: [String: RowState] = [:]
     @ObservationIgnored private var errors: [String: String] = [:]
+    private(set) var surroundPreviewInstalled = false
+    private(set) var installingSurroundPreview = false
     @ObservationIgnored var installed: [InstalledComponent] = [] {
         didSet {
-            if oldValue != installed { refreshLaunchOptionRuntimeVariables() }
+            if oldValue != installed {
+                surroundPreviewInstalled = installed.contains { $0.isLocalDraft && SurroundPreview.component.matchesInstallation($0) }
+                refreshLaunchOptionRuntimeVariables()
+            }
         }
     }
     private(set) var installedBundles: [String: InstalledRuntimeBundle] = [:]
@@ -1006,17 +1011,24 @@ final class AppModel {
         rescanGPTK()
     }
 
-    private func beginOperation(_ component: RuntimeComponent, from candidate: GPTKCandidate?, bundle: RuntimeBundle? = nil) {
+    func installSurroundPreview(from archive: URL, for game: String) {
+        guard offersSurroundPreview(for: game), !isBusyForUpdates, canBeginGameOrRuntimeOperation() else { return }
+        beginOperation(SurroundPreview.component, from: nil, previewArchive: archive)
+    }
+
+    private func beginOperation(_ component: RuntimeComponent, from candidate: GPTKCandidate?, bundle: RuntimeBundle? = nil,
+        previewArchive: URL? = nil) {
         let id = bundle?.id.rawValue ?? component.id.rawValue
         guard canBeginGameOrRuntimeOperation(allowingCatalogID: id) else { return }
         let generation = UUID(); generations[id] = generation
         let services = services
         errors[id] = nil; progressTimes[id] = nil
-        working[id] = .working(phase: .staging, fraction: nil); rebuildRows()
+        working[id] = .working(phase: .staging, fraction: nil)
         let manifest = runtimeInstallContexts[id]?.manifest ?? manifest
         tasks[id] = Task { [weak self] in
             let stream: RuntimeInstallStream
-            if let bundle, let manifest { stream = services.install(bundle, manifest: manifest, from: candidate) }
+            if let previewArchive { stream = services.installSurroundPreview(from: previewArchive) }
+            else if let bundle, let manifest { stream = services.install(bundle, manifest: manifest, from: candidate) }
             else { stream = RuntimeInstallStream(services.install(component, from: candidate)) }
             do {
                 var completed = false
@@ -1066,6 +1078,7 @@ final class AppModel {
             }
             self?.finish(id, generation: generation)
         }
+        rebuildRows()
     }
 
     private func updateProgress(_ id: String, downloaded: Int64, network: Int64, staged: Int64, totalStaged: Int64) {
@@ -1109,7 +1122,9 @@ final class AppModel {
         working[id] = .working(phase: .deleting, fraction: nil); rebuildRows()
         defer { working[id] = nil; rebuildRows() }
         do {
-            try await persistRuntimeCatalogSelection()
+            // A preview has no catalog selection to preserve or reconcile.
+            let invalidPreview = bad?.kind == .surroundAudio && bad?.rawName == SurroundPreview.component.version.rawValue
+            if id != SurroundPreview.id && !invalidPreview { try await persistRuntimeCatalogSelection() }
             if let component { try await services.remove(component) }
             else if let bad { try await services.removeInvalid(bad) }
             try await scanAndApply()
@@ -1166,6 +1181,7 @@ final class AppModel {
     }
 
     func rebuildRows() {
+        installingSurroundPreview = tasks[SurroundPreview.id] != nil
         isRuntimeOperationRunning = !tasks.isEmpty || !working.isEmpty
         var result: [RuntimeRow] = []
         let covered = Set((manifest?.bundles ?? []).flatMap(\.components))
@@ -1190,7 +1206,7 @@ final class AppModel {
                 state: working[id] ?? dependencyWorking[id] ?? errors[id].map { .failed(message: $0) } ?? existing.map { .installed(source: $0.source) } ?? .notInstalled,
                 canImportGPTK: component.kind == .d3dmetal, needsConsent: component.consent != nil, downloadSize: component.size, componentKind: component.kind))
         }
-        for component in installed where !covered.contains(where: { $0.rawValue == Self.id(component) }) && !result.contains(where: { $0.id == Self.id(component) }) {
+        for component in installed where Self.id(component) != SurroundPreview.id && !covered.contains(where: { $0.rawValue == Self.id(component) }) && !result.contains(where: { $0.id == Self.id(component) }) {
             let id = Self.id(component)
             result.append(RuntimeRow(id: id, kindName: Self.kindName(component.kind), version: component.version,
                 licenseName: String(localized: "Installed runtime"), state: working[id] ?? .installed(source: component.source), canImportGPTK: false, needsConsent: false, componentKind: component.kind))

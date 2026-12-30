@@ -355,6 +355,8 @@ struct AppModelLaunchTests {
 
     @Test func surroundFallbackNoteIsExposedForTheFooter() async throws {
         let fixture = try LaunchModelFixture(); defer { fixture.remove() }
+        await fixture.model.handleLaunch(.note(.surroundPreviewUnavailable), id: "genshin")
+        #expect(fixture.model.launchNotes["genshin"] == .surroundPreviewUnavailable)
         await fixture.model.handleLaunch(.note(.surroundUnavailable), id: "genshin")
         #expect(fixture.model.launchNotes["genshin"] == .surroundUnavailable)
         #expect(fixture.model.launchNotes["zzz"] == nil)
