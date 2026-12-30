@@ -156,10 +156,25 @@ struct LogSanitizerTests {
     func splicedTailIgnoresTheHeaderFragmentAndItsNext64Lines(_ fragment: String) throws {
         let head = String(repeating: "head\n", count: 80)
         let input = head + fragment + "\n"
-            + String(repeating: "private text\n", count: 61) + "\nlast private line\nstill private\n\nUnity resumed here\n"
+            + String(repeating: "private text\n", count: 61) + "\nlast private line\nstill private\n\nuntyped private paragraph\n\n[Unity] Unity resumed here\n"
         let output = try copyLog(input, cut: head.utf8.count, unity: true)
         #expect(!output.contains("private"))
         #expect(output.contains("Unity resumed here"))
+    }
+
+    @Test func aBlankLineInASplicedConsoleMessageDoesNotStartAUnityRecord() throws {
+        let head = "[1230/042513.298:INFO:CONSOLE(1)] \"Lost page header"
+        let continuation = String(repeating: "Hidden text\n", count: 80)
+        let last = "\nPrivate paragraph\nPrivate name\", source: https://example.test/Account (3)\n"
+        let next = "\n[Unity] Loaded scene from local assets\n"
+        for start in ["", "[1230/042513.298:INFO:CONSOLE(2)] \"Another page\n"] {
+            let body = head + "fragment\n" + start + continuation
+            let clean = try copyLog(body + last + next, cut: head.utf8.count, unity: true)
+            #expect(!clean.contains("Private") && !clean.contains("Account"))
+            #expect(clean.contains("[Unity] Loaded scene"))
+            let unfinished = try copyLog(body + "\nPrivate paragraph\n", cut: head.utf8.count, unity: true)
+            #expect(unfinished.isEmpty)
+        }
     }
 
     @Test func receiptStampDoesNotEndMultipart() throws {

@@ -638,7 +638,8 @@ public struct LogSanitizer: Sendable {
         private var mayFold = false
         private var compositeDepth = 0
         private var quotedContinuation = false
-        private var consoleContinuation = false
+        private enum ConsoleContext { case clear, unknown, message }
+        private var console: ConsoleContext = .clear
         private var multipartRemaining = 0
         private var outputBuffer = Data()
         private var records: [String] = []
@@ -667,6 +668,7 @@ public struct LogSanitizer: Sendable {
                 // head. Even a blank line may still belong to a multipart
                 // header lost in that gap. Allow a real boundary to end it.
                 multipartRemaining = LogSanitizer.multipartLineLimit
+                console = .unknown
                 return cut
             }
             let limit = Int(min(cut, Int64(LogSanitizer.multipartLookbehindLimit)))
@@ -693,7 +695,7 @@ public struct LogSanitizer: Sendable {
                 }
                 // Physical lines have their own receipt stamps, even in the middle of
                 // unbounded page text. Replay from an unknown state unless we saw byte zero.
-                consoleContinuation = complete || offset > 0
+                console = complete || offset > 0 ? .unknown : .clear
                 if !complete, offset > 0 {
                     // An oversized line can exhaust the byte budget. Treat
                     // the unknown prefix as a part until a safe restart.
@@ -751,30 +753,31 @@ public struct LogSanitizer: Sendable {
                 compositeDepth = 0
                 quotedContinuation = false
                 // A dropped region may itself contain the beginning of a console message.
-                consoleContinuation = true
+                console = .unknown
                 return
             }
             // Other redaction rules may suppress the opener before it can
             // be emitted. Its continuation must still be tracked.
             let consoleStart = observeConsoleStart(raw)
-            if multipartBody || (!consoleStart && dropsConsoleContinuation(raw)) { return }
+            let consoleBody = !consoleStart && dropsConsoleContinuation(raw)
+            if multipartBody { return }
             if seekingRecord {
                 if unityTail {
                     let blank = raw.isEmpty || raw == "\r"
                     let startsParagraph = afterBlank && !continued && Self.hasBody(raw[...])
                         && !Self.matches(LogSanitizer.bareValue, raw)
                     afterBlank = blank
-                    if !startsParagraph {
+                    if !startsParagraph || consoleBody {
                         // An empty line does not end a value explicitly opened
                         // in the skipped part of this paragraph.
                         if !blank { continued = Self.opensValue(raw) }
                         return
                     }
                 } else {
-                    guard Self.independentRecord(raw) else { return }
+                    guard !consoleBody, Self.independentRecord(raw) else { return }
                 }
                 seekingRecord = false
-            }
+            } else if consoleBody { return }
             // A complete Wine header cannot be part of the preceding opaque word.
             let fast = sanitizer.safeWineLine(raw)
             if fast, !continued, !quotedContinuation, compositeDepth <= 0 {
@@ -824,12 +827,12 @@ public struct LogSanitizer: Sendable {
             let header = String(decoding: data.prefix(LogSanitizer.lineLimit), as: UTF8.self)
             // The omitted part can include the source delimiter. Only a later
             // verified boundary can safely resume output.
-            if Self.matches(LogSanitizer.consoleStart, header) { consoleContinuation = true }
+            if Self.matches(LogSanitizer.consoleStart, header) { console = .message }
         }
 
         private mutating func observeSkippedLine(_ raw: String) {
             if raw.hasPrefix("[… "), Self.matches(LogSanitizer.gap, raw) {
-                consoleContinuation = true
+                console = .unknown
                 return
             }
             let multipart = dropsMultipart(raw)
@@ -838,20 +841,30 @@ public struct LogSanitizer: Sendable {
 
         private mutating func observeConsoleStart(_ raw: String) -> Bool {
             guard raw.utf8.contains(93), Self.matches(LogSanitizer.consoleStart, raw) else { return false }
-            consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+            console = Self.matches(LogSanitizer.consoleSource, raw) ? .clear : .message
             return true
         }
 
         private mutating func dropsConsoleContinuation(_ raw: String) -> Bool {
-            guard consoleContinuation else { return false }
+            guard console != .clear else { return false }
+            if unityTail, console == .unknown {
+                // A blank line alone can be part of page text. Resume at a
+                // tagged Unity paragraph or a complete form boundary only
+                // when we have not already seen a specific console opener.
+                if (afterBlank && !continued && raw.hasPrefix("[Unity] "))
+                    || (raw.hasPrefix("--") && Self.matches(LogSanitizer.multipartBoundary, raw)) {
+                    console = .clear
+                    return false
+                }
+            }
             // The recorder timestamps every physical line. Page text can
             // itself contain quotes. CEF appends a source field at the end.
             if LogSanitizer.wineHeader(raw) != nil || Self.matches(LogSanitizer.nslog, raw)
                 || Self.matches(LogSanitizer.cefRecord, String(Self.receiptBody(raw))) {
-                consoleContinuation = false
+                console = .clear
                 return false
             }
-            if Self.matches(LogSanitizer.consoleSource, raw) { consoleContinuation = false }
+            if Self.matches(LogSanitizer.consoleSource, raw) { console = .clear }
             return true
         }
 

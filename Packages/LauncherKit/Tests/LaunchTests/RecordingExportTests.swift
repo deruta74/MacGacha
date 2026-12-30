@@ -308,6 +308,7 @@ struct RecordingExportTests {
         let padding = Data(String(repeating: String(repeating: "x", count: 65_536) + "\n", count: 16).utf8)
         // The first 64 lines after a splice have no trusted multipart context.
         let tail = "fragment\n\npossibly detached private value\n" + String(repeating: "continuation\n", count: 64)
+            + "\nPrivate page text\nHidden account\", source: https://example.test/Account (2)\n"
             + "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
             + (hasBoundary ? "\n  indented-credential\n\n[Unity] Loaded scene from local assets\n" : "[Unity] No boundary\n")
         var bytes = 0
@@ -325,6 +326,7 @@ struct RecordingExportTests {
             #expect(game.contains("Loaded scene from local assets") == hasBoundary)
             #expect(summary.contains("game.log: tail discarded because no complete Unity record was found") == !hasBoundary)
             #expect(!game.contains("possibly detached private value"))
+            #expect(!game.contains("Private page text") && !game.contains("Hidden account"))
             for secret in ["partial-credential", "continuing-password", "indented-credential", "folded password value"] { #expect(!game.contains(secret)) }
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
