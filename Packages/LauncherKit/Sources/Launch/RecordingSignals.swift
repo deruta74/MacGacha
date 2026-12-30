@@ -7,7 +7,8 @@ import Foundation
 struct BrowserSignals {
     private var started: String?
     private var firstExit: (time: String, code: Int32?)?
-    private var lastCommandFailure: String?
+    private typealias CommandFailure = (monthDay: String, time: String)
+    private var lastCommandFailure: CommandFailure?
     private var exits = 0
     private var vulkan: String?
     private var egl: String?
@@ -15,10 +16,10 @@ struct BrowserSignals {
 
     mutating func consume(_ line: String) {
         guard line.utf8.count <= 4096, line.contains(")] "),
-            let header = line.firstMatch(of: /\[[0-9]{4}\/([0-9]{2})([0-9]{2})([0-9]{2}\.[0-9]{3}):(?:ERROR|INFO|WARNING):([A-Za-z_.]+)\([0-9]+\)\]\x20/) else { return }
-        let time = "\(header.1):\(header.2):\(header.3)"
+            let header = line.firstMatch(of: /\[([0-9]{4})\/([0-9]{2})([0-9]{2})([0-9]{2}\.[0-9]{3}):(?:ERROR|INFO|WARNING):([A-Za-z_.]+)\([0-9]+\)\]\x20/) else { return }
+        let time = "\(header.2):\(header.3):\(header.4)"
         let message = line[header.range.upperBound...]
-        switch header.4 {
+        switch header.5 {
         case "API.cpp" where message.hasPrefix("zfb_init: Started browser"):
             if started == nil { started = time }
         case "gpu_process_host.cc" where message.hasPrefix("GPU process exited unexpectedly"):
@@ -29,7 +30,7 @@ struct BrowserSignals {
             }
             exits += 1
         case "command_buffer_proxy_impl.cc" where message.hasPrefix("ContextResult::kTransientFailure: Failed to send GpuControl.CreateCommandBuffer."):
-            lastCommandFailure = time
+            lastCommandFailure = Self.latest(lastCommandFailure, (String(header.1), time))
         case "angle_platform_impl.cc", "gl_surface_egl.cc":
             if vulkan == nil, let match = message.firstMatch(of: /Internal Vulkan error \((-?[0-9]{1,10})\)/) {
                 vulkan = "\(time) Vulkan error \(match.1)"
@@ -39,6 +40,14 @@ struct BrowserSignals {
             if disabled == nil { disabled = time }
         default: break
         }
+    }
+
+    private static func latest(_ lhs: CommandFailure?, _ rhs: CommandFailure?) -> CommandFailure? {
+        guard let lhs, let rhs else { return lhs ?? rhs }
+        // CEF includes MMDD but no year. Within one session January follows December.
+        if lhs.monthDay.hasPrefix("12"), rhs.monthDay.hasPrefix("01") { return rhs }
+        if rhs.monthDay.hasPrefix("12"), lhs.monthDay.hasPrefix("01") { return lhs }
+        return (lhs.monthDay, lhs.time) < (rhs.monthDay, rhs.time) ? rhs : lhs
     }
 
     /// Chromium often mirrors the same events to both Unity and stderr.
@@ -61,7 +70,7 @@ struct BrowserSignals {
             return "\(sample.time) first unexpected exit\(code), GPU process exits: \(count)"
         }
         return [started.map { "\($0) browser started" }, exit,
-            (lastCommandFailure ?? wine.lastCommandFailure).map { "\($0) last GPU command buffer failure" },
+            Self.latest(lastCommandFailure, wine.lastCommandFailure).map { "\($0.time) last GPU command buffer failure" },
             vulkan ?? wine.vulkan, (egl ?? wine.egl).map { "\($0) EGL_NOT_INITIALIZED" },
             (disabled ?? wine.disabled).map { "\($0) GL disabled" }].compactMap { $0 }
     }
