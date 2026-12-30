@@ -21,6 +21,12 @@ import AppKit
             item.isEnabled = false
             menu.addItem(item)
             if model.activeRecording(for: running.id) != nil {
+                if let target = model.recordingMarkerTarget(running.id) {
+                    let marker = NSMenuItem(title: model.recordingMarkerTitle, action: #selector(markDockRecording(_:)), keyEquivalent: "")
+                    marker.target = self
+                    marker.representedObject = target
+                    menu.addItem(marker)
+                }
                 let capture = NSMenuItem(title: model.captureFreezeTitle, action: #selector(captureDockFreeze(_:)), keyEquivalent: "")
                 capture.target = self
                 capture.representedObject = running.id
@@ -34,6 +40,11 @@ import AppKit
     @objc private func playDockGame(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         dockModel?.playFromDock(id)
+    }
+
+    @objc private func markDockRecording(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? RecordingMarkerTarget, let model = dockModel else { return }
+        Task { await model.markRecording(target) }
     }
 
     @objc private func captureDockFreeze(_ sender: NSMenuItem) {

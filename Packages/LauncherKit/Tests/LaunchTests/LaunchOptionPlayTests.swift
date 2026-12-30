@@ -117,6 +117,8 @@ import Testing
         let session = try #require(await f.journal())
         #expect(session.launchOptionsApplied == true)
         #expect((session.recording != nil) == acceptRecording)
+        #expect(await !manager.markRecording(game: f.game.id, name: "another-session"))
+        if let name = session.recording { #expect(await manager.markRecording(game: f.game.id, name: name)) }
         await manager.markReady(game: f.game.id)
         await events.waitForReady()
         await f.clock.waitForSleep(1, duration: .seconds(3))
@@ -141,6 +143,8 @@ import Testing
             let manifest = try RecordingStore.read(fs)
             #expect(manifest.launchOptionChanges?.contains(LaunchOptionChange(name: "WINEMSYNC", value: "0", replaced: "1")) == true)
             let summary = try RecordingSummary.render(in: fs, manifest: manifest)
+            #expect(summary.contains("user marker"))
+            #expect(await !manager.markRecording(game: f.game.id, name: recorder.name))
             #expect(summary.contains("Changed launch options\n    WINEMSYNC = 0 (was 1)"))
             #expect(summary.contains("arguments = -label \"two words\""))
             #expect(summary.contains("Skipped launch options\n    DXMT_SHADER_CACHE: owned by a row"))

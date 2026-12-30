@@ -130,6 +130,7 @@ enum RecordingSummary {
             }
         }
         rows = rows.map(sanitizer.sanitize)
+        section("User markers", values: timeline.markers, rows: &rows)
         section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
         section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
         var observations: [String] = []
@@ -201,11 +202,16 @@ enum RecordingSummary {
         var failureStage: String?
         var thermal: [String] = []
         var freezes: [String] = []
+        var markers: [String] = []
 
         mutating func consume(_ line: String) {
             guard let space = line.firstIndex(of: " ") else { return }
             let message = line[line.index(after: space)...]
             if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
+            else if message == "user marker", line.utf8.count <= 80, RecordingText.timestamp(line[..<space]) != nil {
+                if markers.count == 32 { markers.removeFirst() }
+                markers.append(line)
+            }
             else if message.hasPrefix("thermal "), thermal.count < 256, line.utf8.count <= 256 { thermal.append(line) }
             else if message.hasPrefix("freeze capture "), freezes.count < 20, line.utf8.count <= 256 { freezes.append(line) }
             else if message.hasPrefix("failed ") || message.hasPrefix("launch failed during ") {

@@ -5,6 +5,11 @@ import Foundation
 import Launch
 import LauncherCore
 
+struct RecordingMarkerTarget: Equatable {
+    let game: String
+    let name: String
+}
+
 struct RecordingItem: Identifiable, Hashable {
     let game: String
     let name: String
@@ -132,6 +137,20 @@ enum FreezeCaptureState: Equatable {
         guard !Task.isCancelled, launchObservationGenerations[id] == generation,
             !knownEndedLaunchGames.contains(id) else { return }
         applyRecordingActivity(activity, id: id)
+    }
+
+    var recordingMarkerTitle: String { String(localized: "Mark This Moment") }
+
+    func recordingMarkerTarget(_ game: String) -> RecordingMarkerTarget? {
+        guard launchStates[game] == .running || launchStates[game] == .ready,
+            let name = recordingActivities[game]?.name else { return nil }
+        return RecordingMarkerTarget(game: game, name: name)
+    }
+
+    @discardableResult
+    func markRecording(_ target: RecordingMarkerTarget) async -> Bool {
+        guard recordingMarkerTarget(target.game) == target else { return false }
+        return await launchServices.markRecording(game: target.game, name: target.name)
     }
 
     var captureFreezeTitle: String { String(localized: "Capture a Freeze") }

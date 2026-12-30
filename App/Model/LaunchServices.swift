@@ -24,6 +24,7 @@ protocol LaunchServices: Sendable {
     func launchHistory() async throws -> LaunchHistorySnapshot
     func recordingUpdates() async -> AsyncStream<LaunchRecordingUpdate>
     func recordingActivity(game: String) async -> LaunchRecordingActivity?
+    func markRecording(game: String, name: String) async -> Bool
     func captureFreeze(game: String) async throws -> FreezeCaptureResult
     func markFreeze(game: String, sessionID: UUID, stage: FreezeStage) async throws
     func diagnose(game: String, gameBuild: String, gameBuildID: String?, reason: LaunchFailureReason) async -> LaunchDiagnosis
@@ -43,6 +44,7 @@ extension LaunchServices {
         AsyncStream { continuation in continuation.yield(.init()); continuation.finish() }
     }
     func recordingActivity(game: String) async -> LaunchRecordingActivity? { nil }
+    func markRecording(game: String, name: String) async -> Bool { false }
     func captureFreeze(game: String) async throws -> FreezeCaptureResult {
         throw LauncherError.busy("Launch session unavailable")
     }
@@ -123,6 +125,9 @@ actor LiveLaunchServices: LaunchServices, GameOperationGuard {
     }
     func recordingActivity(game: String) async -> LaunchRecordingActivity? {
         try? await manager().recordingActivity(game: game)
+    }
+    func markRecording(game: String, name: String) async -> Bool {
+        (try? await manager().markRecording(game: game, name: name)) ?? false
     }
     func captureFreeze(game: String) async throws -> FreezeCaptureResult {
         try await manager().captureFreeze(game: game)

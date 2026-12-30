@@ -99,6 +99,19 @@ struct RecordingSummaryTests {
         #expect(summary.utf8.count < 4096)
     }
 
+    @Test func onlyTheLast32ValidUserMarkersAreIncluded() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let timeline = (0..<35).map { String(format: "2027-01-15T08:00:%02d.000+00:00 user marker", $0) }
+        let lines = timeline + ["invalid user marker", "2027-01-15T08:00:35.000+00:00 user marker and private text"]
+        try fs.writeLaunchAtomically(Data((lines.joined(separator: "\n") + "\n").utf8), to: RecordingStore.timeline)
+        let text = try RecordingSummary.render(in: fs, manifest: fixture())
+        for line in timeline.prefix(3) { #expect(!text.contains(line)) }
+        for line in timeline.suffix(32) { #expect(text.contains(line)) }
+        #expect(!text.contains("invalid user marker") && !text.contains("private text"))
+        let excluded = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false)
+        #expect(!excluded.contains("user marker"))
+    }
+
     private func fixture(reason: String = "ended", collected: [String: String]? = nil) -> RecordingManifest {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         return RecordingManifest(game: "zzz", startedAt: start, bootSessionUUID: UUID().uuidString,

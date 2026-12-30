@@ -1171,6 +1171,13 @@ public actor LaunchManager {
         return recorder.activity
     }
 
+    /// Bind the menu action to the recording visible when the user clicked.
+    public func markRecording(game: String, name: String) -> Bool {
+        guard let context = contexts[game], !context.hasEnded, context.session.recording == name,
+            let recorder = context.recordingAttempt?.activeRecorder, recorder.name == name else { return false }
+        return recorder.mark()
+    }
+
     public func canCaptureFreeze(game: String) -> Bool {
         guard let context = contexts[game], !context.hasEnded, let recorder = context.recordingAttempt?.activeRecorder,
             context.session.recording == recorder.name else { return false }
