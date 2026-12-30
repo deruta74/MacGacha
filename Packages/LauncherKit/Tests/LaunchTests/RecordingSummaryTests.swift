@@ -7,6 +7,74 @@ import Testing
 @testable import Launch
 
 struct RecordingSummaryTests {
+    @Test func browserSectionNamesEvidenceWithoutCopyingURLsOrBlamingThePage() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let game = """
+        [1226/223005.922:INFO:API.cpp(330)] zfb_init: Started browser
+        [1226/223015.399:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-2147483391
+        [1226/223015.399:WARNING:gpu_process_host.cc(1279)] The GPU process has crashed 1 time(s)
+        [1226/223018.462:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-2147483391
+        [1226/223021.043:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-2147483391
+        [1226/223023.276:ERROR:angle_platform_impl.cc(44)] Internal Vulkan error (-3): https://example.org/?private=moon
+        [1226/223023.281:ERROR:gl_surface_egl.cc(1430)] eglInitialize SwANGLE failed with error EGL_NOT_INITIALIZED
+        [1226/223024.876:ERROR:gpu_init.cc(446)] Passthrough is not supported, GL is disabled, ANGLE is
+        [1226/223021.043:ERROR:command_buffer_proxy_impl.cc(125)] ContextResult::kTransientFailure: Failed to send GpuControl.CreateCommandBuffer.
+        [1226/223030.930:ERROR:command_buffer_proxy_impl.cc(125)] ContextResult::kTransientFailure: Failed to send GpuControl.CreateCommandBuffer.
+        [1226/223031.000:INFO:CONSOLE(1)] "GPU process exited unexpectedly: exit_code=123"
+        """
+        try fs.writeLaunchAtomically(Data((game + "\n").utf8), to: RecordingCollectors.gameLog)
+        let timeline = "2027-01-15T08:00:01.000+00:00 browser Vulkan: native for ZFGameBrowser\n" +
+            "2027-01-15T08:00:02.000+00:00 user marker\n"
+        try fs.writeLaunchAtomically(Data(timeline.utf8), to: RecordingStore.timeline)
+        let text = try RecordingSummary.render(in: fs, manifest: fixture())
+        #expect(text.contains("Browser"))
+        #expect(text.contains("native for ZFGameBrowser"))
+        #expect(text.contains("GPU process exits: 3"))
+        #expect(text.contains("exit code -2147483391, 0x80000101 EXCEPTION_WINE_ASSERTION"))
+        #expect(!text.contains("STATUS_ACCESS_VIOLATION"))
+        #expect(text.contains("22:30:30.930 last GPU command buffer failure"))
+        #expect(!text.contains("exit code 123"))
+        #expect(text.contains("22:30:15.399"))
+        #expect(text.contains("Vulkan error -3"))
+        #expect(text.contains("EGL_NOT_INITIALIZED"))
+        #expect(text.contains("GL disabled"))
+        #expect(text.contains("08:00:02.000+00:00 user marker"))
+        #expect(!text.contains("example.org") && !text.contains("moon"))
+        #expect(text.contains("ended, cause unknown"))
+        let excluded = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false)
+        #expect(!excluded.contains("user marker") && !excluded.contains("native for ZFGameBrowser"))
+    }
+
+    @Test func partialBrowserEvidenceUsesBothLogsWithoutCountingMirroredExitsTwice() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let start = "[1226/223005.922:INFO:API.cpp(330)] zfb_init: Started browser\n"
+        let exit = "[1226/223015.399:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=42\n"
+        let angle = "[1226/223023.276:ERROR:angle_platform_impl.cc(44)] Internal Vulkan error (-7): private\n"
+        let receipt = "~2026-12-26T22:30:15.399+01:00 "
+        try fs.writeLaunchAtomically(Data((start + exit).utf8), to: RecordingCollectors.gameLog)
+        try fs.writeLaunchAtomically(Data((receipt + exit + receipt + angle).utf8), to: RecordingStore.wine)
+        let report = try RecordingSummary.render(in: fs, manifest: fixture())
+        #expect(report.contains("browser started"))
+        #expect(report.contains("GPU process exits: 1"))
+        #expect(!report.contains("GPU process exits: 2"))
+        #expect(report.contains("Vulkan error -7"))
+        let withoutWine = try RecordingSummary.render(in: fs, manifest: fixture(), allowWine: false)
+        #expect(!withoutWine.contains("Vulkan error"))
+    }
+
+    @Test func browserExitMetadataKeepsOnlySigned32BitCodes() {
+        for raw in ["-1073741819", "2147483648", "1504875130_private", "42 https://example.org", "unavailable"] {
+            var signals = BrowserSignals()
+            signals.consume("[1230/012045.968:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=" + raw)
+            let report = signals.observations(supplementedBy: .init()).joined()
+            #expect(report.contains("GPU process exits: 1"))
+            #expect(report.contains("exit code") == (raw == "-1073741819"))
+            #expect(report.contains("0xc0000005 STATUS_ACCESS_VIOLATION") == (raw == "-1073741819"))
+            #expect(!report.contains("EXCEPTION_WINE_ASSERTION"))
+            #expect(!report.contains("example.org") && !report.contains("private"))
+        }
+    }
+
     @Test(arguments: [
         ("ended", "", "", false, "ended, cause unknown"),
         ("interrupted", "", "", false, "ended, cause unknown"),
