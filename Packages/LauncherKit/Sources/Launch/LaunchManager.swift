@@ -669,7 +669,8 @@ public actor LaunchManager {
                 skips.append(.init(name: "Surround component", reason: .previewUnavailable))
             }
             context.session.launchOptionsApplied = changes.isEmpty ? nil : true
-            let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
+            let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified,
+                surroundMode: originalLaunch.environment["MACGACHA_SURROUND"]) }
             if !skips.isEmpty {
                 eventLog.post(.warning, "launch", "Launch option lines skipped", metadata: ["count": String(skips.count)])
             }

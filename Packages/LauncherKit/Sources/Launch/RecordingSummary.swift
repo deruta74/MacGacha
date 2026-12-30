@@ -13,11 +13,11 @@ struct RecordingLaunchDetails: Codable, Sendable {
     let settings: [String: String]
     let environment: LaunchEnvironment?
 
-    init(_ configuration: LaunchConfiguration, game: String, unverified: Bool) {
+    init(_ configuration: LaunchConfiguration, game: String, unverified: Bool, surroundMode: String? = nil) {
         build = String(configuration.gameBuild.prefix(128))
         self.unverified = unverified
         bundle = configuration.bundleID
-        components = Array(configuration.componentIDs.prefix(64))
+        components = Array(Set(configuration.componentIDs + configuration.compatibilityComponentIDs.values).sorted().prefix(72))
         digest = configuration.runtimeDigest.hex
         environment = configuration.environment
         let actual = configuration.settings, defaults = LaunchSettings.defaults(for: game)
@@ -28,7 +28,15 @@ struct RecordingLaunchDetails: Codable, Sendable {
         if actual.directX12 != defaults.directX12 { settings["DirectX 12"] = String(actual.directX12) }
         if actual.compatibilityPatches != defaults.compatibilityPatches { settings["compatibility patches"] = String(actual.compatibilityPatches) }
         if actual.display != nil { settings["display"] = "selected" }
-        if actual.surroundSound { settings["surround sound"] = "on" }
+        if actual.surroundSound {
+            settings["Surround requested"] = actual.surroundSystemSpatial ? "macOS Spatial Audio" : "standard"
+            settings["Surround at launch"] = surroundMode == "system" ? "system" : surroundMode == "1" ? "standard" : "off"
+            if actual.surroundSystemSpatial && actual.surroundLowLatency {
+                let focused = actual.surroundFocusedLeadMs.map { "\($0) ms" } ?? "automatic"
+                let background = actual.surroundUnfocusedLeadMs.map { "\($0) ms" } ?? "automatic"
+                settings["Latency requested"] = "focused \(focused), background \(background)"
+            }
+        }
         if actual.metalHUD {
             settings["Metal HUD"] = actual.metalHUDContents.rawValue
             if actual.metalHUDContents == .custom { settings["HUD elements"] = actual.metalHUDElements.map(\.rawValue).joined(separator: ", ") }
@@ -135,6 +143,7 @@ enum RecordingSummary {
         section("User markers", values: timeline.markers, rows: &rows)
         let signals = browser.observations(supplementedBy: wine.browser)
         section("Browser", values: [timeline.browser].compactMap { $0 } + signals, rows: &rows)
+        section("Surround observations", values: wine.surround.observations.map(sanitizer.sanitize), rows: &rows)
         section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
         section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
         var observations: [String] = []
@@ -248,14 +257,16 @@ enum RecordingSummary {
         var unhandled: Exception?
         var dispatch: Exception?
         var browser = BrowserSignals()
+        var surround = SurroundSignals()
         var slowest = Slowest()
         private var errorKeys = Set<String>()
 
         init(executable: String?) { self.executable = executable }
 
         mutating func consume(_ line: String) {
-            if line.utf8.first == 126 || line.utf8.first == 91 {
+            if line.utf8.first == 126 || line.utf8.first == 91 || line.hasPrefix("macgacha-surround: ") {
                 browser.consume(line)
+                surround.consume(line)
             }
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),
                 let count = UInt64(match.1) {

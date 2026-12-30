@@ -66,3 +66,29 @@ struct BrowserSignals {
             (disabled ?? wine.disabled).map { "\($0) GL disabled" }].compactMap { $0 }
     }
 }
+
+struct SurroundSignals {
+    private var route: String?
+    private var focus: String?
+    private var failed = false
+    private var fallback = false
+
+    mutating func consume(_ line: String) {
+        guard line.utf8.count <= 512, let marker = line.range(of: "macgacha-surround: ") else { return }
+        let message = line[marker.upperBound...].trimmingCharacters(in: .newlines)
+        if message.hasPrefix("system renderer failed, rev2 output start=") {
+            fallback = true
+            if message != "system renderer failed, rev2 output start=0" { failed = true }
+        } else if message.hasPrefix("stream output setup failed:") { failed = true }
+        else if let m = message.wholeMatch(of: /stream output=([a-z-]{1,32}) device-channels=([0-9]{1,3}) channels=8 rate=([0-9]{1,6}) spatial=(on|off|fallback)/) {
+            route = "last output: \(m.1), \(m.2) device channels, \(m.3) Hz, spatial \(m.4)"
+        } else if let m = message.wholeMatch(of: /focus=([01]) fullscreen=([01]) background-ms=([0-9]{1,4}) focused-ms=([0-9]{1,4})/) {
+            focus = "last lead targets: focused \(m.4) ms, background \(m.3) ms (focus \(m.1), fullscreen \(m.2))"
+        }
+    }
+
+    var observations: [String] {
+        [route, focus, fallback ? "system renderer fallback to revision 2" : nil,
+            failed ? "output setup failed" : nil].compactMap { $0 }
+    }
+}

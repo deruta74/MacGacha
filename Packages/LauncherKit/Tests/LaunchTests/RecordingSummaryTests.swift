@@ -3,6 +3,7 @@
 import Foundation
 import LauncherCore
 import TestSupport
+import RuntimeManager
 import Testing
 @testable import Launch
 
@@ -73,6 +74,35 @@ struct RecordingSummaryTests {
             #expect(!report.contains("EXCEPTION_WINE_ASSERTION"))
             #expect(!report.contains("example.org") && !report.contains("private"))
         }
+    }
+
+    @Test func reportsEffectiveAudioWithoutClaimingAudibility() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        var settings = LaunchSettings.defaults(for: "zzz")
+        settings.surroundSound = true
+        settings.surroundSystemSpatial = true
+        settings.surroundLowLatency = true
+        settings.surroundFocusedLeadMs = 133
+        let config = LaunchConfiguration(gameBuild: "a", bundleID: "test", runtimeProfileID: SurroundAudio.wine1122BundleID,
+            runtimeDigest: try Digest(algorithm: .sha256, hex: String(repeating: "1", count: 64)), componentIDs: ["wine-a"],
+            compatibilityComponentIDs: [.surroundAudio: SurroundPreview.id], recipeVersion: 1, settings: settings)
+        var data = fixture()
+        data.launch = RecordingLaunchDetails(config, game: "zzz", unverified: true, surroundMode: "system")
+        let lines = """
+        ~2027-01-15T08:00:01.000+00:00 macgacha-surround: focus=1 fullscreen=1 background-ms=255 focused-ms=133
+        ~2027-01-15T08:00:03.000+00:00 macgacha-surround: system renderer failed, rev2 output start=0
+        ~2027-01-15T08:00:03.003+00:00 macgacha-surround: stream output=headphones device-channels=2 channels=8 rate=48000 spatial=on
+        """
+        try fs.writeLaunchAtomically(Data((lines + "\n").utf8), to: RecordingStore.wine)
+        let text = try RecordingSummary.render(in: fs, manifest: data)
+        #expect(text.contains(SurroundPreview.id))
+        #expect(text.contains("Surround requested = macOS Spatial Audio"))
+        #expect(text.contains("Surround at launch = system"))
+        #expect(text.contains("focused 133 ms"))
+        #expect(text.contains("renderer fallback to revision 2"))
+        #expect(text.contains("headphones"))
+        let excluded = try RecordingSummary.render(in: fs, manifest: data, allowWine: false)
+        #expect(!excluded.contains("renderer fallback") && !excluded.contains("headphones"))
     }
 
     @Test(arguments: [
