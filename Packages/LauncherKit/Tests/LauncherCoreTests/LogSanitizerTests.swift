@@ -296,6 +296,28 @@ struct LogSanitizerTests {
         #expect(result == "109.900:0010:0012:trace:seh:keep ()\n")
     }
 
+    @Test func wineFastPathMatchesAccountAndNetworkRulesAcrossLevels() {
+        for account in ["Rin", "A.B", "Straße", "user"] {
+            let sanitizer = LogSanitizer(accountName: account)
+            for level in ["trace", "warn", "err", "fixme", "error", "fixmeX"] {
+                let header = "  8.023:00fa:03:\(level):"
+                for message in [
+                    "seh:report RIN before rIn", "seh:report rrrrrrin RIn", "seh:report A.b",
+                    "seh:report STRASSE", "seh:report rINg", "seh:report strangeß",
+                    "mmdevapi:client_GetCurrentPadding size=48 flags=0x70 frames=12",
+                    "wininet:InternetSetCookieW (0x123, cookie, secret)",
+                    "winhttp:WinHttpAddRequestHeaders (0x123, secret, 0x12)",
+                    "wininet:InternetQueryOption (0x01, 0x03, hidden)",
+                    "winhttp:WinHttpSendRequest (0x1234, short, 47, data)",
+                    "seh:report badkey=deadbeef uid=293857192"
+                ] {
+                    let line = header + message
+                    #expect(sanitizer.sanitize(line) == sanitizer.sanitizeSlow(line))
+                }
+            }
+        }
+    }
+
     @Test func fastPathMatchesFullSanitization() {
         let sanitizer = LogSanitizer()
         let messages = [
