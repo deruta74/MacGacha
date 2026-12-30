@@ -604,7 +604,10 @@ public struct LogSanitizer: Sendable {
             while start < chunk.endIndex, !stream.exhausted {
                 let end = chunk[start...].firstIndex(of: 10) ?? chunk.endIndex
                 lineBytes += end - start
-                if lineBytes <= Self.lineLimit { line.append(chunk[start..<end]) }
+                // Retain the header even if the rest of this chunk exceeds the line budget.
+                if line.count < Self.lineLimit {
+                    line.append(chunk[start..<min(end, start + Self.lineLimit - line.count)])
+                }
                 if let retainedBytes { retainedBytes(line.count + chunk.count + stream.retainedBytes) }
                 guard end < chunk.endIndex else { break }
                 try stream.accept(line, length: lineBytes)
@@ -688,6 +691,9 @@ public struct LogSanitizer: Sendable {
                     count = min(count * 2, limit)
                     continue
                 }
+                // Physical lines have their own receipt stamps, even in the middle of
+                // unbounded page text. Replay from an unknown state unless we saw byte zero.
+                consoleContinuation = complete || offset > 0
                 if !complete, offset > 0 {
                     // An oversized line can exhaust the byte budget. Treat
                     // the unknown prefix as a part until a safe restart.
@@ -701,8 +707,9 @@ public struct LogSanitizer: Sendable {
                 while cursor < firstSelectedLine, let newline = context[cursor..<firstSelectedLine].firstIndex(of: 10) {
                     if newline - cursor <= LogSanitizer.lineLimit {
                         observeSkippedLine(String(decoding: context[cursor..<newline], as: UTF8.self))
-                    } else if multipartRemaining > 0 {
-                        multipartRemaining -= 1
+                    } else {
+                        observeOversizedLine(context[cursor..<newline])
+                        if multipartRemaining > 0 { multipartRemaining -= 1 }
                     }
                     cursor = newline + 1
                 }
@@ -713,6 +720,7 @@ public struct LogSanitizer: Sendable {
         }
 
         mutating func accept(_ data: Data, length: Int) throws {
+            if length > LogSanitizer.lineLimit { observeOversizedLine(data) }
             if skipFirst {
                 skipFirst = false
                 // A spliced line fragment cannot establish a multipart boundary.
@@ -742,10 +750,14 @@ public struct LogSanitizer: Sendable {
                 mayFold = false
                 compositeDepth = 0
                 quotedContinuation = false
-                consoleContinuation = false
+                // A dropped region may itself contain the beginning of a console message.
+                consoleContinuation = true
                 return
             }
-            if multipartBody || dropsConsoleContinuation(raw) { return }
+            // Other redaction rules may suppress the opener before it can
+            // be emitted. Its continuation must still be tracked.
+            let consoleStart = observeConsoleStart(raw)
+            if multipartBody || (!consoleStart && dropsConsoleContinuation(raw)) { return }
             if seekingRecord {
                 if unityTail {
                     let blank = raw.isEmpty || raw == "\r"
@@ -791,8 +803,7 @@ public struct LogSanitizer: Sendable {
             mayFold = false
             let safe = sanitizer.sanitize(next)
             let changes = safe != raw && safe.contains("<redacted>")
-            if changes, Self.matches(LogSanitizer.consoleStart, raw) {
-                consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+            if consoleStart {
                 pending = safe
                 return
             }
@@ -809,18 +820,34 @@ public struct LogSanitizer: Sendable {
             pending = safe
         }
 
+        private mutating func observeOversizedLine(_ data: Data) {
+            let header = String(decoding: data.prefix(LogSanitizer.lineLimit), as: UTF8.self)
+            // The omitted part can include the source delimiter. Only a later
+            // verified boundary can safely resume output.
+            if Self.matches(LogSanitizer.consoleStart, header) { consoleContinuation = true }
+        }
+
         private mutating func observeSkippedLine(_ raw: String) {
-            if dropsMultipart(raw) || dropsConsoleContinuation(raw) { return }
-            if Self.matches(LogSanitizer.consoleStart, raw) {
-                consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+            if raw.hasPrefix("[… "), Self.matches(LogSanitizer.gap, raw) {
+                consoleContinuation = true
+                return
             }
+            let multipart = dropsMultipart(raw)
+            if !observeConsoleStart(raw), !multipart { _ = dropsConsoleContinuation(raw) }
+        }
+
+        private mutating func observeConsoleStart(_ raw: String) -> Bool {
+            guard raw.utf8.contains(93), Self.matches(LogSanitizer.consoleStart, raw) else { return false }
+            consoleContinuation = !Self.matches(LogSanitizer.consoleSource, raw)
+            return true
         }
 
         private mutating func dropsConsoleContinuation(_ raw: String) -> Bool {
             guard consoleContinuation else { return false }
             // The recorder timestamps every physical line. Page text can
             // itself contain quotes. CEF appends a source field at the end.
-            if LogSanitizer.wineHeader(raw) != nil || Self.matches(LogSanitizer.cefRecord, String(Self.receiptBody(raw))) {
+            if LogSanitizer.wineHeader(raw) != nil || Self.matches(LogSanitizer.nslog, raw)
+                || Self.matches(LogSanitizer.cefRecord, String(Self.receiptBody(raw))) {
                 consoleContinuation = false
                 return false
             }
@@ -879,6 +906,7 @@ public struct LogSanitizer: Sendable {
         }
 
         private static func independentRecord(_ line: String) -> Bool {
+            if line.hasPrefix("["), Self.matches(LogSanitizer.cefRecord, line) { return true }
             if let header = LogSanitizer.wineHeader(line) {
                 return hasBody(line[header...].dropFirst())
             }

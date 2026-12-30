@@ -41,7 +41,7 @@ struct RecordingMaintenanceTests {
         await running.waitUntilFinished()
     }
 
-    @Test(arguments: [nil, 3] as [Int?])
+    @Test(arguments: [nil, 3, 4] as [Int?])
     func oldSummaryIsWithheldUntilSanitizedWithCurrentRules(version: Int?) async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url)
         let recorder = try makeRecorder(temp.url, game: "zzz")

@@ -55,6 +55,59 @@ struct LogSanitizerTests {
         }
     }
 
+    @Test func protectsConsoleBeyondTheLookbehindAndAfterRecorderGaps() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let page = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"Private page\n"
+        let continuation = String(repeating: stamp + "Hidden middle name\n", count: 80)
+        let last = stamp + "Hidden final name\", source: https://example.test/Account (3)\n"
+        let next = stamp + "Browser ready\n"
+        let gpu = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled\n"
+        let head = page + continuation
+        for offset in [head.utf8.count, head.utf8.count - 7, head.utf8.count - 140] {
+            let log = try copyLog(head + last + next, cut: offset)
+            #expect(!log.contains("Hidden") && !log.contains("Account"))
+            #expect(log.contains(next))
+            let unfinished = try copyLog(head + stamp + "Hidden extra name\n" + gpu, cut: offset)
+            #expect(!unfinished.contains("Hidden"))
+            #expect(unfinished.contains(gpu))
+        }
+        for marker in ["[… 400 bytes left out …]", "[… 400 bytes dropped by recorder …]"] {
+            for prefix in [page, "Some earlier message\n"] {
+                let log = try copyLog(prefix + marker + "\n" + last + next)
+                #expect(!log.contains("Hidden") && !log.contains("Account"))
+                #expect(log.contains(next))
+            }
+        }
+    }
+
+    @Test func protectsOversizedConsoleOpenersAcrossChunksAndCuts() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"" + String(repeating: "x", count: 65_536) + "\n"
+        let last = stamp + "Private page name\n" + stamp + "Private alias\", source: https://example.test/Account (3)\n"
+        let next = stamp + "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled\n"
+        for prefix in ["", String(repeating: "x", count: 65_490) + "\n"] {
+            let log = prefix + first + last + next
+            for offset in [0, prefix.utf8.count + 1, (prefix + first).utf8.count] {
+                let clean = try copyLog(log, cut: offset)
+                #expect(!clean.contains("Private") && !clean.contains("Account"))
+                #expect(clean.contains(next))
+            }
+            let clean = String(decoding: try LogSanitizer().sanitizeDiagnosticLog(Data(log.utf8)), as: UTF8.self)
+            #expect(!clean.contains("Private") && !clean.contains("Account"))
+            #expect(clean.contains(next))
+        }
+    }
+
+    @Test func tracksConsoleOpenersWhenTheLineItselfIsAlreadyWithheld() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"Private page\n"
+        let last = stamp + "Private name\", source: https://example.test/Account (3)\n"
+        let next = stamp + "Browser ready\n"
+        let log = try copyLog("password=\n" + first + last + next)
+        #expect(!log.contains("Private") && !log.contains("Account"))
+        #expect(log.contains(next))
+    }
+
     @Test func hidesWrappedConsoleMessagesBeforeSavingTheNextBrowserError() throws {
         let stamp = "~2026-12-30T04:25:13.298+01:00 "
         let error = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled"
@@ -440,7 +493,8 @@ struct LogSanitizerTests {
                 folded-value
             [… 431 bytes left out …]
             tail-secret-fragment
-            ~2026-12-23T17:58:34.056+01:00 stable
+            ~2026-12-23T17:58:34.056+01:00 possible page continuation
+            109.900:0010:0012:trace:seh:resume ()
             ~2026-12-23T17:58:34.057+01:00 Authorization: Bearer fragmentA
             ~2026-12-23T17:58:34.058+01:00 fragmentB
             raw-secret aBcDeFgHiJkLm
@@ -458,6 +512,8 @@ struct LogSanitizerTests {
             #expect(!text.contains(value))
         }
         #expect(text.contains("keep beginning"))
+        #expect(!text.contains("possible page continuation"))
+        #expect(text.contains("seh:resume ()"))
         #expect(text.contains("keep end"))
         #expect(text.contains("65540 bytes"))
     }
