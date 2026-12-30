@@ -681,6 +681,52 @@ private let registryEditor = #"C:\windows\system32\reg.exe"#
         }
     }
 
+    @Test func retriesBrowserRestoreAfterAnUnpersistedRegistryDeletion() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url, game: "petit-planet")
+            let prefix = try ContainedFileSystem(root: fixture.prefix)
+            let native = Mutex(false), deletions = Mutex(0), failSave = Mutex(true)
+            let runner = FakeProcessRunner { call in
+                if call.arguments == ["-w"], deletions.withLock({ $0 }) == 1, failSave.withLock({ $0 }) {
+                    return ProcessResult(exitCode: 7, stdout: Data(), stderr: Data("registry wait failed".utf8))
+                }
+                guard call.arguments.contains("vulkan-1") else { return preparationSuccess() }
+                switch call.arguments[1] {
+                case "query":
+                    if native.withLock({ $0 }) {
+                        return ProcessResult(exitCode: 0, stdout: Data("vulkan-1 REG_SZ native,builtin\r\n".utf8), stderr: Data())
+                    }
+                    return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Unable to find the specified registry value".utf8))
+                case "add": native.withLock { $0 = true }
+                case "delete":
+                    native.withLock { $0 = false }
+                    deletions.withLock { $0 += 1 }
+                default: Issue.record("Unexpected browser command")
+                }
+                return preparationSuccess()
+            }
+            _ = try await PetitPlanetBrowser.configure(prefix: prefix, enabled: true, runner: runner,
+                binary: fixture.wine, environment: [:])
+            let prepare = fixture.preparer(runner)
+            let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false,
+                petitPlanetBrowser: .restore, gameData: .init(gameID: "petit-planet", product: "PetitPlanet",
+                    installRoot: temp.url, albumDataDirectory: nil))
+            await #expect(throws: LauncherError.self) {
+                try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            }
+            #expect(!native.withLock { $0 })
+            // The next Wine process reloads the old user.reg from disk.
+            failSave.withLock { $0 = false }
+            native.withLock { $0 = true }
+            try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            #expect(!native.withLock { $0 })
+            #expect(deletions.withLock { $0 } == 2)
+            let calls = runner.invocations.filter { $0.arguments.contains("vulkan-1") }.count
+            try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            #expect(runner.invocations.filter { $0.arguments.contains("vulkan-1") }.count == calls)
+        }
+    }
+
     @Test func failedWineserverWaitLeavesRevisionUnset() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)

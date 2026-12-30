@@ -137,6 +137,14 @@ public struct LaunchPreparation: Sendable {
         }
         let frameRate = try await applyStarRailFrameRate(request, binary: binary, environment: environment)
         try await resetWebViewRender(request, binary: binary, environment: environment)
+        var browser = PetitPlanetBrowser.Configuration.unchanged
+        if request.petitPlanetBrowser != .unchanged, let game = request.gameData {
+            let enabled = request.petitPlanetBrowser == .preferNative &&
+                (try? PetitPlanetBrowser.recognizes(in: game.installRoot)) == true
+            browser = try await PetitPlanetBrowser.configure(prefix: prefixFS, enabled: enabled,
+                runner: runner, binary: binary, environment: environment, timeoutWait: timeoutWait)
+        }
+        try Task.checkCancellation()
         let wpfReady = try await ensureWPFSoftwareRendering(request, binary: binary, environment: environment)
         // reg.exe success only acknowledges wineserver's in-memory state. Wait
         // for the server to save it, then flush the files and directory before
@@ -151,11 +159,13 @@ public struct LaunchPreparation: Sendable {
         }
         try fs.synchronizeParentDirectory(of: markerPath)
         guard !Task.isCancelled else { throw LauncherError.cancelled }
+        try browser.didPersist(in: prefixFS)
         if needsProvisioning {
             marker.provisioningRevision = Self.provisioningRevision
             try PrefixManager.writeMarker(marker, fs: fs, to: markerPath, pending: SafeRelativePath("\(path)/.macgacha-prefix.pending"))
         }
-        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady, gameData: gameData)
+        return PreparationOutcome(starRailFrameRate: frameRate, wpfSoftwareRenderingFailed: !wpfReady, gameData: gameData,
+            nativeBrowserVulkan: browser == .native)
     }
 
     private func transferGameData(_ request: PreparationRequest, prefixFS: ContainedFileSystem, prefixName: String,

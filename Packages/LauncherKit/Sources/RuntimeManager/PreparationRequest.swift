@@ -22,7 +22,12 @@ public struct GameDataTransferRequest: Equatable, Sendable {
     }
 }
 
-/// Per-launch prefix state. LaunchPreparation (Task 8) applies this request.
+/// Only Petit Planet prefixes participate in the browser workaround.
+public enum PetitPlanetBrowserPolicy: Equatable, Sendable {
+    case unchanged, restore, preferNative
+}
+
+/// Per-launch prefix state applied by LaunchPreparation.
 public struct PreparationRequest: Equatable, Sendable {
     public let windowsVersion: WineWindowsVersion?
     public let retina: Bool
@@ -34,18 +39,21 @@ public struct PreparationRequest: Equatable, Sendable {
     public let starRailRegion: Region
     /// The ZZZ edition whose saved WebView render method is cleared, if any.
     public let webViewRenderReset: Region?
+    public let petitPlanetBrowser: PetitPlanetBrowserPolicy
     public let wpfSoftwareRendering: Bool
     public let gameData: GameDataTransferRequest?
 
     public init(retina: Bool, steamShim: URL?, dxmtExtras: [String], nvidiaKeys: Bool, crypt32Native: Bool = false,
         starRailFrameRate: StarRailFrameRate? = nil, starRailRegion: Region = .global, windowsVersion: WineWindowsVersion? = nil,
-        webViewRenderReset: Region? = nil, wpfSoftwareRendering: Bool = false, gameData: GameDataTransferRequest? = nil) {
+        webViewRenderReset: Region? = nil, petitPlanetBrowser: PetitPlanetBrowserPolicy = .unchanged, wpfSoftwareRendering: Bool = false,
+        gameData: GameDataTransferRequest? = nil) {
         self.windowsVersion = windowsVersion
         self.retina = retina; self.steamShim = steamShim
         self.dxmtExtras = dxmtExtras; self.nvidiaKeys = nvidiaKeys
         self.crypt32Native = crypt32Native
         self.starRailFrameRate = starRailFrameRate; self.starRailRegion = starRailRegion
         self.webViewRenderReset = webViewRenderReset
+        self.petitPlanetBrowser = petitPlanetBrowser
         self.wpfSoftwareRendering = wpfSoftwareRendering
         self.gameData = gameData
     }
