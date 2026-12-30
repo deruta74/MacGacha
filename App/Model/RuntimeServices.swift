@@ -47,7 +47,6 @@ protocol RuntimeServices: Sendable {
     func install(_ bundle: RuntimeBundle, manifest: RuntimeManifest, from candidate: GPTKCandidate?) -> RuntimeInstallStream
     func install(_ bundle: RuntimeBundle, manifest: RuntimeManifest, carryingImportedFrameworkFrom previous: RuntimeBundle) -> RuntimeInstallStream
     func remove(_ bundle: RuntimeBundle, manifest: RuntimeManifest) async throws
-    func installSurroundPreview(from archive: URL) -> RuntimeInstallStream
     func scan() async throws -> RuntimeScan
     func sweepStaging() async throws
     func install(_ component: RuntimeComponent, from candidate: GPTKCandidate?) -> AsyncThrowingStream<OperationEvent, any Error>
@@ -62,10 +61,6 @@ protocol RuntimeServices: Sendable {
 }
 
 extension RuntimeServices {
-    func installSurroundPreview(from archive: URL) -> RuntimeInstallStream {
-        RuntimeInstallStream { $0.finish(throwing: LauncherError.io("Preview unavailable")) }
-    }
-
     func stageDependency(_ update: RuntimeAutomaticUpdate, manifest: RuntimeManifest, importedFrom: RuntimeBundle?,
         progress: @escaping @Sendable (OperationEvent) -> Void) async throws -> DependencyStagingHandle {
         throw LauncherError.io("Dependency staging unavailable")
@@ -137,17 +132,6 @@ final class LiveRuntimeServices: RuntimeServices, Sendable {
             extractor: ArchiveExtractor(runner: SystemProcessRunner()), disk: SystemDiskSpaceProbe(),
             debugArchiveDirectory: Self.debugArchiveDirectoryURL(arguments: arguments))
         self.eventLog = log ?? EventLog(directory: paths.logs)
-    }
-
-    func installSurroundPreview(from archive: URL) -> RuntimeInstallStream {
-        RuntimeInstallStream { [paths] continuation in
-            do {
-                for try await event in SurroundPreview.install(archive: archive, paths: paths) {
-                    continuation.yield(event)
-                }
-                continuation.finish()
-            } catch { continuation.finish(throwing: error) }
-        }
     }
 
     private func bundleManager(_ manifest: RuntimeManifest) -> RuntimeBundleManager {

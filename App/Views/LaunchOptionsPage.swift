@@ -4,7 +4,6 @@ import Launch
 import LauncherCore
 import RuntimeManager
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Debug mode's page in the game settings: changes how this game runs, for testing.
 /// Automatic keeps MacGacha's own value, so only what differs is listed in a recording.
@@ -17,7 +16,6 @@ struct LaunchOptionsPage: View {
     /// The saved text the fields were last filled with. Fields that still match it follow later loads.
     @State private var loaded = LaunchOptions()
     @State private var filled = false
-    @State private var choosingPreview = false
     @State private var removingPreview = false
 
     private static let argumentExample = "-popupwindow"
@@ -96,29 +94,19 @@ struct LaunchOptionsPage: View {
                     Spacer()
                     Button("Cancel") { model.cancel(SurroundPreview.id) }
                 }
-            } else if model.surroundPreviewInstalled {
+            } else {
                 Toggle("Use Surround 3 for this game", isOn: Binding(
-                    get: { options.surroundPreview },
-                    set: { enabled in
-                        var changed = options
-                        changed.surroundPreview = enabled
-                        commit(changed)
-                    }))
+                    get: { model.surroundPreviewInstalled && options.surroundPreview },
+                    set: { model.setSurroundPreview($0, for: game.id) }))
+                    .disabled(model.isBusyForUpdates)
+            }
+            if model.surroundPreviewInstalled && !model.installingSurroundPreview {
                 Button("Remove Test Component…", role: .destructive) { removingPreview = true }
                     .disabled(model.isBusyForUpdates)
                     .confirmationDialog("Remove the test version of Surround for all games?", isPresented: $removingPreview) {
                         Button("Remove", role: .destructive) { Task { await model.remove(SurroundPreview.id) } }
                         Button("Cancel", role: .cancel) {}
                     }
-            } else {
-                LabeledContent("Surround 3 for Wine 11.22") {
-                    Button("Choose ZIP…") { choosingPreview = true }
-                        .disabled(model.isBusyForUpdates)
-                        .fileImporter(isPresented: $choosingPreview, allowedContentTypes: [.zip]) { result in
-                            guard case .success(let url) = result else { return }
-                            model.installSurroundPreview(from: url, for: game.id)
-                        }
-                }
             }
         } header: {
             Text("Test Components")
@@ -126,7 +114,7 @@ struct LaunchOptionsPage: View {
             if model.surroundPreviewInstalled {
                 footer("Turn on Surround sound in Audio to try macOS Spatial Audio. Turning off Debug mode restores your usual version.")
             } else {
-                footer("Choose the Surround 3 ZIP provided for testing. MacGacha checks the file and keeps your usual version installed.")
+                footer("MacGacha downloads and verifies Surround 3 for Wine 11.22 when you turn it on. Your usual version stays installed.")
             }
         }
     }

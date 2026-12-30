@@ -43,24 +43,31 @@ import RuntimeManager
         #expect(try LaunchOptionsStore(paths: f.paths).load("genshin").surroundPreview)
     }
 
-    @Test(arguments: ["success", "failure", "cancel"])
-    func importingThePreviewReservesTheOperationImmediatelyAndKeepsStableAudio(_ result: String) async throws {
+    @Test(arguments: ["success", "failure", "cancel", "unverified", "debugOff", "reset"])
+    func enablingThePreviewDownloadsOnceAndSelectsOnlyAfterVerification(_ result: String) async throws {
         let f = try await MatchedSurroundFixture.make(), model = f.model
         let target = try #require(model.runtimeCatalog).selectingBundle(id: SafeIdentifier(f.new), pinned: false)
         model.applyRuntimeCatalog(target)
-        let zip = f.paths.root.appendingPathComponent("test.zip")
-        model.installSurroundPreview(from: zip, for: "genshin")
+        model.setSurroundPreview(true, for: "genshin")
         #expect(!model.isRuntimeOperationRunning)
         model.debugMode = .init(enabled: true)
         await model.launchOptionState.loadTask?.value
         var events = f.services.installEvents.stream.makeAsyncIterator()
-        model.installSurroundPreview(from: zip, for: "genshin")
+        model.setSurroundPreview(true, for: "genshin")
         try #require(model.isRuntimeOperationRunning)
         #expect(model.installingSurroundPreview)
-        model.installSurroundPreview(from: zip, for: "genshin")
+        model.setSurroundPreview(true, for: "genshin")
         #expect(await events.next() == SurroundPreview.id)
         #expect(f.services.snapshot.installs.count == 1)
+        let request = try #require(f.services.snapshot.installs.first)
+        #expect(request.candidate == nil)
+        #expect(request.component.url?.absoluteString == "https://github.com/deruta74/MacGacha/releases/download/surround-audio-wine-11.22-3/surround-audio-wine-11.22-3.zip")
+        #expect(request.component.sha256?.hex == "dbd99f47021f1857f90872366f24690a24074b09b38bc0a4fb9ee6a3d4a0e9ee")
+        #expect(!model.launchOptions(for: "genshin").surroundPreview)
+        if result == "debugOff" { model.debugMode = .init(enabled: false) }
+        if result == "reset" { model.resetLaunchOptions(for: "genshin") }
         switch result {
+        case "unverified": f.services.emit(.phase(.completed))
         case "cancel": model.cancel(SurroundPreview.id)
         case "failure": f.services.emit(.failed(.io("Preview unavailable")))
         default:
@@ -72,10 +79,19 @@ import RuntimeManager
         }
         try await waitForCatalogModel { !model.isRuntimeOperationRunning }
         #expect(!model.installingSurroundPreview)
-        #expect(model.surroundPreviewInstalled == (result == "success"))
-        #expect((model.lastError != nil) == (result == "failure"))
-        #expect(!model.usesSurroundPreview(for: "genshin"))
+        #expect(model.surroundPreviewInstalled == ["success", "reset", "debugOff"].contains(result))
+        #expect((model.lastError != nil) == ["failure", "unverified"].contains(result))
+        try await model.flushLaunchSettings()
+        #expect(model.launchOptions(for: "genshin").surroundPreview == (result == "success"))
+        #expect(try LaunchOptionsStore(paths: f.paths).load("genshin").surroundPreview == (result == "success"))
+        #expect(!model.launchOptions(for: "genshin-cn").surroundPreview)
         if result == "success" {
+            model.setSurroundPreview(false, for: "genshin")
+            #expect(!model.launchOptions(for: "genshin").surroundPreview)
+            model.setSurroundPreview(true, for: "genshin")
+            #expect(model.launchOptions(for: "genshin").surroundPreview)
+            #expect(f.services.snapshot.installs.count == 1)
+            try await model.flushLaunchSettings()
             await model.remove(SurroundPreview.id)
             #expect(!model.surroundPreviewInstalled)
             #expect(f.services.snapshot.calls.contains("remove"))

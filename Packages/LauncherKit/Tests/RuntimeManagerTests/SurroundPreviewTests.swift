@@ -20,21 +20,22 @@ struct SurroundPreviewTests {
         #expect(try SurroundPreview.verifiedRoot(in: store) == nil)
     }
 
-    @Test(arguments: ["missing", "short", "wrong", "link"])
-    func rejectsInvalidArchivesWithoutPublishing(_ kind: String) async throws {
+    @Test(arguments: ["missing", "short", "wrong", "offline"])
+    func rejectsInvalidDownloadsWithoutPublishing(_ kind: String) async throws {
         let temp = try TempDir(), paths = AppPaths(root: temp.url), store = RuntimeStore(paths: paths)
-        let source = temp.url.appendingPathComponent("input.zip")
-        let bytes = Data(repeating: 7, count: kind == "short" ? 20 : 310011)
-        if kind == "link" {
-            let other = temp.url.appendingPathComponent("other.zip")
-            try bytes.write(to: other)
-            try FileManager.default.createSymbolicLink(at: source, withDestinationURL: other)
-        } else if kind != "missing" { try bytes.write(to: source) }
+        let http = MockCDN()
+        let url = try #require(SurroundPreview.component.url)
+        #expect(RuntimeArchivePolicy.allows(url))
+        if kind != "missing" { http.serve(url.path, data: Data(repeating: 7, count: kind == "short" ? 20 : 310011)) }
+        if kind == "offline" { http.enqueueFault(url.path, .transportError) }
         await #expect(throws: LauncherError.self) {
-            for try await event in SurroundPreview.install(archive: source, paths: paths) {
+            for try await event in installSurroundFixture(paths: paths, http: http) {
                 if case .failed(let error) = event { throw error }
             }
         }
+        // The engine retries a size or digest mismatch once, even without transport retries.
+        let attempts = kind == "short" || kind == "wrong" ? 2 : 1
+        #expect(http.requestLog.map(\.path) == Array(repeating: String(url.path.dropFirst()), count: attempts))
         #expect(try store.installed().isEmpty)
     }
 
@@ -43,8 +44,10 @@ struct SurroundPreviewTests {
         let build = try #require(ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD"])
         let source = URL(fileURLWithPath: build).appendingPathComponent("surround-audio-wine-11.22-3.zip")
         let temp = try TempDir(), paths = AppPaths(root: temp.url), store = RuntimeStore(paths: paths)
+        let http = MockCDN()
+        http.serve(try #require(SurroundPreview.component.url).path, data: try Data(contentsOf: source))
         var completed = false
-        for try await event in SurroundPreview.install(archive: source, paths: paths) {
+        for try await event in installSurroundFixture(paths: paths, http: http) {
             if case .phase(.completed) = event { completed = true }
         }
         #expect(completed)
@@ -61,7 +64,7 @@ struct SurroundPreviewTests {
         #expect(scan.components.isEmpty)
         let damaged = try #require(scan.invalid.first)
         #expect(damaged.kind == .surroundAudio && damaged.rawName == installed.version && damaged.removable)
-        for try await event in SurroundPreview.install(archive: source, paths: paths) {
+        for try await event in installSurroundFixture(paths: paths, http: http) {
             if case .failed(let error) = event { throw error }
         }
         #expect(try SurroundPreview.verifiedRoot(in: store) == root)

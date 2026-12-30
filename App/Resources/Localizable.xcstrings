@@ -416,172 +416,6 @@
         }
       }
     },
-    "Surround 3 for Wine 11.22" : {
-      "comment" : "Name of an optional test component.",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 für Wine 11.22"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 para Wine 11.22"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 pour Wine 11.22"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 untuk Wine 11.22"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wine 11.22用Surround 3"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wine 11.22용 Surround 3"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 para Wine 11.22"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 для Wine 11.22"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 สำหรับ Wine 11.22"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 для Wine 11.22"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Surround 3 cho Wine 11.22"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "适用于 Wine 11.22 的 Surround 3"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "適用於 Wine 11.22 的 Surround 3"
-          }
-        }
-      }
-    },
-    "Choose ZIP…" : {
-      "comment" : "Choose the archive for the test component.",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZIP auswählen…"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Elegir ZIP…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choisir un ZIP…"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pilih ZIP…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZIPを選択…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZIP 선택…"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Escolher ZIP…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбрать ZIP…"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "เลือกไฟล์ ZIP…"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вибрати ZIP…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chọn tệp ZIP…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择 ZIP…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇 ZIP…"
-          }
-        }
-      }
-    },
     "Turn on Surround sound in Audio to try macOS Spatial Audio. Turning off Debug mode restores your usual version." : {
       "comment" : "Audio is the game settings page. Surround sound is a switch there.",
       "localizations" : {
@@ -665,85 +499,85 @@
         }
       }
     },
-    "Choose the Surround 3 ZIP provided for testing. MacGacha checks the file and keeps your usual version installed." : {
+    "MacGacha downloads and verifies Surround 3 for Wine 11.22 when you turn it on. Your usual version stays installed." : {
       "comment" : "Only the verified test ZIP is accepted. The stable component stays installed.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle die für den Test bereitgestellte ZIP-Datei von Surround 3 aus. MacGacha prüft die Datei. Deine gewohnte Version bleibt installiert."
+            "value" : "Beim Einschalten lädt MacGacha Surround 3 für Wine 11.22 und prüft die Datei. Deine gewohnte Version bleibt installiert."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige el ZIP de Surround 3 facilitado para la prueba. MacGacha verificará el archivo y mantendrá instalada tu versión habitual."
+            "value" : "Al activar esta opción, MacGacha descarga y verifica Surround 3 para Wine 11.22. Tu versión habitual sigue instalada."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez le fichier ZIP de Surround 3 fourni pour le test. MacGacha vérifie le fichier et conserve votre version habituelle."
+            "value" : "À l’activation, MacGacha télécharge et vérifie Surround 3 pour Wine 11.22. Votre version habituelle reste installée."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pilih ZIP Surround 3 yang disediakan untuk pengujian. MacGacha memeriksa berkas dan tetap mempertahankan versi biasa."
+            "value" : "Saat diaktifkan, MacGacha mengunduh dan memverifikasi Surround 3 untuk Wine 11.22. Versi yang biasa Anda gunakan tetap terinstal."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "テスト用に配布されたSurround 3のZIPを選んでください。MacGachaがファイルを確認し、通常のバージョンもそのまま残します。"
+            "value" : "オンにすると、MacGacha が Wine 11.22 用の Surround 3 をダウンロードして検証します。通常のバージョンもそのまま残ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "테스트용으로 제공된 Surround 3 ZIP을 선택하세요. MacGacha가 파일을 확인하고 기존 버전도 그대로 유지합니다."
+            "value" : "이 옵션을 켜면 MacGacha가 Wine 11.22용 Surround 3을 다운로드하고 검증합니다. 기존 버전은 그대로 유지됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha o ZIP do Surround 3 fornecido para o teste. O MacGacha verifica o arquivo e mantém a versão habitual instalada."
+            "value" : "Ao ativar esta opção, o MacGacha baixa e verifica o Surround 3 para Wine 11.22. A versão habitual continua instalada."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите ZIP с Surround 3, который вы получили для тестирования. MacGacha проверит файл и сохранит обычную версию."
+            "value" : "При включении MacGacha скачает и проверит Surround 3 для Wine 11.22. Обычная версия останется установленной."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เลือกไฟล์ ZIP ของ Surround 3 ที่ให้ไว้สำหรับการทดสอบ MacGacha จะตรวจสอบไฟล์และเก็บเวอร์ชันเดิมไว้"
+            "value" : "เมื่อเปิดใช้งาน MacGacha จะดาวน์โหลดและตรวจสอบ Surround 3 สำหรับ Wine 11.22 โดยเวอร์ชันปกติจะยังคงติดตั้งอยู่"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виберіть ZIP із Surround 3, який ви отримали для тестування. MacGacha перевірить файл і збереже звичайну версію."
+            "value" : "Після ввімкнення MacGacha завантажить і перевірить Surround 3 для Wine 11.22. Звичайна версія залишиться встановленою."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chọn tệp ZIP Surround 3 được cung cấp để thử nghiệm. MacGacha sẽ kiểm tra tệp và giữ nguyên phiên bản thường dùng."
+            "value" : "Khi bạn bật tùy chọn này, MacGacha sẽ tải xuống và xác minh Surround 3 cho Wine 11.22. Phiên bản thường dùng vẫn được giữ lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请选择测试用的 Surround 3 ZIP 文件。MacGacha 会验证该文件并保留已安装的常用版本。"
+            "value" : "开启后，MacGacha 会自动下载并验证适用于 Wine 11.22 的 Surround 3。原有版本会保留。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請選擇測試用的 Surround 3 ZIP 檔案。MacGacha 會驗證檔案並保留已安裝的常用版本。"
+            "value" : "開啟後，MacGacha 會自動下載並驗證適用於 Wine 11.22 的 Surround 3。原有版本會保留。"
           }
         }
       }

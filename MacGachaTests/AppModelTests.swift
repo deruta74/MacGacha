@@ -694,9 +694,6 @@ final class FakeRuntimeServices: RuntimeServices, Sendable {
             if let error = $0.sweepError { throw error }
         }
     }
-    func installSurroundPreview(from archive: URL) -> RuntimeInstallStream {
-        RuntimeInstallStream(install(SurroundPreview.component, from: nil))
-    }
     func install(_ c: RuntimeComponent, from candidate: GPTKCandidate?) -> AsyncThrowingStream<OperationEvent, any Error> {
         AsyncThrowingStream { continuation in
             state.withLock { $0.calls.append("install"); $0.installs.append(Install(component: c, candidate: candidate)); $0.continuation = continuation }

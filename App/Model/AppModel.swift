@@ -1011,13 +1011,34 @@ final class AppModel {
         rescanGPTK()
     }
 
-    func installSurroundPreview(from archive: URL, for game: String) {
+    func setSurroundPreview(_ enabled: Bool, for game: String) {
         guard offersSurroundPreview(for: game), !isBusyForUpdates, canBeginGameOrRuntimeOperation() else { return }
-        beginOperation(SurroundPreview.component, from: nil, previewArchive: archive)
+        if enabled && !surroundPreviewInstalled {
+            let revision = launchOptionState.revisions[game]
+            beginOperation(SurroundPreview.component, from: nil) { [weak self] in
+                guard let self else { return }
+                guard self.surroundPreviewInstalled else { throw LauncherError.io("Surround verification failed") }
+                // Keep the original edition and respect a reset or a change of runtime during the download.
+                await self.launchOptionState.loadTask?.value
+                try Task.checkCancellation()
+                guard self.offersSurroundPreview(for: game), self.launchOptionState.revisions[game] == revision else { return }
+                try self.saveSurroundPreview(true, for: game)
+            }
+        } else {
+            do { try saveSurroundPreview(enabled, for: game) }
+            catch { show(error) }
+        }
+    }
+
+    private func saveSurroundPreview(_ enabled: Bool, for game: String) throws {
+        var options = launchOptions(for: game)
+        guard options.surroundPreview != enabled else { return }
+        options.surroundPreview = enabled
+        try saveLaunchOptions(options, for: game)
     }
 
     private func beginOperation(_ component: RuntimeComponent, from candidate: GPTKCandidate?, bundle: RuntimeBundle? = nil,
-        previewArchive: URL? = nil) {
+        afterInstall: (@MainActor () async throws -> Void)? = nil) {
         let id = bundle?.id.rawValue ?? component.id.rawValue
         guard canBeginGameOrRuntimeOperation(allowingCatalogID: id) else { return }
         let generation = UUID(); generations[id] = generation
@@ -1027,8 +1048,7 @@ final class AppModel {
         let manifest = runtimeInstallContexts[id]?.manifest ?? manifest
         tasks[id] = Task { [weak self] in
             let stream: RuntimeInstallStream
-            if let previewArchive { stream = services.installSurroundPreview(from: previewArchive) }
-            else if let bundle, let manifest { stream = services.install(bundle, manifest: manifest, from: candidate) }
+            if let bundle, let manifest { stream = services.install(bundle, manifest: manifest, from: candidate) }
             else { stream = RuntimeInstallStream(services.install(component, from: candidate)) }
             do {
                 var completed = false
@@ -1054,6 +1074,8 @@ final class AppModel {
                 }
                 try Task.checkCancellation()
                 if !completed { throw LauncherError.transport("Operation ended before completion") }
+                guard self?.generations[id] == generation else { return }
+                try await afterInstall?()
             } catch {
                 // Also join when cancellation is observed between two iterator pulls.
                 await stream.cancelAndWait()

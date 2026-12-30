@@ -5,6 +5,7 @@ import Synchronization
 import Testing
 import LauncherCore
 import RuntimeManager
+import TestSupport
 @testable import Launch
 
 private final class SurroundHelper: GameModeProviding, Sendable {
@@ -33,7 +34,9 @@ private final class SurroundHelper: GameModeProviding, Sendable {
         let archive = ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD"]
         if scenario != "missing", let archive {
             let source = URL(fileURLWithPath: archive).appendingPathComponent("surround-audio-wine-11.22-3.zip")
-            for try await event in SurroundPreview.install(archive: source, paths: f.paths) {
+            let http = MockCDN()
+            http.serve(try #require(SurroundPreview.component.url).path, data: try Data(contentsOf: source))
+            for try await event in installSurroundFixture(paths: f.paths, http: http) {
                 if case .failed(let error) = event { throw error }
             }
             if scenario == "damaged" {
