@@ -158,16 +158,16 @@ public enum LaunchResolver {
             environment["WINESERVER"] = helper.wineserver.path
         }
         environment["WINEDLLOVERRIDES"] = ""
+        if requiredComponents.contains(.d3dmetal) {
+            environment[RosettaCodeRegions.variable] = RosettaCodeRegions.libraryPath
+                .resolved(against: try requiredRoot(.d3dmetal, in: componentRoots)).path
+        }
         if requiredComponents.contains(.crypt32Fix) {
             environment["WINEDLLOVERRIDES"] = "crypt32=n,b"
             componentCopies.append(LaunchComponentCopy(root: try requiredRoot(.crypt32Fix, in: componentRoots),
                 source: try SafeRelativePath("x86_64-windows/crypt32.dll"), toSystem32: "crypt32.dll"))
         }
         if surroundActive { environment["MACGACHA_SURROUND"] = "1" }
-        if requiredComponents.contains(.d3dmetal) {
-            environment[RosettaCodeRegions.variable] = RosettaCodeRegions.libraryPath
-                .resolved(against: try requiredRoot(.d3dmetal, in: componentRoots)).path
-        }
         environment["WINEDEBUG"] = "fixme-all"
         let proxy = "http://127.0.0.1:\(proxyPort)"
         for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] { environment[key] = proxy }
