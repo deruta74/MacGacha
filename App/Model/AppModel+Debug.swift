@@ -11,6 +11,8 @@ extension AppModel {
     static func debugPreview(defaults: UserDefaults) -> AppModel? {
         let region = initialRegion(defaults: defaults, locale: .current)
         let name = defaults.string(forKey: "MacGachaDebugGameState")
+        let recording = defaults.string(forKey: "MacGachaDebugRecording")
+        let storagePreview = defaults.bool(forKey: "MacGachaDebugStorage")
         let notice = defaults.bool(forKey: "MacGachaDebugRecoveryNotice")
         let games = LauncherGame.games(in: region)
         let model: AppModel?
@@ -89,7 +91,12 @@ extension AppModel {
             Task { await preview.loadDebugDependencies(installing: name == "dependenciesInstalling", autoUpdate: scenario) }
             model = preview
         } else {
-            model = debugLaunchPreview(state: name, recoveryNotice: notice, region: region,
+            let recordingState = switch recording {
+            case "capturing", "captured": "playing"
+            case "finished": "ready"
+            default: storagePreview ? "ready" : nil
+            }
+            model = debugLaunchPreview(state: name ?? recordingState, recoveryNotice: notice, region: region,
                 hostsNote: defaults.bool(forKey: "MacGachaDebugHostsNote"))
         }
         if notice, let recovery = debugRecoveryNotice(in: region) { model?.recoveryNotices = [recovery] }
@@ -103,15 +110,61 @@ extension AppModel {
                 model.launchSettingsCache[game.id] = settings
             }
         }
-        if defaults.bool(forKey: "MacGachaDebugStorage"), let model {
-            // Inert sample sizes for screenshots of the Storage panel; cleanup candidates come only from a real inventory.
+        if let name = defaults.string(forKey: "MacGachaDebugWineProfile"), let model {
+            for game in GameDefinition.all {
+                var settings = model.launchSettings(for: game.id)
+                settings.profileSlot = 2
+                model.launchSettingsCache[game.id] = settings
+                model.renameProfile(game.id, .second, name: name)
+            }
+        }
+        if name == "update", let model, let game = games.first, defaults.bool(forKey: "MacGachaDebugPlayAfterUpdate") {
+            model.setPlayAfterUpdate(true, for: game.id)
+            let token = GameOperationToken(id: game.id, generation: UUID(), kind: .updating,
+                notificationCompletion: .updateFinished, isDownload: true)
+            model.gameOperation = token
+            model.bindPlayAfterUpdate(token, requestID: model.updatePlay?.id)
+            model.setGameState(game.id, GameState(status: .updateAvailable(from: "7.1.0", to: "7.2.0"),
+                activity: .working(.staging, fraction: 0.42, bytesPerSecond: 31_000_000,
+                    downloaded: 213_800_000, total: 508_949_016)))
+        }
+        if name == "update", let model, let game = games.first, defaults.bool(forKey: "MacGachaDebugUpdateReady"),
+            var record = model.gameRecord(game.id) {
+            model.debugLaunchRuntimesReady = true
+            model.setPlayAfterUpdate(true, for: game.id)
+            let build = InstalledBuild(tag: "7.2.0", buildID: "preview", categories: [], voices: [])
+            record.installed = build
+            model.updatePlay?.phase = .ready(build)
+            model.applyLocalGameRecord(record, id: game.id, status: .installed(tag: build.tag))
+        }
+        if storagePreview, let model {
+            // These candidates have no filesystem targets.
             let gb: Int64 = 1_000_000_000
             model.storage = StorageSnapshot(editions: [
                 EditionStorage(id: "genshin", game: .available(98 * gb), prefixes: .available(gb * 12 / 10), preDownload: .available(84 * gb / 10)),
                 EditionStorage(id: "starrail", game: .available(71 * gb), prefixes: .available(gb * 9 / 10), preDownload: .available(0)),
                 EditionStorage(id: "zzz", game: .unavailable, prefixes: .available(gb * 11 / 10), preDownload: .available(0)),
             ], runtimes: .available(46 * gb / 10), logs: .available(120_000_000), artCache: .available(310_000_000),
-                eventsCache: .available(2_000_000), candidates: [])
+                eventsCache: .available(2_000_000), candidates: [
+                    .previewRecording(game: "genshin", recordedAt: Date(timeIntervalSince1970: 1_798_054_714), bytes: 248_000_000),
+                    .previewRecording(game: "zzz", recordedAt: Date(timeIntervalSince1970: 1_798_058_314), bytes: 164_000_000)
+                ])
+        }
+        if let model, storagePreview || recording != nil {
+            model.previewRecordings = true
+            model.recordingsStatus = RecordingsOverview(count: 3, bytes: 412_000_000)
+            if let recording, let game = model.launchSlotOwner ?? games.first?.id {
+                let profile = DebugModeSettings.Profile(rawValue: recording) ?? .standard
+                model.globalLaunchSettings.debugMode = DebugModeSettings(enabled: true, profile: profile)
+                if recording == "finished" {
+                    model.previewFinishedRecordingGame = game
+                } else if model.launchSlotOwner == game, model.launchStates[game] == .running {
+                    model.recordingActivities[game] = LaunchRecordingActivity(name: "\(game)-20261223-175834",
+                        profile: profile, reduced: false, canCaptureFreeze: recording != "capturing")
+                    if recording == "capturing" { model.freezeCaptureStates[game] = .capturing }
+                    if recording == "captured" { model.freezeCaptureStates[game] = .captured(processes: 3) }
+                }
+            }
         }
         if defaults.bool(forKey: "MacGachaDebugPlayTime") {
             // Inert sample totals for screenshots: 42 h in all, last session 1 h 20 min a day ago.
@@ -253,9 +306,19 @@ extension AppModel {
         default: state = nil
         }
         // `ready` is an idle installed game with every runtime present, so the footer shows Play.
-        guard state != nil || recoveryNotice || name == "ready" else { return nil }
+        guard state != nil || recoveryNotice || name == "ready" || name == "launchFrozen" else { return nil }
+        var history = LaunchHistorySnapshot()
+        if name == "playing" || name == "launchFrozen", let fixture = debugLaunchDiagnosis(), let configuration = fixture.attempted {
+            for game in LauncherGame.games(in: region) {
+                history.successful[game.id] = fixture.previous
+                history.recent[game.id] = RecentLaunch(sessionID: UUID(), configuration: configuration,
+                    endedAt: name == "playing" ? nil : Date(timeIntervalSinceReferenceDate: 816_100_000),
+                    freezeStage: name == "playing" ? nil : .worldLoading)
+            }
+        }
         let model = AppModel.preview(logLines: [], games: Dictionary(uniqueKeysWithValues:
-            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: debugVersion($0.id)))) }), region: region)
+            LauncherGame.games(in: region).map { ($0.id, GameState(status: .installed(tag: debugVersion($0.id)))) }),
+            region: region, launchHistory: history)
         model.debugLaunchRuntimesReady = true
         for game in LauncherGame.games(in: region) {
             model.launchStates[game.id] = state
@@ -289,12 +352,14 @@ extension AppModel {
         let previous = LaunchConfiguration(gameBuild: "7.1.0", bundleID: "d3dmetal-wine11.20mg1.0-gptk4.0b3",
             runtimeProfileID: "d3dmetal-wine11.20mg1.0-gptk4.0b3", runtimeDigest: digest,
             componentIDs: ["wine-11.20-macgacha-1.0", "d3dmetal-4.0b3"], compatibilityComponentIDs: [:], recipeVersion: 1,
-            settings: settings, gameModeEnabled: true)
+            settings: settings, gameModeEnabled: true,
+            environment: LaunchEnvironment(macOSVersion: "26.5.2", macOSBuild: "25F80", appVersion: "0.5.0", legacy: true))
         settings.backend = .dxmt
         let attempted = LaunchConfiguration(gameBuild: "7.2.0", bundleID: "dxmt-wine11.22mg1.0-dxmt0.80",
             runtimeProfileID: "dxmt-wine11.22mg1.0-dxmt0.80", runtimeDigest: newDigest,
             componentIDs: ["wine-11.22-macgacha-1.0", "dxmt-0.80"], compatibilityComponentIDs: [:], recipeVersion: 1,
-            settings: settings, gameModeEnabled: true)
+            settings: settings, gameModeEnabled: true,
+            environment: LaunchEnvironment(macOSVersion: "27.3.0", macOSBuild: "26C62", appVersion: "0.5.1", legacy: false))
         guard let configuration = try? JSONEncoder().encode(previous),
             let wrapped = try? JSONSerialization.jsonObject(with: configuration) else { return nil }
         let object: [String: Any] = ["sessionID": "C2579465-61CA-4445-8C35-F00FF1395516",

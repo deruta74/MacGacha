@@ -35,7 +35,7 @@ import TestSupport
         let patch = try RuntimePatchArchive(url: URL(string: "https://fixtures.invalid/\(patchName)")!,
             size: patchSize, installedSize: 1 << 20,
             sha256: Digest(algorithm: .sha256, hex: "5e3da115229e4e13bd4b2d7d3b01f7ddb62760e6154ada8735b1e2dd12779cd4"),
-            archive: .tarGZ, helperSha256: D3DMetalLocalPatch.trustedHelper)
+            archive: .tarGZ, helperSha256: Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)))
         let component = try RuntimeComponent(id: SafeIdentifier("d3dmetal-4.0b3-macgacha-0.1.2"), kind: .d3dmetal,
             version: SafeIdentifier("4.0b3-macgacha-0.1.2"), sourceMode: .patchedDownload,
             url: URL(string: "https://fixtures.invalid/\(baseName)")!, size: baseSize, installedSize: 2 << 30,

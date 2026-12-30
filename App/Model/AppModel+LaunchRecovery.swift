@@ -26,6 +26,7 @@ import Launch
     }
 
     func recordVerifiedEnd(_ id: String) {
+        applyRecordingActivity(nil, id: id)
         knownEndedLaunchGames.insert(id)
         liveLaunchGames.remove(id)
         switch launchStates[id] {
@@ -50,7 +51,7 @@ import Launch
         launchObservationGenerations[id] = UUID()
         knownEndedLaunchGames.remove(id); launchFailures[id] = nil
         launchSlotOwner = id; liveLaunchGames.insert(id)
-        launchLogURLs[id] = session.sessionLogURL
+        launchLogURLs[id] = session.recordingLogURL(in: paths.logs) ?? session.sessionLogURL
         _ = await refreshLaunchSession(id)
     }
 
@@ -66,6 +67,7 @@ import Launch
                 // Load notices before cancelling this observer's ticker, so its
                 // cancellation cannot suppress the BlockingIO-backed notice read.
                 await refreshPlayTime()
+                await refreshLaunchHistory()
                 let notices = try? await launchServices.notices()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
                 finishLaunchObservation(id)
@@ -81,7 +83,10 @@ import Launch
                 recordVerifiedEnd(id)
                 await refreshPlayTime()
                 guard !Task.isCancelled, launchObservationGenerations[id] == generation else { return true }
-            } else { liveLaunchGames.insert(id) }
+            } else {
+                liveLaunchGames.insert(id)
+                applyRecordingActivity(observation.recording, id: id)
+            }
             switch observation.session.state {
             case .running where !hasEnded:
                 if launchStates[id] != .ready && launchStates[id] != .running {

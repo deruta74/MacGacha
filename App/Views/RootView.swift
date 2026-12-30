@@ -201,6 +201,8 @@ struct RootView: View {
         }
         .sheet(item: $gameSheet) { sheet in
             switch sheet {
+            case .profileName(let id, let profile):
+                ProfileNameSheet(gameID: id, profile: profile)
             case .install(let id):
                 InstallSheet(game: Self.game(id), installRoot: model.installRoot)
             case .voices(let id):
@@ -212,6 +214,8 @@ struct RootView: View {
                 LaunchDetailsSheet(game: Self.game(id))
             case .wishExport(let id):
                 WishExportSheet(game: Self.game(id))
+            case .recording(let item):
+                SaveRecordingSheet(recording: item)
             case .setup(let id):
                 RuntimeSetupSheet(game: Self.game(id)) { panel = .dependencies }
             case .rosetta(let id):
@@ -220,6 +224,7 @@ struct RootView: View {
         }
         // While a panel is open, its sheet presents the consent and import flow instead.
         .modifier(RuntimeFlowSheets(active: panel == nil && gameSheet == nil))
+        .modifier(ShortcutProfileChoice())
         .alert("Something went wrong", isPresented: errorBinding, presenting: model.lastError) { _ in
             Button("OK", role: .cancel) { model.dismissError() }
         } message: { message in
@@ -282,6 +287,7 @@ struct RootView: View {
         case "rosetta": gameSheet = .rosetta(selectedID)
         case "wishExport": gameSheet = .wishExport(selectedID)
         case "launchDetails": gameSheet = .launchDetails(selectedID)
+        case "recording": gameSheet = model.savableRecording(for: selectedID).map(GameSheet.recording)
         default: break
         }
     }
@@ -443,8 +449,12 @@ struct MoveSuggestionAlerts: ViewModifier {
                 }
                 Button("OK", role: .cancel) { model.moveCompletion = nil }
             } message: { done in
-                Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
-                    comment: "Alert message after a game was moved; the argument is a folder path")
+                if let original = done.originalFolder {
+                    Text("The game is now in \((done.folder.path as NSString).abbreviatingWithTildeInPath). Check the files left in \((original.path as NSString).abbreviatingWithTildeInPath) before deleting anything.")
+                } else {
+                    Text("It's now in \((done.folder.path as NSString).abbreviatingWithTildeInPath).",
+                        comment: "Alert message after a game was moved; the argument is a folder path")
+                }
             }
             .onChange(of: next?.key, initial: true) { presentNext() }
     }

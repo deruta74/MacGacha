@@ -9,7 +9,7 @@ struct PreDownloadStore: Sendable {
     static let maximumBytes = InstallPlan.maximumEncodedBytes
     static let directory = try! SafeRelativePath(".macgacha-predownload")
     static let statePath = try! SafeRelativePath(".macgacha-predownload/state.json")
-    private static let revisionPath = try! SafeRelativePath(".macgacha-predownload/revision")
+    static let revisionPath = try! SafeRelativePath(".macgacha-predownload/revision")
     private static let deleting = try! SafeRelativePath(".macgacha-predownload/deleting")
     static let objects = try! SafeRelativePath(".macgacha-predownload/objects")
     let fs: ContainedFileSystem

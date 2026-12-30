@@ -55,6 +55,19 @@ import TestSupport
         try store.recordVerifiedSession(bundleID: "new-wine", componentIDs: [], confirmedRunningSeconds: 120, sessionID: UUID())
         #expect(try RuntimeAutomaticUpdateStore(paths: paths).load().replacements.first?.verified == true)
     }
+    @Test func revokedProofKeepsTheLineageForALaterSession() throws {
+        let temp = try TempDir(), store = RuntimeAutomaticUpdateStore(paths: AppPaths(root: temp.url))
+        try store.retain(familyID: "bundle-dxmt", previousID: "wine-a", replacementID: "wine-b")
+        let frozen = UUID()
+        try store.recordVerifiedSession(bundleID: "wine-b", componentIDs: [], confirmedRunningSeconds: 120, sessionID: frozen)
+        try store.revokeQualification(sessionID: UUID())
+        #expect(try store.load().replacements.first?.verified == true)
+        try store.revokeQualification(sessionID: frozen)
+        #expect(try store.load().replacements.first?.verified == false)
+        #expect(try store.load().replacements.first?.previousID == "wine-a")
+        try store.recordVerifiedSession(bundleID: "wine-b", componentIDs: [], confirmedRunningSeconds: 120, sessionID: UUID())
+        #expect(try store.load().replacements.first?.verified == true)
+    }
     @Test func helperProofRequiresThatExactComponentAndPinCancelsCleanup() throws {
         let temp = try TempDir(), store = RuntimeAutomaticUpdateStore(paths: AppPaths(root: temp.url))
         try store.retain(familyID: "component-surroundAudio", previousID: "old-helper", replacementID: "new-helper")

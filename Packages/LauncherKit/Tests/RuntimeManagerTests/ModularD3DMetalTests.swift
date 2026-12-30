@@ -134,6 +134,20 @@ import TestSupport
         #expect(try await f.manager.installed(f.bundle)?.root == result.root)
     }
 
+    @Test func graphicsCapabilityStaysInTheInstalledComponent() async throws {
+        let f = try await MetalFixture.make()
+        let fs = try ContainedFileSystem(root: f.store.installURL(for: f.manifest.components[1]))
+        let marker = try SafeRelativePath("share/macgacha/launch-options.json")
+        let data = Data(#"{"schema":1,"variables":["WINEMSYNC"]}"#.utf8)
+        try fs.writeAtomically(data, to: marker)
+        try fs.writeAtomically(Data([0]), to: SafeRelativePath("share/macgacha/unrelated.json"))
+        let installed = try await f.manager.install(f.bundle)
+        let result = try ContainedFileSystem(root: installed.root)
+        #expect(try result.itemType(at: marker) == nil)
+        #expect(try fs.readFile(at: marker, maxBytes: 4 << 10) == data)
+        #expect(try result.itemType(at: SafeRelativePath("share/macgacha/unrelated.json")) == nil)
+    }
+
     @Test func missingGraphicsPathFails() async throws {
         let f = try await MetalFixture.make()
         try FileManager.default.removeItem(at: f.store.installURL(for: f.manifest.components[1]).appendingPathComponent("lib/wine/x86_64-windows/d3d11.dll"))

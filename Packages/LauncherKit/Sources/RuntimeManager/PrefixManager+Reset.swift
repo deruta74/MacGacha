@@ -4,23 +4,56 @@ import Foundation
 import LauncherCore
 import DownloadEngine
 
+public struct WinePrefixResetPreview: Sendable {
+    public let profileSlots: [String]
+    public let allocatedBytes: Int64
+    fileprivate let game: String
+    fileprivate let entries: Set<SafeRelativePath>
+}
+
 extension PrefixManager {
     private static let retiredPrefixName = ".macgacha-retired-"
 
+    // Reset also owns interrupted retirements and future numbered slots.
+    private func resetEntries(game: String, fs: ContainedFileSystem) throws -> Set<SafeRelativePath> {
+        guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
+        let root = try SafeRelativePath("Prefixes")
+        guard try fs.itemType(at: root) != nil else { return [] }
+        let editions = GameDefinition.all.sorted { $0.id.count > $1.id.count }
+        return Set(try fs.contentsOfDirectory(at: root).filter { path in
+            let name = Self.activeName(path)
+            return editions.first(where: { name.hasPrefix($0.id + "-") })?.id == game
+        })
+    }
+
+    private static func activeName(_ path: SafeRelativePath) -> String {
+        let entry = path.components.last!
+        return entry.hasPrefix(retiredPrefixName) ? String(entry.dropFirst(retiredPrefixName.count)) : entry
+    }
+
+    package func resetPreview(game: String) throws -> WinePrefixResetPreview {
+        let fs = try ContainedFileSystem(root: paths.root)
+        let entries = try resetEntries(game: game, fs: fs)
+        let slots = Set(entries.map { path -> String in
+            let suffix = String(Self.activeName(path).dropFirst(game.count + 1))
+            guard RuntimeBundle.runtimeAfterProfile(in: suffix) != nil else { return "1" }
+            return String(suffix.dropFirst("profile".count).prefix { $0 != "-" })
+        })
+        let sorted = slots.sorted { $0.count == $1.count ? $0 < $1 : $0.count < $1.count }
+        return try WinePrefixResetPreview(profileSlots: sorted, allocatedBytes: fs.allocatedBytes(at: Array(entries)),
+            game: game, entries: entries)
+    }
+
     /// Caller retains session exclusion, component pins and the durable journal barrier.
     /// Inspect and lock the complete set before removing anything, including legacy prefixes.
-    package func resetPrefixes(game: String, fileOps: any FileOps = SystemFileOps()) throws -> Int {
-        _ = try SafeIdentifier(game)
-        guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
+    package func resetPrefixes(game: String, preview: WinePrefixResetPreview? = nil, fileOps: any FileOps = SystemFileOps()) throws -> Int {
         let fs = try ContainedFileSystem(root: paths.root, fileOps: fileOps)
-        guard try fs.itemType(at: SafeRelativePath("Prefixes")) != nil else { return 0 }
-        let candidates = try Set(fs.contentsOfDirectory(at: SafeRelativePath("Prefixes")).compactMap { path -> SafeRelativePath? in
-            let entry = path.components.last!
-            let name = entry.hasPrefix(Self.retiredPrefixName) ? String(entry.dropFirst(Self.retiredPrefixName.count)) : entry
-            // Longest registered edition wins, so genshin never owns genshin-cn's prefixes.
-            guard GameDefinition.all.sorted(by: { $0.id.count > $1.id.count }).first(where: { name.hasPrefix($0.id + "-") })?.id == game else { return nil }
-            return try SafeRelativePath("Prefixes/\(name)")
-        }).sorted { $0.description < $1.description }
+        let entries = try resetEntries(game: game, fs: fs)
+        if let preview, preview.game != game || preview.entries != entries {
+            throw LauncherError.busy("Wine prefixes changed since confirmation")
+        }
+        let candidates = try Set(entries.map { try SafeRelativePath("Prefixes/\(Self.activeName($0))") })
+            .sorted { $0.description < $1.description }
         let locks = try candidates.map { path in
             try InstallLock(fs: fs, path: SafeRelativePath("Prefixes/.macgacha-prefix-\(path.components.last!).lock"))
         }

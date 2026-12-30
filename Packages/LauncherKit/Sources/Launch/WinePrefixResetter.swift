@@ -5,7 +5,8 @@ import LauncherCore
 import RuntimeManager
 
 public protocol WinePrefixResetting: Sendable {
-    func reset(game: String) async throws
+    func preview(game: String) async throws -> WinePrefixResetPreview
+    func reset(game: String, preview: WinePrefixResetPreview?) async throws
     func requestGameDataCopy(game: String, profile: AccountProfile) async throws -> Int
     /// Read-only count of this profile's prefixes with a registry, the current one included.
     func gameDataPrefixCount(game: String, profile: AccountProfile) async throws -> Int
@@ -29,7 +30,11 @@ public struct WinePrefixResetter: WinePrefixResetting {
         self.log = EventLog(directory: paths.logs)
     }
 
-    public func reset(game: String) async throws {
+    public func preview(game: String) async throws -> WinePrefixResetPreview {
+        try await BlockingIO.run { try prefixes.resetPreview(game: game) }
+    }
+
+    public func reset(game: String, preview: WinePrefixResetPreview? = nil) async throws {
         let count = try await BlockingIO.run {
             guard GameDefinition.find(game) != nil else { throw LauncherError.io("Unknown game edition") }
             let session = try SessionLock.acquire(paths: paths, game: game)
@@ -40,7 +45,7 @@ public struct WinePrefixResetter: WinePrefixResetting {
             defer { withExtendedLifetime(pins) {} }
             try LaunchMutationBarrier.requireNoJournal(paths: paths, game: game)
             try beforeReset()
-            return try prefixes.resetPrefixes(game: game)
+            return try prefixes.resetPrefixes(game: game, preview: preview)
         }
         log.post(.info, "launch", "Wine prefixes reset", metadata: ["game": game, "count": String(count)])
     }

@@ -147,6 +147,8 @@ final class AppModel {
     var isGameOperationRunning: Bool { gameOperation != nil }
     private(set) var isRuntimeOperationRunning = false
     @ObservationIgnored let updater: any AppUpdating
+    var updatePlay: UpdatePlayRequest?
+    @ObservationIgnored let isUserSessionUnlocked: @MainActor () -> Bool
     var notificationAuthorization: GameNotificationAuthorization = .notDetermined
     var notificationSelection: GameNotificationSelection?
     var moveCompletion: GameMoveCompletion?
@@ -187,7 +189,7 @@ final class AppModel {
     private(set) var importState: ImportState?
     private(set) var lastError: String?
     private(set) var logLines: [String] = []
-    private(set) var isExporting = false
+    var isExporting = false
     private(set) var isStarting = true
     private(set) var localLaunchReady = false
     private(set) var installRoot: URL
@@ -263,7 +265,10 @@ final class AppModel {
     @ObservationIgnored var updateQueueWatchID: UUID?
     var gameOperation: GameOperationToken?
     private(set) var languageRestart: UUID?
-    func setLanguageRestart(_ value: UUID?) { languageRestart = value }
+    func setLanguageRestart(_ value: UUID?) {
+        if value != nil { updatePlay = nil }
+        languageRestart = value
+    }
     @ObservationIgnored var lastGameConsumerOutcome: (token: GameOperationToken, outcome: GameConsumerOutcome)?
     @ObservationIgnored let relaunch: @MainActor ([String]) async throws -> Void
     @ObservationIgnored let terminateAfterLanguageRestart: @MainActor () -> Void
@@ -277,7 +282,11 @@ final class AppModel {
     @ObservationIgnored private var generations: [String: UUID] = [:]
     @ObservationIgnored private var working: [String: RowState] = [:]
     @ObservationIgnored private var errors: [String: String] = [:]
-    @ObservationIgnored var installed: [InstalledComponent] = []
+    @ObservationIgnored var installed: [InstalledComponent] = [] {
+        didSet {
+            if oldValue != installed { refreshLaunchOptionRuntimeVariables() }
+        }
+    }
     private(set) var installedBundles: [String: InstalledRuntimeBundle] = [:]
     private(set) var rosetta: RosettaStatus = .unknown
     private(set) var rosettaInstallInProgress = false
@@ -313,6 +322,7 @@ final class AppModel {
     @ObservationIgnored var shortcutWriter: any GameShortcutWriting = UnavailableGameShortcutWriter()
     @ObservationIgnored var terminateAfterShortcut: @MainActor () -> Void = {}
     @ObservationIgnored var dockStartingIndicator: any DockStartingIndicating = InertDockStartingIndicator()
+    @ObservationIgnored var shortcutFinalizationTask: Task<Void, Never>?
     @ObservationIgnored var shortcutTask: Task<Void, Never>?
     @ObservationIgnored private var importComponent: RuntimeComponent?
     @ObservationIgnored private var extraRoots: [URL] = []
@@ -333,6 +343,7 @@ final class AppModel {
     @ObservationIgnored var storageService: any StorageServicing
     @ObservationIgnored let storageCacheDirectory: URL?
     var dependencyHasRetainedVersions = false
+    @ObservationIgnored var dependencyCleanupProofs: Set<UUID> = []
     @ObservationIgnored var dependencyAutoUpdateTask: Task<Void, Never>?
     @ObservationIgnored var dependencyAutoUpdateGeneration = UUID()
     @ObservationIgnored var dependencyAutoUpdateSuppressed: Set<String> = []
@@ -344,6 +355,31 @@ final class AppModel {
         didSet { dockStartingIndicator.setStarting(launchStates.values.contains { $0.showsDockStarting }) }
     }
     var successfulLaunches: [String: SuccessfulLaunch] = [:]
+    var recentLaunches: [String: RecentLaunch] = [:]
+    var recordingsStatus: RecordingsOverview?
+    var recordingListings: [RecordingExport.Listing] = []
+    var recordingActivities: [String: LaunchRecordingActivity] = [:]
+    var freezeCaptureStates: [String: FreezeCaptureState] = [:]
+    var freezeCaptureTask: Task<Void, Never>?
+    var recordingArchive: RecordingArchiveJob?
+    var recordingUpdate = LaunchRecordingUpdate()
+    @ObservationIgnored var recordingObservationTask: Task<Void, Never>?
+    @ObservationIgnored var recordingQuitDisposal: Task<Void, Never>?
+    @ObservationIgnored var disposeRecordingArchive: @Sendable (RecordingExport.Workspace) async -> Void = { await $0.release() }
+    @ObservationIgnored var freezeCaptureGeneration = UUID()
+    @ObservationIgnored var freezeCaptureExpiry: Task<Void, Never>?
+    @ObservationIgnored let recordingClock: any Clock<Duration>
+    @ObservationIgnored lazy var recordingLog = EventLog(directory: paths.logs)
+    @ObservationIgnored var recordingsRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var recordingsRefreshPending = false
+    @ObservationIgnored lazy var buildRecordingArchive: @Sendable (RecordingItem, RecordingExport.Workspace) async throws -> URL = { [paths] in
+        try await RecordingExport(paths: paths).make(game: $0.game, name: $0.name, startedAt: $0.startedAt, workspace: $1)
+    }
+    #if DEBUG
+    var previewRecordings = false
+    var previewFinishedRecordingGame: String?
+    #endif
+    @ObservationIgnored var launchHistoryRevision = UUID()
     var playTimeSummaries: [String: PlayTimeSummary] = [:]
     @ObservationIgnored lazy var playTimeLog = EventLog(directory: paths.logs)
     @ObservationIgnored var playTimeStartupTask: Task<Void, Never>?
@@ -354,11 +390,15 @@ final class AppModel {
     var recoveryNotices: [RecoveryNotice] = []
     var durableLaunchSettings: [String: LaunchSettings] = [:]
     var durableGlobalLaunchSettings = GlobalLaunchSettings()
+    var profileLabels: WineProfileLabels
+    var profileChoiceGameID: String?
     var launchSettingsCache: [String: LaunchSettings] = [:]
+    @ObservationIgnored let launchOptionState = LaunchOptionsModelState()
     var globalLaunchSettings = GlobalLaunchSettings() {
         didSet {
             updateGameplayDeliveryPolicy()
             if oldValue.downloadWhilePlaying != globalLaunchSettings.downloadWhilePlaying { downloadWhilePlayingChanged() }
+            if oldValue.debugMode.enabled != globalLaunchSettings.debugMode.enabled { launchOptionsDebugModeChanged() }
         }
     }
     var wishHistoryExportingGame: String?
@@ -390,7 +430,7 @@ final class AppModel {
     @ObservationIgnored var settingsWriteTask: Task<Void, Never>?
     @ObservationIgnored var settingsWriteErrors: [String: LauncherError] = [:]
     @ObservationIgnored var launchStartupError: LauncherError?
-    @ObservationIgnored var launchLogURLs: [String: URL] = [:]
+    var launchLogURLs: [String: URL] = [:]
     @ObservationIgnored var launchSettingsRevision = UUID()
     @ObservationIgnored var quitConfirmation: (@MainActor (String, @escaping @MainActor (NSApplication.TerminateReply) -> Void) -> Void)?
 
@@ -419,9 +459,11 @@ final class AppModel {
         launchWindows: LaunchWindowCoordinator = LaunchWindowCoordinator(),
         launchSleep: @escaping @Sendable () async throws -> Void = { try await ContinuousClock().sleep(for: .milliseconds(500)) },
         recoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) },
+        recordingClock: any Clock<Duration> = ContinuousClock(),
         notifications: any GameNotificationCenter = EmptyGameNotificationCenter(),
         notificationHistory: (any GameNotificationHistoryAccess)? = nil,
         notificationIsFrontmost: @escaping @MainActor () -> Bool = { NSApp?.isActive ?? true },
+        isUserSessionUnlocked: @escaping @MainActor () -> Bool = { true },
         notificationReveal: @escaping @MainActor () -> Void = {},
         notificationSettings: @escaping @MainActor () -> Void = {},
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -453,6 +495,7 @@ final class AppModel {
         self.notifications = notifications
         self.notificationHistory = notificationHistory ?? LiveGameNotificationHistory(store: GameNotificationHistory(paths: paths))
         self.notificationIsFrontmost = notificationIsFrontmost
+        self.isUserSessionUnlocked = isUserSessionUnlocked
         self.notificationReveal = notificationReveal
         self.notificationSettings = notificationSettings
         self.eventsServices = eventsServices
@@ -464,6 +507,7 @@ final class AppModel {
         self.activationCenter = activationCenter
         self.rosettaPollInterval = rosettaPollInterval; self.rosettaPollTimeout = rosettaPollTimeout; self.rosettaPrompt = rosettaPrompt
         self.recoverySleep = recoverySleep
+        self.recordingClock = recordingClock
         self.launchServices = launchServices; self.launchWindows = launchWindows; self.launchSleep = launchSleep
         self.catalogAccess = catalogAccess
         self.paths = paths; self.manifest = manifest; self.gameServices = gameServices; self.purgeableSpace = purgeable
@@ -471,6 +515,7 @@ final class AppModel {
         self.moveDestinationProbe = moveDestinationProbe
         self.home = home
         self.moveSuggestionHistory = MoveSuggestionHistory.load(defaults)
+        self.profileLabels = WineProfileLabels(defaults: defaults)
         self.defaults = defaults; self.now = now
         if let defaults { UserDefaultsBackgroundSelectionStore.migrateLegacyHonkaiSelection(in: defaults) }
         if defaults?.string(forKey: Self.selectedGameKey) == "honkai-impact-3rd" {
@@ -524,14 +569,25 @@ final class AppModel {
             if fraction == nil { state.timing?.remaining = nil }
         } else { state.timing = nil }
         games[id] = state
+        if let request = updatePlay, request.gameID == id, state.activity == nil {
+            switch (request.phase, state.status) {
+            case (.armed, .updateAvailable(_, request.version)), (.ready, .installed(tag: request.version)), (.updating, _):
+                break
+            default:
+                updatePlay = nil
+            }
+        }
     }
     func setGameRecord(_ id: String, _ record: GameRecord?) {
         gameRecords[id] = record
+        if let request = updatePlay, request.gameID == id, request.isReady,
+            !request.matches(record, profile: launchSettings(for: id).accountProfile) { updatePlay = nil }
         localGameRecordsRead.insert(id)
         reconcileMoveSuggestion(id, record: record)
         if record?.installed == nil || record?.uninstalling == true { clearLaunchFailure(id) }
     }
     func markGameRecordUnread(_ id: String) {
+        setPlayAfterUpdate(false, for: id)
         if localGameRecordsRead.remove(id) != nil { gameRevisions[id] = UUID() }
         if var state = games[id] {
             state.status = .unknown
@@ -605,6 +661,7 @@ final class AppModel {
             rosettaProbe: SystemRosettaProbe(), displayProbe: SystemDisplayProbe(),
             displayNames: { ScreenDisplayNames.current() }, launchServices: launch, wishHistoryExporter: WishHistoryExporter(log: log),
             notifications: SystemGameNotificationCenter(), notificationIsFrontmost: { NSApp.isActive },
+            isUserSessionUnlocked: { AppModel.consoleIsUnlocked() },
             notificationReveal: { SystemGameNotificationCenter.revealLauncher() },
             notificationSettings: { SystemGameNotificationCenter.openSettings() }, updater: SparkleUpdaterService(), relaunch: { arguments in
                 let configuration = NSWorkspace.OpenConfiguration()
@@ -655,6 +712,7 @@ final class AppModel {
         for check in runtimeSetupRosettaChecks.values { check.task.cancel() }
         for task in tasks.values { task.cancel() }
         searchTask?.cancel()
+        recordingObservationTask?.cancel(); shortcutFinalizationTask?.cancel()
         for task in launchTasks.values { task.cancel() }
         for task in launchRecoveryPolls.values { task.cancel() }
         for task in recoveryRetryTasks.values { task.cancel() }
@@ -684,14 +742,17 @@ final class AppModel {
             // the catalog cannot change. Follow once it has completed.
             Task { [weak self] in
                 await self?.catalogRefreshTask?.value
-                await self?.followRecommendedRuntimeHelpers()
+                await self?.followRecommendedRuntimeVersions()
             }
             scheduleDependencyAutoUpdates()
         }
         refreshConnectedDisplays()
+        await captureDependencyCleanupProofs()
         await loadUpdateQueue()
         await ensureGameStartup().value
         await loadLocalGameRecords()
+        let paths = paths
+        Task(priority: .background) { try? await RecordingExport.sweepAbandoned(paths: paths) }
         await continueLanguageRestart(arguments: launchArguments)
         await refreshRosetta()
         do {
@@ -1264,7 +1325,8 @@ extension AppModel {
     static func preview(rows: [RuntimeRow] = sampleRows, consent: ConsentRequest? = nil,
         importState: ImportState? = nil, lastError: String? = nil,
         logLines: [String] = ["Runtime manager ready", "D3DMetal requires acceptance of Apple's license terms"],
-        games: [String: GameState] = sampleGameStates, region: Region = .global) -> AppModel {
+        games: [String: GameState] = sampleGameStates, region: Region = .global,
+        launchHistory: LaunchHistorySnapshot = LaunchHistorySnapshot()) -> AppModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacGacha-Preview-\(UUID().uuidString)")
         let gameServices = PreviewGameServices(states: games)
         var art: [Region: any GameArtProviding] = [:]
@@ -1284,7 +1346,10 @@ extension AppModel {
         }
         #endif
         let model = AppModel(paths: AppPaths(root: root), manifest: try? RuntimeManifest(components: []),
-            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices)
+            services: PreviewRuntimeServices(), defaults: nil, artServices: art, eventsServices: events, gameServices: gameServices,
+            launchServices: PreviewLaunchServices(history: launchHistory))
+        model.recentLaunches = launchHistory.recent
+        model.successfulLaunches = launchHistory.successful
         model.regionLoadingEnabled = false; model.region = region; model.games = [:]
         for (id, state) in games {
             model.setGameRecord(id, try? gameServices.previewRecord(id))

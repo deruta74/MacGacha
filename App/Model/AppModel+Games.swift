@@ -342,7 +342,11 @@ private struct GameSnapshot: Sendable {
         if beginGame(id, .adopt(folder, voices)) != nil { cancelScheduledInstall(id) }
     }
     func updateGame(_ id: String) {
-        afterRemovingQueuedUpdate(id) { $0.beginGame(id, .update) }
+        let requestID = updatePlay?.gameID == id ? updatePlay?.id : nil
+        afterRemovingQueuedUpdate(id) { model in
+            if model.beginGame(id, .update, playRequestID: requestID) == nil,
+                model.updatePlay?.id == requestID, model.updatePlay?.phase == .armed { model.updatePlay = nil }
+        }
     }
     func resumeGame(_ id: String, expectedPending: PendingOperation? = nil) {
         guard afterCurrentPosition(for: id) == nil else { return }
@@ -388,6 +392,7 @@ private struct GameSnapshot: Sendable {
         beginGame(id, request, expectedPending: pending, expectedUnplanned: initial, queued: true)
     }
     func pauseGame(_ id: String) {
+        setPlayAfterUpdate(false, for: id)
         if gameOperation?.id == id, gameOperation?.isQueuedUpdate == true { manuallyPauseQueuedUpdate(id) }
         cancelPlayDownloadResume(for: id)
         if gameOperation?.id == id { gameTask?.cancel() }
@@ -472,11 +477,12 @@ private struct GameSnapshot: Sendable {
         return token
     }
 
-    @discardableResult private func beginGame(_ id: String, _ request: GameRequest, expectedPending: PendingOperation? = nil, expectedUnplanned: PlayUnplannedDownload? = nil, queued: Bool = false) -> Task<Void, Never>? {
+    @discardableResult private func beginGame(_ id: String, _ request: GameRequest, expectedPending: PendingOperation? = nil, expectedUnplanned: PlayUnplannedDownload? = nil, queued: Bool = false, playRequestID: UUID? = nil) -> Task<Void, Never>? {
         let previousPreDownload = request.isMoving && gameOperation?.id == id && gameOperation?.isPreDownload == true ? gameTask : nil
         let destination: URL? = if case .move(let folder) = request { folder } else { nil }
         guard let token = reserveGame(id, activity: request.isUninstall ? .working(.deleting, fraction: nil, bytesPerSecond: nil) : .resolving,
             kind: request.activity(record: gameRecords[id]), isVerification: { if case .verify = request { true } else { false } }(), isUninstall: request.isUninstall, installPath: request.installPath ?? gameRecords[id]?.installPath, isMoving: request.isMoving, isSandbox: request.isSandbox, automaticSandboxVersion: request.automaticSandboxVersion, moveDestination: destination, notificationCompletion: request.notificationCompletion(record: gameRecords[id]), isDownload: request.isDownload(record: gameRecords[id]), unplannedDownload: request.unplannedDownload(record: gameRecords[id]), queued: queued) else { return nil }
+        bindPlayAfterUpdate(token, requestID: playRequestID)
         switch request {
         case .install, .adopt, .update, .resume, .verify, .voices, .uninstall, .move: clearLaunchFailure(id)
         default: break
@@ -578,11 +584,20 @@ private struct GameSnapshot: Sendable {
             // in an uncancelled task, retaining services rather than the model.
             let ejectPause = failure == .installVolumeUnavailable || self?.gameLocationPauseReasons[id] == .installVolumeUnavailable
             // Moves and eject pauses retain the reservation through drainage.
-            let initialDrain = ejectPause || token.isMoving
+            // Play must wait until the completed update releases its game and session locks.
+            let initialDrain = ejectPause || token.isMoving || self?.updatePlay?.phase == .updating(token.generation)
             var drained = initialDrain
             var snapshot = await Task.detached { await readGame(services, id: id, draining: initialDrain) }.value
             guard let self, self.gameOperation == token else { return }
             let cacheInfo = try? await services.preDownloadInfo(id, refresh: false)
+            var originalFolder: URL?
+            if token.isMoving, completed, let old = token.installPath,
+                (try? await BlockingIO.run {
+                    let parent = try ContainedFileSystem(root: old.deletingLastPathComponent())
+                    return try parent.itemType(at: SafeRelativePath(old.lastPathComponent)) == .directory
+                }) == true {
+                originalFolder = old
+            }
             guard self.gameOperation == token else { return }
             // Recheck after every read: a mount may finish its refresh already,
             // or queue behind this consumer. Late ejects still require drainage.
@@ -603,7 +618,7 @@ private struct GameSnapshot: Sendable {
                     self.showMoveVolumeUnavailable(originalFolder: snapshot.record?.installPath == token.installPath)
                 } else if let failure { self.show(failure) }
                 else if completed, let folder = snapshot.record?.installPath {
-                    self.moveCompletion = GameMoveCompletion(gameID: id, folder: folder)
+                    self.moveCompletion = GameMoveCompletion(gameID: id, folder: folder, originalFolder: originalFolder)
                 }
             } else {
                 if failure == .installVolumeUnavailable { self.gameLocationPauseReasons[id] = .installVolumeUnavailable }
@@ -646,8 +661,9 @@ private struct GameSnapshot: Sendable {
             let queuedVolumeFailure = token.isQueuedUpdate &&
                 (queueFailure == .installVolumeUnavailable || self.gameLocationPauseReasons[id] == .installVolumeUnavailable)
             self.releaseGame(token, activity: activity, queueFailure: queueFailure)
+            let playID = self.finishPlayAfterUpdate(token, completed: completed && failure == nil && queueFailure == nil)
             if let completion = notificationCompletion {
-                if completed { self.notify(completion, gameID: id) }
+                if completed { self.notify(completion, gameID: id, playID: playID) }
                 else if approval != nil { self.notify(.pausedForSpace, gameID: id) }
                 else if case .insufficientSpace = failure { self.notify(.pausedForSpace, gameID: id) }
                 else if failed || queuedVolumeFailure { self.notify(.operationFailed, gameID: id) }

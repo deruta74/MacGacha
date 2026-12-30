@@ -239,7 +239,9 @@ enum ReturnFamily: CaseIterable, Sendable { case dxmt, d3dmetal, helper }
                 componentIDs: components, confirmedRunningSeconds: seconds, sessionID: UUID())
         }
     }
+    /// Cleanup accepts proofs from before the current start.
     func cleanup() async {
+        await base.model.captureDependencyCleanupProofs()
         base.model.scheduleDependencyAutoUpdates()
         await base.model.dependencyAutoUpdateTask?.value
     }

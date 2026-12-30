@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) ist da.** Das Installationsfenster findet bereits installierte Spiele in CrossOver-, Whisky-, Yaagl- und Games-Ordnern oder in einem beliebigen Ordner, Bildratenlimits, durch die sich die Bildwiederholrate des Displays nicht teilen lässt, überlässt MacGacha jetzt dem Spiel, damit es mit dem eingestellten Limit läuft, und die Einstellungen sind in Seiten gegliedert. Du nutzt bereits Version 0.3.1 oder neuer? MacGacha aktualisiert sich selbst. Etwas entdeckt? Bitte [melde es](#feedback).
+> ✨ **[MacGacha 0.5.2](https://github.com/deruta74/MacGacha/releases/tag/v0.5.2) ist da.** Ein Spiel kann nach seinem Update von selbst starten, Wine-Profile haben Namen und einen Umschalter neben „Spielen“, „Fehler melden…“ füllt das GitHub-Formular für dich aus, und neue Versionen von Wine, DXMT und D3DMetal können ohne MacGacha-Update erscheinen. Du nutzt bereits Version 0.3.1 oder neuer? MacGacha aktualisiert sich selbst. Etwas entdeckt? Bitte [melde es](#feedback).
 
 Ein nativer macOS-Launcher für **Genshin Impact**, **Honkai: Star Rail**, **Zenless Zone Zero**, **Honkai Impact 3rd** und **Petit Planet** auf Apple Silicon. Er installiert, aktualisiert und überprüft die Spiele über die offiziellen Server von HoYoverse, verwaltet Wine / DXMT / D3DMetal und startet jedes Spiel mit einem Klick.
 
@@ -74,7 +74,9 @@ Alle Funktionen im Detail, die Ergebnisse der manuellen Tests und die nächsten 
 
 ## Feedback
 
-Einen Fehler gefunden oder eine Idee? [Erstelle ein Issue](https://github.com/deruta74/MacGacha/issues) und beschreibe deine Schritte und das Ergebnis, dein Mac-Modell, die macOS-Version, das Spiel und dessen Grafik-Backend. Bei Installations- oder Startproblemen hänge ein Diagnosepaket an: **Diagnose** in der Seitenleiste → **Diagnosepaket exportieren …**. Pfade und Tokens werden daraus entfernt.
+Einen Fehler gefunden oder eine Idee? [Erstelle ein Issue](https://github.com/deruta74/MacGacha/issues/new/choose) und fülle das Formular aus. Es fragt nach deinen Schritten und dem Ergebnis, deinem Mac-Modell, der macOS-Version, dem Spiel und dessen Grafik-Backend. Bei Installations- oder Startproblemen hänge ein Diagnosepaket an: **Diagnose** in der Seitenleiste → **Diagnosepaket exportieren …**. Pfade und Tokens werden daraus entfernt.
+
+Mit **Fehler melden…** unter **Startdetails** oder **Diagnose** kannst du einen Entwurf prüfen und kopieren oder das vorausgefüllte GitHub-Formular öffnen. Beim Öffnen sendet MacGacha die angezeigten Textfelder an GitHub. Wähle die vorgeschlagenen Optionen aus, ergänze deine Schritte und sende den Bericht selbst ab.
 
 ## Ist das sicher?
 

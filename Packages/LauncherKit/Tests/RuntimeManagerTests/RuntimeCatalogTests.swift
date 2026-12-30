@@ -491,7 +491,7 @@ import TestSupport
         let bytes = try Data(contentsOf: root.appendingPathComponent("RuntimeCatalog/runtime-catalog.json"))
         let service = RuntimeCatalogService(baseline: baseline)
         _ = try await service.accept(metadata: bytes)
-        let snapshot = try await service.followRecommendedHelpers(installedComponentIDs: [])
+        let snapshot = try await service.followRecommendedVersions(installedBundleIDs: [], installedComponentIDs: [])
         #expect(snapshot.catalog.revision >= 1)
         #expect(snapshot.selectedHelper(for: .surroundAudio)?.id == snapshot.catalog.recommendedHelpers[.surroundAudio])
         let migrated = RuntimeCatalogService(baseline: baseline,
@@ -702,7 +702,7 @@ import TestSupport
         let outside = try TempDir()
         let target = outside.url.appendingPathComponent("private.json")
         try Data("untouched".utf8).write(to: target)
-        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state.json"), withDestinationURL: target)
+        try FileManager.default.createSymbolicLink(at: fixture.temp.url.appendingPathComponent("runtime-catalog-state-v2.json"), withDestinationURL: target)
         let service = RuntimeCatalogService(baseline: fixture.baseline, store: RuntimeCatalogStore(root: fixture.temp.url))
         #expect(try await service.snapshot().catalog.revision == 0)
         await #expect(throws: (any Error).self) {

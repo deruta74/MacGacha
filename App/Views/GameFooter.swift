@@ -9,10 +9,12 @@ import SwiftUI
 
 /// Sheets that act on one game, opened from its footer.
 enum GameSheet: Identifiable, Hashable {
-    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String)
+    case profileName(String, AccountProfile)
+    case install(String), voices(String), settings(String), setup(String), rosetta(String), wishExport(String), launchDetails(String), recording(RecordingItem)
 
     var id: String {
         switch self {
+        case .profileName(let game, let profile): "profile-name-\(game)-\(profile.rawValue)"
         case .install(let game): "install-\(game)"
         case .voices(let game): "voices-\(game)"
         case .settings(let game): "settings-\(game)"
@@ -20,6 +22,7 @@ enum GameSheet: Identifiable, Hashable {
         case .rosetta(let game): "rosetta-\(game)"
         case .wishExport(let game): "wish-export-\(game)"
         case .launchDetails(let game): "launch-details-\(game)"
+        case .recording(let item): "recording-\(item.name)"
         }
     }
 }
@@ -69,6 +72,9 @@ struct GameFooter: View {
                 }
                 if installedVersion != nil || showsServerPicker {
                     HStack(spacing: 8) {
+                        if installedVersion != nil, model.showsProfileMenu(game.id) {
+                            WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: true)
+                        }
                         if showsServerPicker {
                             HonkaiServerPicker()
                         }
@@ -84,6 +90,7 @@ struct GameFooter: View {
                         }
                     }
                 }
+                RecordingCapsule(gameID: game.id, isIdle: installedVersion != nil) { gameSheet = .recording($0) }
                 let line = action == .progress && progressHovered ? state.progressDetail ?? statusLine : statusLine
                 if !line.isEmpty || launchLogAvailable {
                     FooterStatusNotice(title: line, isFailure: isLaunchFailure, showsLog: launchLogAvailable,
@@ -93,6 +100,7 @@ struct GameFooter: View {
                     }
                     .transition(.opacity)
                 }
+                UpdatePlayControl(game: game)
                 if let held = state.spaceShortage?.heldByMacOS {
                     PurgeableSpaceHint(bytes: held)
                         .foregroundStyle(.white.opacity(0.85))
@@ -208,7 +216,7 @@ struct GameFooter: View {
     }
 
     private var launchLogAvailable: Bool {
-        if case .failed(let failure) = launch, failure.hasLog, model.sessionLogsEnabled { return true }
+        if case .failed(let failure) = launch, failure.hasLog, model.canOpenLaunchLog(game.id) { return true }
         return false
     }
 
@@ -270,7 +278,8 @@ struct GameFooter: View {
                 if model.gameMovePhase(for: game.id) != nil {
                     return String(localized: "Keep MacGacha open — if you cancel, the game stays where it is")
                 }
-                return String(localized: "Keep MacGacha open — you can pause and resume any time")
+                // The button already shows progress and Pause. Hovering it adds the details.
+                return ""
             }
         }
         switch action {
@@ -810,9 +819,7 @@ struct GameMenu: View {
                     Button("Cancel Scheduled Install", systemImage: "calendar.badge.minus") { model.cancelScheduledInstall(game.id) }
                 }
                 if isInstalled {
-                    WineProfilePicker(gameID: game.id)
-                        .pickerStyle(.menu)
-                        .help(WineProfilePicker.explanation)
+                    WineProfileMenu(gameID: game.id, gameSheet: $gameSheet, compact: false)
                     Button("Game Settings…", systemImage: "slider.horizontal.3") { gameSheet = .settings(game.id) }
                     if model.hasLaunchDetails(game.id) {
                         Button("Launch Details…", systemImage: "clock.arrow.circlepath") { gameSheet = .launchDetails(game.id) }
@@ -843,6 +850,18 @@ struct GameMenu: View {
                     }
                     .disabled(folder == nil)
                     .help(folder == nil ? model.screenshotsHelp : "")
+                }
+                if isInstalled {
+                    Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
+                }
+                if model.canCaptureFreeze(game.id) {
+                    Button("Capture a Freeze", systemImage: "snowflake") { model.startFreezeCapture(game.id) }
+                }
+                if model.canShowRecording(game.id) {
+                    Button("Show Recording", systemImage: "record.circle") { model.showRecording(for: game.id) }
+                }
+                if let recording = model.savableRecording(for: game.id) {
+                    Button("Save Recording…", systemImage: "square.and.arrow.down") { gameSheet = .recording(recording) }
                 }
             }
             // Less frequent actions stay one level down, so the menu itself stays short.
@@ -1123,34 +1142,5 @@ private struct InfoCapsule: View {
         .launcherGlass(in: .capsule)
         .foregroundStyle(.white)
         .accessibilityElement(children: .ignore)
-    }
-}
-
-struct WineProfilePicker: View {
-    @Environment(AppModel.self) private var model
-    let gameID: String
-
-    static var explanation: String {
-        String(localized: "Each profile has separate Wine settings and game data within its Wine prefix. Some games may share a saved login across profiles.")
-    }
-
-    var body: some View {
-        Picker("Wine Profile", selection: Binding(
-            get: { model.launchSettings(for: gameID).profileSlot },
-            set: { slot in
-                var settings = model.launchSettings(for: gameID)
-                settings.profileSlot = slot
-                do { try model.saveLaunchSettings(settings, for: gameID) }
-                catch { model.show(error) }
-            }
-        )) {
-            let settings = model.launchSettings(for: gameID)
-            if settings.accountProfile == nil {
-                Text("Unsupported Profile").tag(settings.profileSlot).disabled(true)
-            }
-            ForEach(AccountProfile.allCases, id: \.self) { profile in
-                Text("Profile \(profile.rawValue)").tag(profile.rawValue)
-            }
-        }
     }
 }

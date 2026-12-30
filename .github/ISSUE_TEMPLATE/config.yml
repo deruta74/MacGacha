@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Roadmap
+    url: https://github.com/deruta74/MacGacha/blob/main/ROADMAP.md
+    about: What MacGacha does today, what was tested and what comes next.

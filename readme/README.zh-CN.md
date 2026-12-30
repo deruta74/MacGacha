@@ -8,7 +8,7 @@
 [![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0078D4?style=for-the-badge)](README.zh-CN.md)
 [![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README.ja.md)
 
-> ✨ **[MacGacha 0.5.0](https://github.com/deruta74/MacGacha/releases/tag/v0.5.0) 已发布**。安装窗口可以在 CrossOver、Whisky、Yaagl 和 Games 文件夹或任意所选文件夹中找到已安装的游戏，无法整除显示器刷新率的帧率限制现在交由游戏自身处理，使游戏按设定的帧率运行，设置也按页面分组。已在使用 0.3.1 或更高版本？MacGacha 会自动更新。发现问题？欢迎[反馈](#feedback)。
+> ✨ **[MacGacha 0.5.2](https://github.com/deruta74/MacGacha/releases/tag/v0.5.2) 已发布**。游戏可以在更新完成后自动启动，Wine 档案可以命名并在“开始游戏”旁切换，“报告问题…”会为你填好 GitHub 表单，Wine、DXMT 和 D3DMetal 的新版本也无需更新 MacGacha 即可获取。已在使用 0.3.1 或更高版本？MacGacha 会自动更新。发现问题？欢迎[反馈](#feedback)。
 
 面向 Apple Silicon 的原生 macOS 启动器，支持 **《原神》**、**《崩坏：星穹铁道》**、**《绝区零》**、**《崩坏3》** 和 **《星布谷地》**。它从 HoYoverse 官方服务器安装、更新和校验游戏，管理 Wine / DXMT / D3DMetal 运行环境，并可一键启动各款游戏。
 
@@ -75,7 +75,9 @@ xattr -dr com.apple.quarantine /Applications/MacGacha.app
 
 ## 反馈
 
-发现错误或有新想法？请[提交 issue](https://github.com/deruta74/MacGacha/issues)，说明操作步骤、实际结果、Mac 型号、macOS 版本、游戏及其图形后端。如果遇到安装或启动问题，请附上诊断包：侧边栏中的**诊断** → **导出诊断包…**。诊断包会移除路径和令牌。
+发现错误或有新想法？请[提交 issue](https://github.com/deruta74/MacGacha/issues/new/choose)并填写表单。表单会询问操作步骤、实际结果、Mac 型号、macOS 版本、游戏及其图形后端，可以用中文填写。如果遇到安装或启动问题，请附上诊断包：侧边栏中的**诊断** → **导出诊断包…**。诊断包会移除路径和令牌。
+
+在「启动详情」或「诊断」中点击「报告问题…」，即可检查并复制草稿，或打开预填的 GitHub 表单。打开表单时，所显示的文本字段内容会发送至 GitHub。请在下拉菜单中选择建议的选项，补充复现步骤，然后自行提交。
 
 ## 安全吗？
 

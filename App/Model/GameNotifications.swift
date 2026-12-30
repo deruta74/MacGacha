@@ -35,6 +35,7 @@ struct GameNotification: Sendable {
     let kind: GameNotificationKind
     let title: String
     let body: String
+    var offersPlay = false
 }
 
 struct GameNotificationSelection: Equatable {
@@ -44,6 +45,7 @@ struct GameNotificationSelection: Equatable {
 
 @MainActor protocol GameNotificationCenter: AnyObject {
     var onResponse: (@MainActor @Sendable (String) -> Void)? { get set }
+    var onPlay: (@MainActor @Sendable (String, String) -> Void)? { get set }
     func authorizationState() async -> GameNotificationAuthorization
     func requestAuthorization() async throws -> Bool
     func deliver(_ notification: GameNotification) async throws
@@ -51,19 +53,27 @@ struct GameNotificationSelection: Equatable {
 
 @MainActor final class EmptyGameNotificationCenter: GameNotificationCenter {
     var onResponse: (@MainActor @Sendable (String) -> Void)?
+    var onPlay: (@MainActor @Sendable (String, String) -> Void)?
     func authorizationState() async -> GameNotificationAuthorization { .notDetermined }
     func requestAuthorization() async throws -> Bool { false }
     func deliver(_ notification: GameNotification) async throws {}
 }
 
 @MainActor final class SystemGameNotificationCenter: NSObject, GameNotificationCenter, UNUserNotificationCenterDelegate {
+    private nonisolated static let playAction = "macgacha.playUpdatedGame"
+    private static let readyCategory = "macgacha.updateReady"
     private let center: UNUserNotificationCenter
     var onResponse: (@MainActor @Sendable (String) -> Void)?
+    var onPlay: (@MainActor @Sendable (String, String) -> Void)?
 
     override init() {
         center = UNUserNotificationCenter.current()
         super.init()
         center.delegate = self
+        let play = UNNotificationAction(identifier: Self.playAction, title: String(localized: "Play"),
+            options: [.foreground, .authenticationRequired])
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.readyCategory,
+            actions: [play], intentIdentifiers: [], options: [])])
     }
 
     func authorizationState() async -> GameNotificationAuthorization {
@@ -83,6 +93,7 @@ struct GameNotificationSelection: Equatable {
         let content = UNMutableNotificationContent()
         content.title = notification.title; content.body = notification.body
         content.sound = .default
+        if notification.offersPlay { content.categoryIdentifier = Self.readyCategory }
         content.userInfo = ["gameID": notification.gameID]
         try await center.add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
@@ -90,11 +101,14 @@ struct GameNotificationSelection: Equatable {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         // Dismissing a banner must not navigate or activate the launcher.
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-            let id = response.notification.request.content.userInfo["gameID"] as? String else {
-            completionHandler(); return
+        let request = response.notification.request, action = response.actionIdentifier
+        guard let id = request.content.userInfo["gameID"] as? String else { completionHandler(); return }
+        let identifier = request.identifier
+        if action == Self.playAction {
+            Task { @MainActor [weak self] in self?.onPlay?(id, identifier) }
+        } else if action == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor [weak self] in self?.onResponse?(id) }
         }
-        Task { @MainActor [weak self] in self?.onResponse?(id) }
         completionHandler()
     }
 

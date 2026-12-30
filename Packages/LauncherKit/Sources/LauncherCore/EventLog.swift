@@ -124,6 +124,12 @@ private struct EventLogFileWriter: Sendable {
         logger.log(level: level.osType, "\(String(decoding: data, as: UTF8.self), privacy: .public)")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // Lock the directory, not the active inode which changes during rotation.
+            // Each open has its own flock, including across launcher processes.
+            let dir = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard dir >= 0 else { throw LauncherError.io("Cannot open log directory") }
+            defer { close(dir) }
+            guard flock(dir, LOCK_EX) == 0 else { throw LauncherError.io("Cannot lock log directory") }
             let file = directory.appendingPathComponent("macgacha.log")
             let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
             guard fd >= 0 else { throw LauncherError.io("Cannot open event log") }

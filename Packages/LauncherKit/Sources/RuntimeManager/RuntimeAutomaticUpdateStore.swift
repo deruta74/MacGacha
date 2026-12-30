@@ -106,6 +106,15 @@ public struct RuntimeAutomaticUpdateStore: Sendable {
         }
     }
 
+    /// A freeze report withdraws the session's proof. The lineage stays, so a later session can qualify it.
+    public func revokeQualification(sessionID: UUID) throws {
+        try mutate { state in
+            for index in state.replacements.indices where state.replacements[index].qualification?.sessionID == sessionID {
+                state.replacements[index].qualification = nil
+            }
+        }
+    }
+
     public func cancelCleanup(familyID: String) throws {
         try mutate { $0.replacements.removeAll { $0.familyID == familyID } }
     }

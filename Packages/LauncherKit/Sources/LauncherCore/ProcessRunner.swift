@@ -48,13 +48,18 @@ extension ProcessRunner {
 }
 
 public struct SystemProcessRunner: ProcessRunner {
+    private let stdoutLimit: Int
+    private let stderrLimit: Int
     private let terminationGracePeriod: Duration
     private let pipeDrainGracePeriod: Duration
 
     public init(
         terminationGracePeriod: Duration = .seconds(3),
-        pipeDrainGracePeriod: Duration = .seconds(2)
+        pipeDrainGracePeriod: Duration = .seconds(2),
+        stdoutLimit: Int = .max, stderrLimit: Int = .max
     ) {
+        self.stdoutLimit = max(0, stdoutLimit)
+        self.stderrLimit = max(0, stderrLimit)
         self.terminationGracePeriod = max(.zero, terminationGracePeriod)
         self.pipeDrainGracePeriod = max(.zero, pipeDrainGracePeriod)
     }
@@ -74,9 +79,9 @@ public struct SystemProcessRunner: ProcessRunner {
             try? stdoutPipe.fileHandleForWriting.close()
             try? stderrPipe.fileHandleForWriting.close()
         }
-        let stdoutReader = try ProcessPipeReader(stdoutPipe.fileHandleForReading)
+        let stdoutReader = try ProcessPipeReader(stdoutPipe.fileHandleForReading, limit: stdoutLimit)
         defer { stdoutReader.close() }
-        let stderrReader = try ProcessPipeReader(stderrPipe.fileHandleForReading)
+        let stderrReader = try ProcessPipeReader(stderrPipe.fileHandleForReading, limit: stderrLimit)
         defer { stderrReader.close() }
         process.executableURL = executable
         process.arguments = arguments
@@ -131,11 +136,13 @@ private final class ProcessPipeReader: Sendable {
     }
 
     private let handle: FileHandle
+    private let limit: Int
     private let queue: DispatchQueue
     private let source: any DispatchSourceRead
     private let state = Mutex(State())
 
-    init(_ handle: FileHandle) throws {
+    init(_ handle: FileHandle, limit: Int) throws {
+        self.limit = limit
         let descriptor = handle.fileDescriptor
         let flags = fcntl(descriptor, F_GETFL)
         guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0 else {
@@ -204,7 +211,7 @@ private final class ProcessPipeReader: Sendable {
                 Darwin.read(handle.fileDescriptor, $0.baseAddress, min($0.count, remainingBytes))
             }
             if count > 0 {
-                state.withLock { $0.data.append(contentsOf: buffer.prefix(count)) }
+                state.withLock { $0.data.append(contentsOf: buffer.prefix(min(count, limit - $0.data.count))) }
                 remainingBytes -= count
             } else if count == 0 {
                 stop()

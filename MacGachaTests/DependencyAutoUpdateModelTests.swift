@@ -93,6 +93,11 @@ import RuntimeManager
         f.services.state.withLock { $0.components.append(shared) }
         try await f.model.scanAndApply()
         try await BlockingIO.run { try store.recordVerifiedSession(bundleID: f.new, componentIDs: [], confirmedRunningSeconds: 120, sessionID: UUID()) }
+        // The session can still be reported as frozen until the next start.
+        f.model.scheduleDependencyAutoUpdates()
+        await f.model.dependencyAutoUpdateTask?.value
+        #expect(f.services.snapshot.bundles[f.old] != nil)
+        await f.model.captureDependencyCleanupProofs()
         f.model.scheduleDependencyAutoUpdates()
         await f.model.dependencyAutoUpdateTask?.value
         #expect(f.services.snapshot.bundles[f.old] == nil)

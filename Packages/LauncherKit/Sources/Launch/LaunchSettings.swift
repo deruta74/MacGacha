@@ -59,6 +59,14 @@ public enum AccountProfile: Int, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A shortcut can use a different prefix once. Automatic Play must still
+/// match the selection persisted when the player requested the update.
+public enum LaunchProfileChoice: Sendable, Equatable {
+    case current
+    case shortcut(AccountProfile)
+    case afterUpdate(AccountProfile)
+}
+
 public struct LaunchSettings: Codable, Equatable, Sendable {
     // Preserve newer slot numbers across unrelated edits. Only known slots can form paths.
     public var profileSlot = AccountProfile.primary.rawValue

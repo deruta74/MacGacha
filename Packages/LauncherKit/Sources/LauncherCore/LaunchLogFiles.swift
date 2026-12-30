@@ -29,6 +29,12 @@ public enum LaunchLogFiles {
         return newest.keys.sorted().map { directory.appendingPathComponent(newest[$0]!) }
     }
 
+    /// The newest session log of one edition. Names are parsed, so `genshin` never
+    /// picks up a `genshin-cn` log.
+    public static func latestSessionLogURL(for game: String, in directory: URL) throws -> URL? {
+        try latestSessionLogURLs(in: directory).first { parseName($0.lastPathComponent)?.game == game }
+    }
+
     /// Candidate paths stay relative to a single trusted prefix root. Callers pass
     /// these plain paths into Diagnostics; the exporter never imports recipes.
     public static func gameLogCandidates(in prefixes: URL) throws -> [String: [SafeRelativePath]] {

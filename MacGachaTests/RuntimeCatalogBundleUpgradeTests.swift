@@ -9,6 +9,40 @@ import Synchronization
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct RuntimeCatalogBundleUpgradeTests {
+    @Test func aFirstInstallTakesTheRecommendedVersionWithoutPinningIt() async throws {
+        let f = try await BundleUpgradeFixture.make()
+        #expect(f.model.runtimeIsSelected(f.old))
+        f.services.state.withLock { $0.bundles = [:] }
+        await f.model.refreshRuntimeCatalog(force: true)
+        #expect(f.model.runtimeIsSelected(f.new))
+        #expect(!f.model.runtimeIsPinned(f.new))
+        var events = f.services.installEvents.stream.makeAsyncIterator()
+        f.model.useRuntimeVersion(f.new, pinned: f.model.runtimeIsPinned(f.new))
+        #expect(await events.next() == f.new)
+        try f.publish(f.new); f.services.emit(.phase(.completed))
+        try await waitForCatalogModel { f.model.runtimeCatalogMutationID == nil }
+        #expect(f.model.runtimeIsSelected(f.new) && !f.model.runtimeIsPinned(f.new))
+    }
+
+    @Test func aVersionForNewerAppsLeavesTheWorkingOneAndSaysSo() async throws {
+        let f = try await BundleUpgradeFixture.make()
+        #expect(!f.model.dependencyNeedsAppUpdate("bundle-d3dmetal"))
+        var object = try #require(JSONSerialization.jsonObject(with: f.metadata.bytes.withLock { $0 }) as? [String: Any])
+        object["clientContract"] = RuntimeCatalog.tolerantContract
+        object["revision"] = 99
+        var recommended = try #require(object["recommendedBundles"] as? [String: Any])
+        recommended["d3dmetal"] = ["d3dmetal-for-a-newer-app", f.new]
+        object["recommendedBundles"] = recommended
+        let metadata = try JSONSerialization.data(withJSONObject: object)
+        f.metadata.bytes.withLock { $0 = metadata }
+        await f.model.refreshRuntimeCatalog(force: true)
+        #expect(f.model.runtimeCatalog?.catalog.revision == 99)
+        #expect(f.model.runtimeIsRecommended(f.new))
+        #expect(f.model.runtimeIsSelected(f.old))
+        #expect(f.model.dependencyNeedsAppUpdate("bundle-d3dmetal"))
+        #expect(!f.model.dependencyNeedsAppUpdate("bundle-dxmt"))
+    }
+
     @Test(arguments: ["success", "failure", "cancel"])
     func manualUpgradePreservesOldUntilVerifiedAndRollbackNeedsNoDownload(outcome: String) async throws {
         let f = try await BundleUpgradeFixture.make()

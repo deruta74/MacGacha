@@ -20,6 +20,13 @@ import AppKit
             item.state = .on
             item.isEnabled = false
             menu.addItem(item)
+            if model.activeRecording(for: running.id) != nil {
+                let capture = NSMenuItem(title: model.captureFreezeTitle, action: #selector(captureDockFreeze(_:)), keyEquivalent: "")
+                capture.target = self
+                capture.representedObject = running.id
+                capture.isEnabled = model.canCaptureFreeze(running.id)
+                menu.addItem(capture)
+            }
         }
         return menu
     }
@@ -27,5 +34,10 @@ import AppKit
     @objc private func playDockGame(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         dockModel?.playFromDock(id)
+    }
+
+    @objc private func captureDockFreeze(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        dockModel?.startFreezeCapture(id)
     }
 }

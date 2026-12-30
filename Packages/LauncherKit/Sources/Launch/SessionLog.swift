@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Dispatch
+import Darwin
 import Foundation
 import Synchronization
 import LauncherCore
@@ -12,21 +13,52 @@ public struct SessionLog: Sendable {
     public let url: URL
     /// Spawn through this descriptor, never by reopening url. Retain the log
     /// through finish() so its supervisor remains alive for the session.
-    public var processOutput: ProcessOutput { .ownedFile(ProcessOutputFile(file: storage.file)) }
+    public var processOutput: ProcessOutput { storage.receiver?.output ?? .discard }
     private let storage: Storage
     private final class Storage: Sendable {
         struct State { var truncated = false; var finished = false }
         let fs: ContainedFileSystem, path: SafeRelativePath, file: ContainedFileSystem.OwnedRegularFile, limit: Int64
         let state = Mutex(State())
+        let receiver: LogOutputSocket?
         let timer = Mutex<LogTickCancellation?>(nil)
-        init(fs: ContainedFileSystem, path: SafeRelativePath, file: ContainedFileSystem.OwnedRegularFile, limit: Int64) {
+        init(fs: ContainedFileSystem, path: SafeRelativePath, file: ContainedFileSystem.OwnedRegularFile, limit: Int64, capture: Bool = false) {
             self.fs = fs; self.path = path; self.file = file; self.limit = limit
+            receiver = capture ? LogOutputSocket(label: "MacGacha.session.output", qos: .utility) : nil
+            receiver?.source.setEventHandler { [weak self] in self?.drain() }
+            receiver?.source.activate()
+        }
+
+        func append(_ data: Data, state: inout State) {
+            guard !state.finished, !state.truncated else { return }
+            do {
+                let remaining = max(0, limit - (try file.size()))
+                if remaining > 0 { try file.append(data.prefix(Int(remaining))) }
+                if data.count >= remaining {
+                    try file.cap(bytes: limit, marker: SessionLog.marker)
+                    state.truncated = true
+                }
+            } catch { state.truncated = true }
+        }
+
+        func drain() {
+            guard let receiver else { return }
+            // Bound each turn even for a producer that never stops writing.
+            state.withLock { state in
+                guard !state.finished else { return }
+                var buffer = [UInt8](repeating: 0, count: 16384)
+                for _ in 0..<16 {
+                    let count = buffer.withUnsafeMutableBytes { Darwin.read(receiver.input, $0.baseAddress, $0.count) }
+                    guard count > 0 else { return }
+                    if !state.truncated && !state.finished { append(Data(buffer.prefix(count)), state: &state) }
+                }
+            }
         }
         func start(_ ticker: any SessionLogTicker) {
             let cancellation = ticker.start { [weak self] in self?.tick() }
             timer.withLock { $0 = cancellation }
         }
         func tick() {
+            drain()
             state.withLock { state in
                 guard !state.finished else { return }
                 do { if try file.size() >= limit { try file.cap(bytes: limit, marker: SessionLog.marker); state.truncated = true } }
@@ -94,7 +126,7 @@ public struct SessionLog: Sendable {
         }
         path = try SafeRelativePath(stem + (ordinal == 1 ? "" : "-\(ordinal)") + ".log")
         guard let file = created else { throw LauncherError.io("Cannot create session log") }
-        let log = SessionLog(url: path.resolved(against: paths.logs), storage: Storage(fs: fs, path: path, file: file, limit: Int64(maxBytes)))
+        let log = SessionLog(url: path.resolved(against: paths.logs), storage: Storage(fs: fs, path: path, file: file, limit: Int64(maxBytes), capture: true))
         var fields = header
         let recipe = Recipes.recipe(for: game)
         fields["recipe"] = header["recipe"] ?? game
@@ -111,7 +143,7 @@ public struct SessionLog: Sendable {
             let value = Redactor.redactLog(fields[key] ?? "unknown").replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n")
             return "\(key): \(value)\n"
         }.joined()
-        _ = try file.append(Data(text.utf8)); try file.fullSync()
+        _ = try file.append(Data(text.utf8.prefix(maxBytes))); try file.fullSync()
         log.enforceCap()
         let owned = try matchingLogs(fs: fs, game: game).filter { $0 != path }
         for obsolete in owned.dropFirst(9) {
@@ -121,36 +153,26 @@ public struct SessionLog: Sendable {
                 _ = try fs.removeOwnedFile(at: sidecar(obsolete), matching: record.sidecarIdentity)
             }
         }
-        // Wine retains an independent O_APPEND fd and survives our exit. While
-        // supervised, residual growth is output rate × the elapsed tick interval
-        // (5 s nominal). With no running launcher, no ticker bounds that growth.
-        // A final cap is also applied by finish() and stale-session recovery.
+        // Retain periodic caps for legacy writers and recovery.
         log.storage.start(ticker)
         return log
     }
 
     public func append(line: String) {
-        storage.state.withLock { state in
-            guard !state.truncated, !state.finished else { return }
-            do {
-                if try storage.file.size() < storage.limit {
-                    let oneLine = line.replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n") + "\n"
-                    if try storage.file.append(Data(oneLine.utf8)) < storage.limit { return }
-                }
-                try storage.file.cap(bytes: storage.limit, marker: Self.marker)
-                state.truncated = true
-            } catch { state.truncated = true }
-        }
+        let oneLine = line.replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n") + "\n"
+        storage.state.withLock { storage.append(Data(oneLine.utf8), state: &$0) }
     }
     public func enforceCap() { storage.tick() }
 
     /// Blocking final cap; call when the session ends, before releasing its log.
     public func finish() {
+        storage.drain()
         storage.timer.withLock { $0?.cancel(); $0 = nil }
         storage.state.withLock { state in
             try? storage.file.cap(bytes: storage.limit, marker: Self.marker)
             state.finished = true
         }
+        storage.receiver?.source.cancel()
     }
 
     /// Recovery never adopts a pathname alone. A missing/mismatched sidecar or

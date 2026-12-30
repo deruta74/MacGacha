@@ -13,6 +13,8 @@ struct GameSettingsSheet: View {
 
     @State private var showsFpsRisk = false
     @State private var customFpsTarget = false
+    @State private var preparingReset = false
+    @State private var resetPreview: WinePrefixResetPreview?
     @State private var confirmingPrefixReset = false
     @State private var confirmingGameDataCopy = false
     @State private var gameDataCopyResult: String?
@@ -30,11 +32,13 @@ struct GameSettingsSheet: View {
     private var hasOlderGameDataPrefix: Bool { eligibleCopy == copyCheck }
     @State private var page = Page.graphics
 
-    /// The sheet shows one page at a time. Audio appears only for games with a sound option.
-    enum Page: Hashable { case graphics, display, audio, advanced }
+    /// The sheet shows one page at a time. Audio appears only for games with a sound option,
+    /// Debug only in Debug mode.
+    enum Page: String, Hashable { case graphics, display, audio, advanced, debug }
 
     private var pages: [Page] {
         [.graphics, .display] + (model.offersSurround(for: game.id) ? [.audio] : []) + [.advanced]
+            + (model.debugMode.enabled ? [.debug] : [])
     }
 
     private var settings: Binding<LaunchSettings> {
@@ -312,14 +316,14 @@ struct GameSettingsSheet: View {
                         }
                         Section {
                             LabeledContent {
-                                if model.prefixResetGame == game.id {
+                                if model.prefixResetGame == game.id || preparingReset {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     VStack(alignment: .trailing) {
                                         Button(model.gameDataCopyTitle) { confirmingGameDataCopy = true }
                                             .disabled(!hasOlderGameDataPrefix)
                                             .help(hasOlderGameDataPrefix ? "" : model.gameDataCopyNoOlderPrefix)
-                                        Button(model.prefixResetTitle, role: .destructive) { confirmingPrefixReset = true }
+                                        Button(model.prefixResetTitle, role: .destructive) { preparingReset = true }
                                     }
                                     .disabled(model.prefixResetBlocker(for: game.id) != nil)
                                 }
@@ -332,12 +336,21 @@ struct GameSettingsSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    case .debug:
+                        LaunchOptionsPage(game: game)
                     }
                 }
                 .formStyle(.grouped)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .onAppear { customFpsTarget = model.genshinFpsTarget(for: game.id) != 120 }
+            .onAppear {
+                customFpsTarget = model.genshinFpsTarget(for: game.id) != 120
+                #if DEBUG
+                if let name = UserDefaults.standard.string(forKey: "MacGachaDebugSettingsPage").flatMap(Page.init(rawValue:)) { page = name }
+                #endif
+            }
+            // Debug mode can be turned off in the Settings window while this page is open.
+            .onChange(of: model.debugMode.enabled) { _, on in if !on, page == .debug { page = .graphics } }
             // A reset removes prefixes, so the check repeats when a reservation ends.
             .task(id: copyCheck) {
                 let check = copyCheck
@@ -346,15 +359,30 @@ struct GameSettingsSheet: View {
                     !Task.isCancelled, check == copyCheck else { return }
                 eligibleCopy = check
             }
-            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset) {
+            .task(id: preparingReset) {
+                guard preparingReset else { return }
+                defer { preparingReset = false }
+                do {
+                    let preview = try await model.winePrefixResetPreview(game.id)
+                    try Task.checkCancellation()
+                    resetPreview = preview
+                    confirmingPrefixReset = true
+                } catch { if launcherError(error) != .cancelled { model.show(error) } }
+            }
+            .confirmationDialog(model.prefixResetTitle, isPresented: $confirmingPrefixReset, presenting: resetPreview) { preview in
                 Button("Reset", role: .destructive) {
                     Task {
-                        do { try await model.resetWinePrefix(game.id) }
+                        do { try await model.resetWinePrefix(game.id, preview: preview) }
                         catch { if launcherError(error) != .cancelled { model.show(error) } }
                     }
                 }
-            } message: {
-                Text(model.prefixResetConfirmation)
+            } message: { preview in
+                if preview.profileSlots.isEmpty {
+                    Text(model.prefixResetConfirmation)
+                } else {
+                    let slots = preview.profileSlots.formatted(.list(type: .and))
+                    Text("\(model.prefixResetConfirmation)\n\nAffected profiles — \(slots) · \(ByteSize.text(preview.allocatedBytes))")
+                }
             }
             .confirmationDialog(model.gameDataCopyTitle, isPresented: $confirmingGameDataCopy) {
                 Button(model.gameDataCopyConfirmButton) {
@@ -404,6 +432,7 @@ struct GameSettingsSheet: View {
         case .display: "display"
         case .audio: "speaker.wave.2"
         case .advanced: "gearshape.2"
+        case .debug: "ladybug"
         }
     }
 
@@ -413,6 +442,7 @@ struct GameSettingsSheet: View {
         case .display: String(localized: "Display", comment: "Game settings page")
         case .audio: String(localized: "Audio", comment: "Game settings page")
         case .advanced: String(localized: "Advanced", comment: "Game settings page")
+        case .debug: String(localized: "Debug", comment: "Game settings page")
         }
     }
 

@@ -24,6 +24,7 @@ struct GameMoveCompletion: Equatable, Identifiable {
     let id = UUID()
     let gameID: String
     let folder: URL
+    var originalFolder: URL? = nil
 }
 
 enum MoveSuggestionResult: Equatable {

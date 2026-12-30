@@ -193,11 +193,14 @@ import LauncherCore
             var childPID = child.pid
             defer { if childPID > 0 { killLogWriter(childPID) } }
             var iterator = events.makeAsyncIterator()
+            // Output now stops growing at the limit without waiting for a tick.
+            while (try fs.size(at: path) ?? 0) < 4096 {
+                try #require(await iterator.next() != nil)
+            }
             for _ in 0..<10 {
-                while (try fs.size(at: path) ?? 0) <= 4096 {
-                    try #require(await iterator.next() != nil)
-                }
                 log.enforceCap()
+                #expect(try fs.size(at: path) == 4096)
+                #expect(SystemProcessInspector().isAlive(child))
             }
             killLogWriter(childPID); childPID = 0
             log.enforceCap()
