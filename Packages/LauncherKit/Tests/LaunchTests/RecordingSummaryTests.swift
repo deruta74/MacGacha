@@ -97,6 +97,38 @@ struct RecordingSummaryTests {
         }
     }
 
+    @Test func recognizesLegacySurroundFallbackAfterAnEarlierSpatialRoute() throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let initial = "macgacha-surround: stream output=headphones device-channels=2 channels=8 rate=48000 spatial=on\n"
+        for (output, value, mode) in [
+            ("stereo-downmix", "fallback:initialize-mixer:-10863", "fallback"),
+            ("failed", "fallback:create-mixer:-2147483648", "fallback"),
+            ("stock", "off:device-channels", "off"),
+            ("stereo-downmix", "fallback", "fallback")
+        ] {
+            let next = "~2027-01-15T08:00:03.003+00:00 macgacha-surround: stream output=\(output) device-channels=2 channels=8 rate=44100 spatial=\(value)\r\n"
+            try fs.writeLaunchAtomically(Data((initial + next).utf8), to: RecordingStore.wine)
+            let text = try RecordingSummary.render(in: fs, manifest: fixture())
+            #expect(text.contains("last output: \(output), 2 device channels, 44100 Hz, spatial \(mode)"))
+            #expect(!text.contains("last output: headphones"))
+            #expect(!text.contains("renderer fallback to revision 2"))
+            #expect(text.contains("output setup failed") == (output == "failed"))
+        }
+    }
+
+    @Test func ignoresMalformedSurroundRecordsWithoutReportingTheirContents() {
+        let start = "macgacha-surround: stream output=stereo-downmix device-channels=2 channels=8 rate=48000 spatial="
+        for suffix in ["fallback:stage", "fallback:stage:2147483648", "fallback:stage:-2147483649",
+            "fallback:stage:12 private", "fallback::0", "on:device-channels", "off:private", "fallback:unknown/path:1"] {
+            var signals = SurroundSignals()
+            signals.consume(start + suffix)
+            #expect(signals.observations.isEmpty)
+        }
+        var signals = SurroundSignals()
+        signals.consume("macgacha-surround: stream output=private-name device-channels=2 channels=8 rate=48000 spatial=on")
+        #expect(signals.observations.isEmpty)
+    }
+
     @Test func reportsEffectiveAudioWithoutClaimingAudibility() throws {
         let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
         var settings = LaunchSettings.defaults(for: "zzz")
