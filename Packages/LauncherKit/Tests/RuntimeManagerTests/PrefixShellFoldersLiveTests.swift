@@ -47,7 +47,9 @@ struct PrefixShellFoldersLiveTests {
                 for profile in profiles where try prefixFS.itemType(at: profile) == .directory {
                     try prefixFS.writeAtomically(Data("keep".utf8), to: SafeRelativePath("\(profile)/Desktop/prefix-sentinel"))
                 }
-                let update = try await runner.run(wine, arguments: ["wineboot", "-u"], environment: environment, currentDirectory: nil)
+                var bootstrap = environment
+                bootstrap["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree=d;mshtml=d"
+                let update = try await runner.run(wine, arguments: ["wineboot", "-u"], environment: bootstrap, currentDirectory: nil)
                 #expect(update.exitCode == 0)
                 let saved = try await runner.run(server, arguments: ["-w"], environment: environment, currentDirectory: nil)
                 #expect(saved.exitCode == 0)
