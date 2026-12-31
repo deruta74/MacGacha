@@ -37,7 +37,7 @@ package struct RecordingManifest: Codable, Sendable {
     package var collected: [String: String]?
     var summarySanitized: Bool?
     var summarySanitizerVersion: Int?
-    static let currentSanitizerVersion = 3
+    static let currentSanitizerVersion = 5
     var hasCurrentSummary: Bool {
         summarySanitized == true && summarySanitizerVersion == Self.currentSanitizerVersion
     }
