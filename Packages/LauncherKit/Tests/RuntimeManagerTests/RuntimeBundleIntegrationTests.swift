@@ -77,13 +77,27 @@ struct RuntimeBundleIntegrationTests {
         #expect(level.flatMap { UInt32($0, radix: 16) } ?? 0 >= 0xb000)
         if backend == "dxmt" { #expect(output.contains("Apple")) }
         if backend == "d3dmetal" {
+            let before = try await BlockingIO.run { try ContainedFileSystem(root: runtime.root).rootIdentity() }
             let candidateRoot = runtime.root.appendingPathComponent("lib/external")
             let candidate = GPTKCandidate(root: candidateRoot,
                 d3dmetalFramework: candidateRoot.appendingPathComponent("D3DMetal.framework"), version: "4.0b3")
             let imported = try await manager.install(bundle, from: candidate)
             #expect(imported.source == .importFromGPTK)
-            #expect(imported.root != runtime.root)
+            // Modular bundles replace the assembled directory at the same URL.
+            // The legacy single-component download lives in the component store.
+            let after = try await BlockingIO.run { try ContainedFileSystem(root: imported.root).rootIdentity() }
+            #expect(after != before)
+            if bundle.components.count == 1 {
+                #expect(imported.root != runtime.root)
+            } else {
+                #expect(imported.root == runtime.root)
+            }
             #expect(imported.digest != runtime.digest)
+            let installed = try #require(try await manager.installed(bundle))
+            #expect(installed.source == .importFromGPTK)
+            #expect(installed.digest == imported.digest)
+            #expect(installed.root == imported.root)
+            #expect(installed.importedFramework != nil)
             let importedPrefix = try await manager.createPrefix(game: "import-probe", bundle: bundle)
             let importedEnvironment = ["WINEPREFIX": importedPrefix.path, "WINEDEBUG": "-all",
                 "WINEDLLOVERRIDES": "winemenubuilder.exe=d;mscoree=d;mshtml=d"]
