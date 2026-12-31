@@ -24,14 +24,18 @@ final class ProxyTestPeer: Sendable {
             default: break
             }
         }
+        // Start before the origin can publish this peer for teardown. Cancelling
+        // before start can leave Network.framework with no queue for .cancelled.
+        connection.start(queue: queue)
     }
     static func connect(_ port: UInt16, host: String = "127.0.0.1") async throws -> ProxyTestPeer {
         let peer = ProxyTestPeer(NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp))
-        try await peer.start(); return peer
+        try await peer.waitUntilReady(); return peer
     }
-    func start() async throws {
-        connection.start(queue: queue); try await ready.wait()
+    func waitUntilReady() async throws {
+        try await ready.wait()
         if let error = failure.withLock({ $0 }) { throw error }
+        if cancelledLocally.withLock({ $0 }) { throw CancellationError() }
     }
     func cancel() { cancelledLocally.withLock { $0 = true }; connection.cancel() }
     func stop() async { cancel(); try? await ended.wait() }
@@ -115,7 +119,7 @@ final class ProxyTestOrigin: @unchecked Sendable {
         listener.newConnectionHandler = { connection in
             let peer = ProxyTestPeer(connection)
             let task = Task {
-                do { try await peer.start(); try await handle(peer) } catch {}
+                do { try await peer.waitUntilReady(); try await handle(peer) } catch {}
                 await peer.stop()
             }
             peers.withLock { $0.append((peer, task)) }

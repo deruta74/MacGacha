@@ -41,6 +41,16 @@ public struct InstallOperation: Sendable {
         self.requireRequestedPlan = requireRequestedPlan
     }
 
+    /// Check an existing game root before publishing a new pending operation.
+    /// Do not create staging or repair a torn journal here. The engine repeats
+    /// discovery under its exclusive lock before it can change anything.
+    package static func checkExistingStaging(for plan: InstallPlan, in fs: ContainedFileSystem) throws {
+        let lockPath = try SafeRelativePath(".macgacha-staging/.lock")
+        let lock = try fs.itemType(at: lockPath) == nil ? nil : InstallLock(fs: fs, path: lockPath, mode: .shared)
+        defer { withExtendedLifetime(lock) {} }
+        _ = try CommitSession.discover(fs: fs, requested: plan, requireRequestedPlan: true)
+    }
+
     /// Pull-driven events: cancellation follows the consumer task, and discarding the
     /// stream releases the root lock without leaving a producer running in the background.
     public func run() -> AsyncThrowingStream<OperationEvent, any Error> { run(retaining: nil) }
@@ -76,7 +86,7 @@ private actor CommitSession {
         let journal: OperationJournal
         let state: JournalState
     }
-    private struct Discovered {
+    struct Discovered {
         let plan: InstallPlan
         let state: JournalState
     }
@@ -207,13 +217,15 @@ private actor CommitSession {
         try state.apply(record)
     }
 
-    private func selectStoredOrRequested() async throws {
+    static func discover(fs: ContainedFileSystem, requested: InstallPlan, requireRequestedPlan: Bool) throws
+        -> (selected: Discovered?, stored: [Discovered], orphans: [SafeRelativePath]) {
         let root = try SafeRelativePath(".macgacha-staging")
         let marker = try InstallStateMarker.load(fs: fs)
         var stored: [Discovered] = []
         var orphans: [SafeRelativePath] = []
         var loadedBytes = 0
-        for path in try fs.contentsOfDirectory(at: root).sorted(by: { $0.description < $1.description }) {
+        let entries = try fs.itemType(at: root) == nil ? [] : fs.contentsOfDirectory(at: root)
+        for path in entries.sorted(by: { $0.description < $1.description }) {
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             guard try fs.itemType(at: path) == .directory else { continue }
             let planPath = try SafeRelativePath("\(path)/plan.json")
@@ -263,6 +275,12 @@ private actor CommitSession {
            !selected.state.completed, marker.planID != selected.plan.id {
             throw LauncherError.journalCorrupt("Install marker belongs to another plan")
         }
+        return (selected, stored, orphans)
+    }
+
+    private func selectStoredOrRequested() async throws {
+        let (selected, stored, orphans) = try Self.discover(fs: fs, requested: requested,
+            requireRequestedPlan: requireRequestedPlan)
         for orphan in orphans { try fs.removeOwnedItem(at: orphan) }
         for other in stored where other.plan.id != selected?.plan.id {
             // Any unfinished committed plan was selected above. Only disposable pre-commit

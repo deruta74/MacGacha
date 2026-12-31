@@ -7,6 +7,7 @@ import DownloadEngine
 public struct PrefixManager: Sendable {
     let paths: AppPaths
     private let runner: any ProcessRunner
+    private let timeoutWait: @Sendable (Duration) async throws -> Void
     let inspector: any ProcessInspector
     let serverProbe: WineServerProbe
 /// Storage cleanup owns the edition's session lock and this prefix's sibling
@@ -24,8 +25,15 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
     static let markerLimit = 16_384
 
     public init(paths: AppPaths, runner: any ProcessRunner, inspector: any ProcessInspector = SystemProcessInspector(), wineServerRoot: URL? = nil) {
+        self.init(paths: paths, runner: runner, inspector: inspector, wineServerRoot: wineServerRoot,
+            timeoutWait: { try await Task.sleep(for: $0) })
+    }
+
+    package init(paths: AppPaths, runner: any ProcessRunner, inspector: any ProcessInspector,
+        wineServerRoot: URL? = nil, timeoutWait: @escaping @Sendable (Duration) async throws -> Void) {
         self.paths = paths
         self.runner = runner
+        self.timeoutWait = timeoutWait
         self.inspector = inspector
         self.serverProbe = WineServerProbe(root: wineServerRoot)
     }
@@ -109,10 +117,13 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
                 arguments = ["wineboot", "--init"]
             }
             var environment = Self.preparationEnvironment(prefix: url)
-            environment["WINEDLLOVERRIDES"] = runtimeDigest == nil ? "winemenubuilder.exe=d" : "winemenubuilder.exe=d;mscoree=d;mshtml=d"
-            let result = try await runner.run(wineBinary, arguments: arguments,
-                environment: environment,
-                currentDirectory: nil)
+            // Plain Wine can otherwise block on control.exe appwiz.cpl install_mono
+            // before it has initialized the prefix. Limit the overrides to setup.
+            environment["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree=d;mshtml=d"
+            // Keep the bare wineboot name for the wrapper's bootstrap policy.
+            // Prefix creation and upgrades can take longer than registry edits.
+            let result = try await runner.run(wineBinary, arguments: arguments, environment: environment,
+                currentDirectory: nil, timeout: .seconds(180), timeoutWait: timeoutWait)
             guard !Task.isCancelled else { throw LauncherError.cancelled }
             guard result.exitCode == 0 else {
                 throw LauncherError.processFailed(executable: wineBinary.path, exitCode: result.exitCode,
@@ -122,7 +133,9 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
             try prefixFS.createDirectory(at: SafeRelativePath("drive_c/users"))
             try await finishShellFolders(prefixFS, prefix: url, wineBinary: binary, environment: environment)
             if runtimeDigest != nil {
-                let config = try await runner.run(wineBinary, arguments: ["winecfg", "-v", "win10"], environment: environment, currentDirectory: nil)
+                let config = try await runner.run(wineBinary,
+                    arguments: [#"C:\windows\system32\winecfg.exe"#, "-v", "win10"], environment: environment,
+                    currentDirectory: nil, timeout: .seconds(60), timeoutWait: timeoutWait)
                 guard !Task.isCancelled else { throw LauncherError.cancelled }
                 guard config.exitCode == 0 else {
                     throw LauncherError.processFailed(executable: wineBinary.path, exitCode: config.exitCode,
@@ -158,7 +171,7 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
         if try !PrefixShellFolders.isIdle(prefix: prefix, prefixFS: fs, wineBinary: wineBinary, runtimeRoot: paths.runtimes, inspector: inspector, serverProbe: serverProbe) {
             let server = wineBinary.deletingLastPathComponent().appendingPathComponent("wineserver")
             let result = try await runner.run(server, arguments: ["-w"], environment: environment,
-                currentDirectory: nil, timeout: .seconds(60), timeoutWait: { try await Task.sleep(for: $0) })
+                currentDirectory: nil, timeout: .seconds(60), timeoutWait: timeoutWait)
             guard result.exitCode == 0 else {
                 throw LauncherError.processFailed(executable: server.path, exitCode: result.exitCode,
                     stderrTail: String(decoding: result.stderr.suffix(4096), as: UTF8.self))

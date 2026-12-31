@@ -8,6 +8,8 @@ import LauncherCore
 import TestSupport
 @testable import RuntimeManager
 
+private let registryEditor = #"C:\windows\system32\reg.exe"#
+
 @Suite(.timeLimit(.minutes(1))) struct LaunchPreparationTests {
     @Test func revisionThreeMigratesToFontProvisioning() async throws {
         try await BlockingIO.run {
@@ -136,7 +138,7 @@ import TestSupport
                 to: SafeRelativePath("Prefixes/genshin-dxmt/.macgacha-prefix.json"))
             let runner = FakeProcessRunner()
             try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, windowsVersion: .win11))
-            #expect(runner.invocations.contains { $0.arguments == ["reg", "add", "HKCU\\Software\\Wine", "/v", "Version", "/t", "REG_SZ", "/d", "win11", "/f"] })
+            #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", "HKCU\\Software\\Wine", "/v", "Version", "/t", "REG_SZ", "/d", "win11", "/f"] })
             #expect(runner.invocations.last?.arguments == ["-w"])
             #expect(try fixture.revision() == LaunchPreparation.provisioningRevision)
         }
@@ -183,8 +185,8 @@ import TestSupport
             let key = region == .global ? "HKCU\\Software\\Cognosphere\\Star Rail" : "HKCU\\Software\\miHoYo\\崩坏：星穹铁道"
             let hex = frameRateHex(60)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
-                    #expect(call.arguments == ["reg", "query", key])
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
+                    #expect(call.arguments == [registryEditor, "query", key])
                     return ProcessResult(exitCode: 0, stdout: Data("    GraphicsSettings_Model_h1    REG_BINARY    \(hex)\n    GraphicsSettings_Model_h2    REG_BINARY    \(hex)\n".utf8), stderr: Data())
                 }
                 return preparationSuccess()
@@ -193,7 +195,7 @@ import TestSupport
                 request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false,
                     starRailFrameRate: .unlock120, starRailRegion: region))
             #expect(result.starRailFrameRate == .applied)
-            let writes = runner.invocations.filter { $0.arguments.prefix(3) == ["reg", "add", key] }
+            let writes = runner.invocations.filter { $0.arguments.prefix(3) == [registryEditor, "add", key] }
             #expect(writes.count == 2)
             #expect(writes.compactMap { frameRateFPS($0.arguments) } == [120, 120])
             #expect(runner.invocations.last?.arguments == ["-w"])
@@ -213,13 +215,13 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                call.arguments.prefix(2) == ["reg", "query"] ? ProcessResult(exitCode: 0,
+                call.arguments.prefix(2) == [registryEditor, "query"] ? ProcessResult(exitCode: 0,
                     stdout: Data("    GraphicsSettings_Model_h1    REG_BINARY    \(frameRateHex(stored))\n".utf8), stderr: Data()) : preparationSuccess()
             }
             let result = try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine,
                 request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, starRailFrameRate: .restore))
             #expect(result.starRailFrameRate == (stored == 120 ? .applied : .unchanged))
-            let writes = runner.invocations.filter { $0.arguments.prefix(2) == ["reg", "add"] && $0.arguments.contains("GraphicsSettings_Model_h1") }
+            let writes = runner.invocations.filter { $0.arguments.prefix(2) == [registryEditor, "add"] && $0.arguments.contains("GraphicsSettings_Model_h1") }
             #expect(writes.count == (stored == 120 ? 1 : 0))
             if let write = writes.first { #expect(frameRateFPS(write.arguments) == 60) }
         }
@@ -228,13 +230,13 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                call.arguments.prefix(2) == ["reg", "query"] ? ProcessResult(exitCode: 0,
+                call.arguments.prefix(2) == [registryEditor, "query"] ? ProcessResult(exitCode: 0,
                     stdout: Data("    GraphicsSettings_Model_h1    REG_BINARY    \(hex)\n".utf8), stderr: Data()) : preparationSuccess()
             }
             let result = try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine,
                 request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, starRailFrameRate: .unlock120))
             #expect(result.starRailFrameRate == .unreadable)
-            #expect(!runner.invocations.contains { $0.arguments.prefix(2) == ["reg", "add"] && $0.arguments.contains("GraphicsSettings_Model_h1") })
+            #expect(!runner.invocations.contains { $0.arguments.prefix(2) == [registryEditor, "add"] && $0.arguments.contains("GraphicsSettings_Model_h1") })
             #expect(runner.invocations.last?.arguments == ["-w"])
         }
     }
@@ -246,7 +248,7 @@ import TestSupport
             let good = "    GraphicsSettings_Model_h1    REG_BINARY    \(frameRateHex(60))\n"
             let bad = "    GraphicsSettings_Model_h2    REG_BINARY    \(failure == "writeFailure" ? frameRateHex(60) : failure)\n"
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
                     return ProcessResult(exitCode: 0, stdout: Data((failedValueFirst ? bad + good : good + bad).utf8), stderr: Data())
                 }
                 if failure == "writeFailure", call.arguments.contains("GraphicsSettings_Model_h2") {
@@ -257,7 +259,7 @@ import TestSupport
             let result = try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine,
                 request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, starRailFrameRate: .unlock120))
             #expect(result.starRailFrameRate == .unreadable)
-            let writes = runner.invocations.filter { $0.arguments.prefix(3) == ["reg", "add", key] }
+            let writes = runner.invocations.filter { $0.arguments.prefix(3) == [registryEditor, "add", key] }
             let goodWrite = try #require(writes.first { $0.arguments.contains("GraphicsSettings_Model_h1") })
             #expect(frameRateFPS(goodWrite.arguments) == 120)
             #expect(writes.count == (failure == "writeFailure" ? 2 : 1))
@@ -269,7 +271,7 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url), stored = Mutex(60)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
                     return ProcessResult(exitCode: 0, stdout: Data("    GraphicsSettings_Model_h1    REG_BINARY    \(frameRateHex(stored.withLock { $0 }))\n".utf8), stderr: Data())
                 }
                 if let fps = frameRateFPS(call.arguments) { stored.withLock { $0 = fps } }
@@ -278,7 +280,7 @@ import TestSupport
             let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, starRailFrameRate: .unlock120)
             #expect(try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request).starRailFrameRate == .applied)
             #expect(try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request).starRailFrameRate == .unchanged)
-            #expect(runner.invocations.filter { $0.arguments.prefix(2) == ["reg", "query"] }.count == 2)
+            #expect(runner.invocations.filter { $0.arguments.prefix(2) == [registryEditor, "query"] }.count == 2)
             #expect(runner.invocations.filter { $0.arguments.contains("GraphicsSettings_Model_h1") }.count == 1)
         }
     }
@@ -287,7 +289,7 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
                     if scenario == "queryFailure" { throw LauncherError.io("injected query failure") }
                     if scenario == "missing" { return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: The system was unable to find the specified registry key or value".utf8)) }
                     if scenario == "denied" { return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Access is denied".utf8)) }
@@ -308,14 +310,14 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] { throw LauncherError.cancelled }
+                if call.arguments.prefix(2) == [registryEditor, "query"] { throw LauncherError.cancelled }
                 return preparationSuccess()
             }
             await #expect(throws: LauncherError.cancelled) {
                 try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine,
                     request: PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, starRailFrameRate: .unlock120))
             }
-            #expect(runner.invocations.last?.arguments.prefix(2) == ["reg", "query"])
+            #expect(runner.invocations.last?.arguments.prefix(2) == [registryEditor, "query"])
         }
     }
     @Test(arguments: [Region.global, .mainlandChina]) func savedWebViewRenderMethodIsClearedEveryLaunch(region: Region) async throws {
@@ -333,8 +335,8 @@ import TestSupport
 
                 """
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
-                    #expect(call.arguments == ["reg", "query", key])
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
+                    #expect(call.arguments == [registryEditor, "query", key])
                     return ProcessResult(exitCode: 0, stdout: Data(listing.utf8), stderr: Data())
                 }
                 return preparationSuccess()
@@ -343,9 +345,9 @@ import TestSupport
             for _ in 0..<2 {
                 _ = try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
             }
-            let deletes = runner.invocations.filter { $0.arguments.prefix(3) == ["reg", "delete", key] }.map(\.arguments)
-            let once = [["reg", "delete", key, "/v", "MIHOYOSDK_WEBVIEW_RENDER_METHOD_h1573598267", "/f"],
-                ["reg", "delete", key, "/v", "HOYO_WEBVIEW_RENDER_METHOD_ABTEST_h12345", "/f"]]
+            let deletes = runner.invocations.filter { $0.arguments.prefix(3) == [registryEditor, "delete", key] }.map(\.arguments)
+            let once = [[registryEditor, "delete", key, "/v", "MIHOYOSDK_WEBVIEW_RENDER_METHOD_h1573598267", "/f"],
+                [registryEditor, "delete", key, "/v", "HOYO_WEBVIEW_RENDER_METHOD_ABTEST_h12345", "/f"]]
             #expect(deletes == once + once)
             #expect(runner.invocations.last?.arguments == ["-w"])
         }
@@ -354,14 +356,14 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] {
+                if call.arguments.prefix(2) == [registryEditor, "query"] {
                     switch scenario {
                     case "missing": return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Unable to find the specified registry key\n".utf8))
                     case "queryFailure": throw LauncherError.io("query failed")
                     default: return ProcessResult(exitCode: 0, stdout: Data("    MIHOYOSDK_WEBVIEW_RENDER_METHOD_h1573598267    REG_DWORD    0x1\n".utf8), stderr: Data())
                     }
                 }
-                if call.arguments.prefix(2) == ["reg", "delete"], call.arguments.contains("/v"), call.arguments.contains("MIHOYOSDK_WEBVIEW_RENDER_METHOD_h1573598267") {
+                if call.arguments.prefix(2) == [registryEditor, "delete"], call.arguments.contains("/v"), call.arguments.contains("MIHOYOSDK_WEBVIEW_RENDER_METHOD_h1573598267") {
                     return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("access denied".utf8))
                 }
                 return preparationSuccess()
@@ -376,7 +378,7 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                if call.arguments.prefix(2) == ["reg", "query"] { throw LauncherError.cancelled }
+                if call.arguments.prefix(2) == [registryEditor, "query"] { throw LauncherError.cancelled }
                 return preparationSuccess()
             }
             await #expect(throws: LauncherError.cancelled) {
@@ -400,8 +402,8 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let stored = Mutex(initialValue)
-            let query = ["reg", "query", wpfKey, "/v", "DisableHWAcceleration"]
-            let write = ["reg", "add", wpfKey, "/v", "DisableHWAcceleration", "/t", "REG_DWORD", "/d", "1", "/f"]
+            let query = [registryEditor, "query", wpfKey, "/v", "DisableHWAcceleration"]
+            let write = [registryEditor, "add", wpfKey, "/v", "DisableHWAcceleration", "/t", "REG_DWORD", "/d", "1", "/f"]
             let runner = FakeProcessRunner { call in
                 if call.arguments == query {
                     guard let value = stored.withLock({ $0 }) else {
@@ -432,7 +434,7 @@ import TestSupport
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
                 guard call.arguments.contains(wpfKey) else { return preparationSuccess() }
-                if call.arguments.prefix(2) == ["reg", "query"], scenario != "queryDenied" {
+                if call.arguments.prefix(2) == [registryEditor, "query"], scenario != "queryDenied" {
                     return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Unable to find the specified registry value".utf8))
                 }
                 if scenario == "writeThrows" { throw LauncherError.io("write failed") }
@@ -441,7 +443,7 @@ import TestSupport
             let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, wpfSoftwareRendering: true)
             let result = try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
             #expect(result.wpfSoftwareRenderingFailed)
-            let writes = runner.invocations.filter { $0.arguments.prefix(3) == ["reg", "add", wpfKey] }
+            let writes = runner.invocations.filter { $0.arguments.prefix(3) == [registryEditor, "add", wpfKey] }
             #expect(writes.count == (scenario == "queryDenied" ? 0 : 1))
             #expect(runner.invocations.last?.arguments == ["-w"])
             #expect(try fixture.revision() == LaunchPreparation.provisioningRevision)
@@ -453,14 +455,14 @@ import TestSupport
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
                 guard call.arguments.contains(wpfKey) else { return preparationSuccess() }
-                if call.arguments.prefix(2) == ["reg", command] { throw LauncherError.cancelled }
+                if call.arguments.prefix(2) == [registryEditor, command] { throw LauncherError.cancelled }
                 return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Unable to find the specified registry value".utf8))
             }
             let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, wpfSoftwareRendering: true)
             await #expect(throws: LauncherError.cancelled) {
                 try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
             }
-            #expect(runner.invocations.last?.arguments.prefix(3) == ["reg", command, wpfKey])
+            #expect(runner.invocations.last?.arguments.prefix(3) == [registryEditor, command, wpfKey])
             #expect(try fixture.revision() == nil)
         }
     }
@@ -472,7 +474,7 @@ import TestSupport
             let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false, crypt32Native: enabled)
             try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
             let arguments = runner.invocations.map(\.arguments)
-            let override = ["reg", "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "crypt32", "/t", "REG_SZ", "/d", "native,builtin", "/f"]
+            let override = [registryEditor, "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "crypt32", "/t", "REG_SZ", "/d", "native,builtin", "/f"]
             #expect(arguments.contains(override) == enabled)
             #expect(arguments.last == ["-w"])
         }
@@ -543,9 +545,9 @@ import TestSupport
             #expect(LaunchPreparation.provisioningRevision == 4)
             #expect(try fixture.revision() == LaunchPreparation.provisioningRevision)
             #expect(try fixture.fs.itemType(at: folder) == .directory)
-            #expect(runner.invocations.contains { $0.arguments == ["reg", "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "winemenubuilder.exe", "/t", "REG_SZ", "/d", "", "/f"] })
+            #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "winemenubuilder.exe", "/t", "REG_SZ", "/d", "", "/f"] })
             for (value, name) in PrefixShellFolders.registryValues {
-                #expect(runner.invocations.contains { $0.arguments == ["reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "/v", value, "/t", "REG_EXPAND_SZ", "/d", "%USERPROFILE%\\" + name, "/f"] })
+                #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "/v", value, "/t", "REG_EXPAND_SZ", "/d", "%USERPROFILE%\\" + name, "/f"] })
             }
             // A later Wine-created profile/link is repaired even at current revision.
             let later = try SafeRelativePath("Prefixes/genshin-dxmt/drive_c/users/another/Desktop")
@@ -603,6 +605,33 @@ import TestSupport
         }
     }
 
+    @Test func timedOutRegistryWriteJoinsBeforeRetryingPreparation() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
+            let entered = TestEvent(), never = TestEvent(), joined = Mutex(false)
+            let runner = FakeProcessRunner { call in
+                guard call.arguments.first == registryEditor, call.arguments.contains("RetinaMode") else {
+                    return preparationSuccess()
+                }
+                defer { joined.withLock { $0 = true } }
+                entered.signal()
+                try await never.wait()
+                return preparationSuccess()
+            }
+            let preparer = LaunchPreparation(paths: fixture.paths, runner: runner, fileOps: SystemFileOps(),
+                timeoutWait: { _ in try await entered.wait() }, inspector: IdlePrefixInspector(),
+                fontSourceDirectory: fixture.fontSourceDirectory)
+            await #expect(throws: LauncherError.io("Process timed out")) {
+                try await preparer.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
+            }
+            #expect(joined.withLock { $0 })
+            #expect(try fixture.revision() == nil)
+            #expect(!runner.invocations.contains { $0.executable.lastPathComponent == "wineserver" })
+            try await fixture.preparer(FakeProcessRunner()).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
+            #expect(try fixture.revision() == LaunchPreparation.provisioningRevision)
+        }
+    }
+
     @Test func timedOutWineserverWaitCancelsAndJoinsBeforeThrowing() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
@@ -652,6 +681,52 @@ import TestSupport
         }
     }
 
+    @Test func retriesBrowserRestoreAfterAnUnpersistedRegistryDeletion() async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url, game: "petit-planet")
+            let prefix = try ContainedFileSystem(root: fixture.prefix)
+            let native = Mutex(false), deletions = Mutex(0), failSave = Mutex(true)
+            let runner = FakeProcessRunner { call in
+                if call.arguments == ["-w"], deletions.withLock({ $0 }) == 1, failSave.withLock({ $0 }) {
+                    return ProcessResult(exitCode: 7, stdout: Data(), stderr: Data("registry wait failed".utf8))
+                }
+                guard call.arguments.contains("vulkan-1") else { return preparationSuccess() }
+                switch call.arguments[1] {
+                case "query":
+                    if native.withLock({ $0 }) {
+                        return ProcessResult(exitCode: 0, stdout: Data("vulkan-1 REG_SZ native,builtin\r\n".utf8), stderr: Data())
+                    }
+                    return ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Unable to find the specified registry value".utf8))
+                case "add": native.withLock { $0 = true }
+                case "delete":
+                    native.withLock { $0 = false }
+                    deletions.withLock { $0 += 1 }
+                default: Issue.record("Unexpected browser command")
+                }
+                return preparationSuccess()
+            }
+            _ = try await PetitPlanetBrowser.configure(prefix: prefix, enabled: true, runner: runner,
+                binary: fixture.wine, environment: [:])
+            let prepare = fixture.preparer(runner)
+            let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: [], nvidiaKeys: false,
+                petitPlanetBrowser: .restore, gameData: .init(gameID: "petit-planet", product: "PetitPlanet",
+                    installRoot: temp.url, albumDataDirectory: nil))
+            await #expect(throws: LauncherError.self) {
+                try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            }
+            #expect(!native.withLock { $0 })
+            // The next Wine process reloads the old user.reg from disk.
+            failSave.withLock { $0 = false }
+            native.withLock { $0 = true }
+            try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            #expect(!native.withLock { $0 })
+            #expect(deletions.withLock { $0 } == 2)
+            let calls = runner.invocations.filter { $0.arguments.contains("vulkan-1") }.count
+            try await prepare.ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
+            #expect(runner.invocations.filter { $0.arguments.contains("vulkan-1") }.count == calls)
+        }
+    }
+
     @Test func failedWineserverWaitLeavesRevisionUnset() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
@@ -677,7 +752,7 @@ import TestSupport
             // registry keys from the command log, so prohibit imports as well.
             #expect(runner.invocations.count == 15)
             for call in runner.invocations where call.executable == fixture.wine {
-                #expect(call.arguments.prefix(2) == ["reg", "add"] || call.arguments.prefix(2) == ["reg", "delete"])
+                #expect(call.arguments.prefix(2) == [registryEditor, "add"] || call.arguments.prefix(2) == [registryEditor, "delete"])
                 let command = call.arguments.joined(separator: " ").uppercased()
                 #expect(!command.contains("SYSTEMCERTIFICATES\\ROOT"))
                 #expect(!command.contains("SYSTEMCERTIFICATES\\CA"))
@@ -693,11 +768,11 @@ import TestSupport
             let runner = FakeProcessRunner()
             try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
             #expect(runner.invocations.first?.arguments.contains("ProxyEnable") == true)
-            #expect(runner.invocations.map(\.arguments).contains(["reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"]))
+            #expect(runner.invocations.map(\.arguments).contains([registryEditor, "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"]))
             for value in ["ProxyServer", "ProxyOverride"] {
-                #expect(runner.invocations.contains { $0.arguments == ["reg", "delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", value, "/f"] })
+                #expect(runner.invocations.contains { $0.arguments == [registryEditor, "delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", value, "/f"] })
             }
-            #expect(runner.invocations.contains { $0.arguments == ["reg", "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", "n", "/f"] })
+            #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", "n", "/f"] })
             for call in runner.invocations {
                 if call.arguments == ["-w"] {
                     #expect(call.executable == fixture.wine.deletingLastPathComponent().appendingPathComponent("wineserver"))
@@ -767,7 +842,7 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                call.arguments.prefix(2) == ["reg", "delete"] ? ProcessResult(exitCode: 1, stdout: Data("reg: Unable to find the specified registry value\n".utf8), stderr: Data()) : preparationSuccess()
+                call.arguments.prefix(2) == [registryEditor, "delete"] ? ProcessResult(exitCode: 1, stdout: Data("reg: Unable to find the specified registry value\n".utf8), stderr: Data()) : preparationSuccess()
             }
             try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
             #expect(try fixture.revision() == LaunchPreparation.provisioningRevision)
@@ -778,7 +853,7 @@ import TestSupport
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await PreparationFixture(root: temp.url)
             let runner = FakeProcessRunner { call in
-                call.arguments.prefix(2) == ["reg", "delete"] ? ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Access is denied".utf8)) : preparationSuccess()
+                call.arguments.prefix(2) == [registryEditor, "delete"] ? ProcessResult(exitCode: 1, stdout: Data(), stderr: Data("reg: Access is denied".utf8)) : preparationSuccess()
             }
             await #expect(throws: LauncherError.self) {
                 try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: fixture.request())
@@ -808,9 +883,9 @@ import TestSupport
             let request = PreparationRequest(retina: false, steamShim: nil, dxmtExtras: ["winemetal.dll", "nvngx.dll"], nvidiaKeys: true)
             try await fixture.preparer(runner).ensure(prefix: fixture.prefix, wineBinary: fixture.wine, request: request)
             for key in ["HKLM\\SOFTWARE\\NVIDIA Corporation\\Global", "HKLM\\SYSTEM\\ControlSet001\\Services\\nvlddmkm"] {
-                #expect(runner.invocations.contains { $0.arguments == ["reg", "add", key, "/v", "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}", "/t", "REG_BINARY", "/d", "1", "/f"] })
+                #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", key, "/v", "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}", "/t", "REG_BINARY", "/d", "1", "/f"] })
             }
-            #expect(runner.invocations.contains { $0.arguments == ["reg", "add", "HKLM\\SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", "/v", "FullPath", "/t", "REG_SZ", "/d", "C:\\Windows\\System32", "/f"] })
+            #expect(runner.invocations.contains { $0.arguments == [registryEditor, "add", "HKLM\\SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", "/v", "FullPath", "/t", "REG_SZ", "/d", "C:\\Windows\\System32", "/f"] })
             for name in request.dxmtExtras {
                 #expect(try fixture.fs.readFile(at: SafeRelativePath("Prefixes/genshin-dxmt/drive_c/windows/system32/\(name)"), maxBytes: 100) == Data(name.utf8))
             }
@@ -938,7 +1013,7 @@ extension LaunchPreparationTests {
             let second = FakeProcessRunner()
             #expect(try await fixture.prepare(second).gameData == .skipped)
             #expect(second.invocations.map(\.arguments).filter { $0 == ["-w"] }.count == 1)
-            #expect(!second.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!second.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.backups().count == 1)
         }
     }
@@ -953,7 +1028,7 @@ extension LaunchPreparationTests {
             }
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .noSource)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.marker()["outcome"] as? String == "noSource")
             #expect(try fixture.marker()["sources"] as? [String] == [])
             #expect(try fixture.backups().isEmpty)
@@ -975,7 +1050,7 @@ extension LaunchPreparationTests {
             #expect(try fixture.base.revision() == LaunchPreparation.provisioningRevision)
             let retry = fixture.runnerPersisting()
             #expect(try await fixture.prepare(retry).gameData == .done(values: 1, album: 0))
-            #expect(retry.invocations.filter { $0.arguments.starts(with: ["reg", "import"]) }.count == 1)
+            #expect(retry.invocations.filter { $0.arguments.starts(with: [registryEditor, "import"]) }.count == 1)
         }
     }
 
@@ -1009,7 +1084,7 @@ extension LaunchPreparationTests {
             let failure = FakeProcessRunner { call in
                 let followsImport = previousWasImport.withLock { previous in
                     let followsImport = previous
-                    previous = call.arguments.starts(with: ["reg", "import"])
+                    previous = call.arguments.starts(with: [registryEditor, "import"])
                     return followsImport
                 }
                 if followsImport && call.arguments == ["-w"] {
@@ -1027,7 +1102,7 @@ extension LaunchPreparationTests {
             #expect(try fixture.base.revision() == LaunchPreparation.provisioningRevision)
             let retry = fixture.runnerPersisting()
             #expect(try await fixture.prepare(retry).gameData == .done(values: 1, album: 0))
-            #expect(retry.invocations.filter { $0.arguments.starts(with: ["reg", "import"]) }.count == 1)
+            #expect(retry.invocations.filter { $0.arguments.starts(with: [registryEditor, "import"]) }.count == 1)
         }
     }
 
@@ -1043,7 +1118,7 @@ extension LaunchPreparationTests {
             #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
             #expect(try fixture.marker()["outcome"] as? String == "done")
             #expect(try fixture.marker()["sources"] as? [String] == ["genshin-d3dmetal-older"])
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.backups().isEmpty)
         }
     }
@@ -1055,7 +1130,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource()
             let entered = TestEvent(), release = TestEvent()
             let runner = FakeProcessRunner { call in
-                if duringImport ? call.arguments.starts(with: ["reg", "import"]) : call.arguments == ["-w"] {
+                if duringImport ? call.arguments.starts(with: [registryEditor, "import"]) : call.arguments == ["-w"] {
                     entered.signal()
                     try await release.wait()
                 }
@@ -1083,7 +1158,7 @@ extension LaunchPreparationTests {
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.backups().isEmpty)
         }
     }
@@ -1096,7 +1171,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource()
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.backups().isEmpty)
         }
     }
@@ -1111,7 +1186,7 @@ extension LaunchPreparationTests {
             try fixture.base.fs.writeAtomically(Data([1]), to: SafeRelativePath("\(album)/1.tn"))
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .done(values: 0, album: 0))
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
         }
     }
 
@@ -1123,7 +1198,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource(name: "genshin-dxmt-extra", value: fixture.largeValues(count: 8, startingAt: 10), modified: 1)
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1137,7 +1212,7 @@ extension LaunchPreparationTests {
             if hasOlderSource { try fixture.writeSource(modified: 1) }
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1154,7 +1229,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource(name: "genshin-dxmt-would-exceed", value: older, modified: 1)
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1167,7 +1242,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource(value: (0...65_536).map { "\"Empty\($0)\"=hex:" }.joined(separator: "\n"))
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1181,7 +1256,7 @@ extension LaunchPreparationTests {
             try fixture.writeSource(value: fixture.largeValues(count: 11))
             let runner = FakeProcessRunner()
             #expect(try await fixture.prepare(runner).gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1206,6 +1281,35 @@ extension LaunchPreparationTests {
                 target: fixture.base.prefix.path)
             #expect(try await fixture.prepare(fixture.runnerPersisting()).gameData == .done(values: 1, album: 0))
             #expect(try fixture.marker()["sources"] as? [String] == Array(names.dropFirst().reversed()))
+        }
+    }
+
+    @Test(arguments: ["unchanged", "wrong-type", "truncated"])
+    func skippedAlbumMergeDoesNotSuppressTheNextAttempt(_ failure: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url, game: "petit-planet")
+            let existing = #""UserLocalData_123_20038_h1"=hex:5b,31,5d"#
+            let merged = #""UserLocalData_123_20038_h1"=hex:5b,31,2c,32,5d"#
+            try fixture.writeRegistry(existing)
+            try fixture.writeSource(name: "petit-planet-d3dmetal-older",
+                value: #""UserLocalData_123_20038_h1"=hex:5b,32,5d"#)
+            let thumbnail = try SafeRelativePath("Games/Synthetic/PetitPlanet_Data/Persistent/PhData/123/2.tn")
+            try fixture.base.fs.writeAtomically(Data([1]), to: thumbnail)
+            let stale = switch failure {
+            case "wrong-type": #""UserLocalData_123_20038_h1"=dword:00000001"#
+            case "truncated": #""UserLocalData_123_20038_h1"=hex:5b,31,2c,32"#
+            default: existing
+            }
+            // reg.exe reports success. The old name alone must not certify the new payload.
+            #expect(try await fixture.prepare(fixture.runnerPersisting(stale)).gameData == .failed)
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(try fixture.backups().count == 1)
+            if failure == "unchanged" {
+                let retry = fixture.runnerPersisting(merged)
+                #expect(try await fixture.prepare(retry).gameData == .done(values: 0, album: 1))
+                #expect(retry.invocations.filter { $0.arguments.starts(with: [registryEditor, "import"]) }.count == 1)
+                #expect(try fixture.fs.itemType(at: fixture.markerPath) == .regularFile)
+            }
         }
     }
 
@@ -1247,7 +1351,7 @@ extension LaunchPreparationTests {
                 throw LauncherError.fileSystemFailure("Injected thumbnail lookup failure")
             })
             #expect(outcome.gameData == .failed)
-            #expect(!runner.invocations.contains { $0.arguments.starts(with: ["reg", "import"]) })
+            #expect(!runner.invocations.contains { $0.arguments.starts(with: [registryEditor, "import"]) })
             #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
             #expect(try fixture.backups().isEmpty)
         }
@@ -1330,7 +1434,7 @@ private struct GameDataPreparationFixture {
 
     func runnerPersisting(_ values: String = #""Setting"=dword:00000001"#) -> FakeProcessRunner {
         FakeProcessRunner { call in
-            if call.arguments.starts(with: ["reg", "import"]) { try writeRegistry(values) }
+            if call.arguments.starts(with: [registryEditor, "import"]) { try writeRegistry(values) }
             return preparationSuccess()
         }
     }
@@ -1340,7 +1444,7 @@ private struct GameDataPreparationFixture {
     }
 
     func importText(_ call: FakeProcessRunner.Invocation) throws -> String? {
-        guard call.arguments.starts(with: ["reg", "import"]) else { return nil }
+        guard call.arguments.starts(with: [registryEditor, "import"]) else { return nil }
         let argument = try #require(call.arguments.last)
         let filename = try #require(argument.split(separator: "\\").last)
         let data = try fs.readFile(at: SafeRelativePath("\(temporaryDirectory)/\(filename)"), maxBytes: 4096)

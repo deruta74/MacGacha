@@ -29,10 +29,12 @@ extension GameDataTransfer {
     static func verifyImport(_ additions: [String: [WineRegistryValue]], in prefix: ContainedFileSystem,
         keyFilter: @escaping (String) -> Bool) throws {
         let bytes = try prefix.readFile(at: userRegistry, maxBytes: registryLimit)
-        let persisted = try WineRegistryText.valueNames(registryText(bytes), keyFilter: keyFilter)
         try Task.checkCancellation()
-        // reg.exe may report success despite skipping a value. Certify only names that reached disk.
-        guard containsImportedNames(additions, in: persisted) else { throw LauncherError.io("Incomplete game data import") }
+        // A pre-existing album name survives even if reg.exe skips the merge.
+        guard try containsImportedValues(additions, in: registryText(bytes), keyFilter: keyFilter) else {
+            throw LauncherError.io("Incomplete game data import")
+        }
+        try Task.checkCancellation()
         // The contained sync covers both the file and its parent.
         try prefix.synchronizeFile(at: userRegistry, durable: false)
     }

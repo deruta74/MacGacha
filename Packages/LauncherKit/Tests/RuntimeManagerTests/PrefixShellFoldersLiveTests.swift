@@ -7,6 +7,8 @@ import LauncherCore
 import TestSupport
 @testable import RuntimeManager
 
+private let registryEditor = #"C:\windows\system32\reg.exe"#
+
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LIVE_WINE"]?.isEmpty == false))
 struct PrefixShellFoldersLiveTests {
     @Test(.timeLimit(.minutes(5))) func isolatedFoldersSurviveWinebootUpdate() async throws {
@@ -47,7 +49,9 @@ struct PrefixShellFoldersLiveTests {
                 for profile in profiles where try prefixFS.itemType(at: profile) == .directory {
                     try prefixFS.writeAtomically(Data("keep".utf8), to: SafeRelativePath("\(profile)/Desktop/prefix-sentinel"))
                 }
-                let update = try await runner.run(wine, arguments: ["wineboot", "-u"], environment: environment, currentDirectory: nil)
+                var bootstrap = environment
+                bootstrap["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree=d;mshtml=d"
+                let update = try await runner.run(wine, arguments: ["wineboot", "-u"], environment: bootstrap, currentDirectory: nil)
                 #expect(update.exitCode == 0)
                 let saved = try await runner.run(server, arguments: ["-w"], environment: environment, currentDirectory: nil)
                 #expect(saved.exitCode == 0)
@@ -57,7 +61,7 @@ struct PrefixShellFoldersLiveTests {
                     ("HKCU\\Software\\Wine\\DllOverrides", "winemenubuilder.exe", "REG_SZ"),
                     ("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Desktop", "%USERPROFILE%\\Desktop")
                 ] {
-                    let query = try await runner.run(wine, arguments: ["reg", "query", key, "/v", value], environment: environment, currentDirectory: nil)
+                    let query = try await runner.run(wine, arguments: [registryEditor, "query", key, "/v", value], environment: environment, currentDirectory: nil)
                     #expect(query.exitCode == 0)
                     #expect(String(decoding: query.stdout, as: UTF8.self).contains(expected))
                 }
@@ -123,7 +127,7 @@ private func assertIsolatedProfiles(_ fs: ContainedFileSystem) throws {
     }
 }
 
-private struct IsolatedShellFolderRunner: ProcessRunner {
+struct IsolatedShellFolderRunner: ProcessRunner {
     let home: URL
     func isolated(_ environment: [String: String]) -> [String: String] {
         environment.merging(["HOME": home.path, "WINEHOMEDIR": home.path,

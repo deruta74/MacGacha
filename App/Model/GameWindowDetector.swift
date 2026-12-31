@@ -8,10 +8,11 @@ struct GameWindowInfo: Sendable {
     let ownerPID: Int32
     let width: Double
     let height: Double
+    var alpha: Double = 1
 }
 
 protocol GameWindowProviding: Sendable {
-    func hasVisibleWindow(ownerPIDs: Set<Int32>) async -> Bool
+    func visibleWindowOwner(ownerPIDs: Set<Int32>) async -> Int32?
 }
 
 /// Queries public window geometry and ownership only; window titles and image
@@ -23,11 +24,20 @@ struct GameWindowDetector: GameWindowProviding {
         self.windows = windows
     }
 
-    func hasVisibleWindow(ownerPIDs: Set<Int32>) async -> Bool {
-        guard !ownerPIDs.isEmpty else { return false }
-        return await windows().contains {
-            ownerPIDs.contains($0.ownerPID) && $0.width > 0 && $0.height > 0
+    func visibleWindowOwner(ownerPIDs: Set<Int32>) async -> Int32? {
+        guard !ownerPIDs.isEmpty else { return nil }
+        // Wine can put a transparent or one-point helper ahead of the game.
+        // Keep the frontmost owner when two usable windows have equal area.
+        var owner: Int32?
+        var largestArea = 0.0
+        for window in await windows() where ownerPIDs.contains(window.ownerPID) {
+            guard window.alpha.isFinite, window.alpha > 0, window.width > 1, window.height > 1 else { continue }
+            let area = window.width * window.height
+            guard area.isFinite, area > largestArea else { continue }
+            largestArea = area
+            owner = window.ownerPID
         }
+        return owner
     }
 
     private static func onScreenWindows() async -> [GameWindowInfo] {
@@ -40,19 +50,33 @@ struct GameWindowDetector: GameWindowProviding {
                     let bounds = window[kCGWindowBounds as String] as? [String: Any],
                     let width = bounds["Width"] as? NSNumber,
                     let height = bounds["Height"] as? NSNumber else { return nil }
-                return GameWindowInfo(ownerPID: pid.int32Value, width: width.doubleValue, height: height.doubleValue)
+                let alpha = window[kCGWindowAlpha as String] as? NSNumber
+                return GameWindowInfo(ownerPID: pid.int32Value, width: width.doubleValue,
+                    height: height.doubleValue, alpha: alpha?.doubleValue ?? 1)
             }
         }) ?? []
     }
 }
 
 @MainActor protocol LaunchWindowActions: AnyObject {
+    var launcherIsActive: Bool { get }
+    func focusGame(ownerPID: Int32)
     func minimize()
     func restore()
 }
 
 @MainActor final class SystemLaunchWindowActions: LaunchWindowActions {
     private weak var launcherWindow: NSWindow?
+
+    var launcherIsActive: Bool { NSApp.isActive }
+
+    func focusGame(ownerPID: Int32) {
+        guard ownerPID != ProcessInfo.processInfo.processIdentifier,
+            let game = NSRunningApplication(processIdentifier: ownerPID),
+            !game.isTerminated, game.activationPolicy != .prohibited else { return }
+        NSApp.yieldActivation(to: game)
+        _ = game.activate(from: .current, options: [])
+    }
 
     func minimize() {
         launcherWindow = NSApp.windows.first(where: \.isMainWindow)
@@ -84,7 +108,7 @@ struct GameWindowDetector: GameWindowProviding {
         self.sleep = { try await clock.sleep(for: $0) }
     }
 
-    func running(gameID: String, processIDs: @escaping @Sendable () async -> [Int32],
+    func running(gameID: String, transferFocus: Bool = false, processIDs: @escaping @Sendable () async -> [Int32],
         markReady: @escaping @Sendable () async -> Void) {
         if active?.game == gameID { return }
         cancel()
@@ -95,9 +119,14 @@ struct GameWindowDetector: GameWindowProviding {
             do {
                 while !Task.isCancelled {
                     let pids = await processIDs()
-                    let visible = await detector.hasVisibleWindow(ownerPIDs: Set(pids))
+                    let owner = await detector.visibleWindowOwner(ownerPIDs: Set(pids))
                     guard !Task.isCancelled, self?.active?.generation == generation else { return }
-                    if visible {
+                    if let owner {
+                        // A ready event can cancel this observer during markReady.
+                        // Hand off once, before minimizing, only if we still have focus.
+                        if transferFocus, let self, self.actions.launcherIsActive {
+                            self.actions.focusGame(ownerPID: owner)
+                        }
                         await markReady()
                         guard !Task.isCancelled, self?.active?.generation == generation else { return }
                         self?.ready(gameID: gameID)
