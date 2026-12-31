@@ -124,8 +124,11 @@ enum RecordingSummary {
             rows.append(contentsOf: launch.settings.keys.sorted().map { "Settings        \($0) = \(launch.settings[$0]!)" })
         }
         section("Changed launch options", values: (manifest.launchOptionChanges ?? []).map { change in
-            let previous = change.replaced.map { " (was " + $0 + ")" } ?? ""
-            return change.name + " = " + (change.value ?? "(unset)") + previous
+            func display(_ raw: String) -> String {
+                change.name == "arguments" ? LaunchOptionResolution.recordedArguments(raw) : raw
+            }
+            let previous = change.replaced.map { " (was " + display($0) + ")" } ?? ""
+            return change.name + " = " + (change.value.map(display) ?? "(unset)") + previous
         }, rows: &rows)
         section("Skipped launch options", values: (manifest.launchOptionSkips ?? []).map { skip in
             skip.name + ": " + skip.reason.explanation

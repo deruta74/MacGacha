@@ -591,6 +591,43 @@ private func diagnosticRegularFiles(under directory: URL) throws -> [URL] {
     }
 }
 
+@Test func diagnosticsProtectSessionAndUnityArgumentsAndMultipartBodies() async throws {
+    try await BlockingIO.run {
+        let root = try diagnosticTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fs = try ContainedFileSystem(root: root)
+        let log = try SafeRelativePath("logs/zzz-20261023-120000.log")
+        let unity = try SafeRelativePath("prefix/output_log.txt")
+        let data = Data("""
+        101.005:0001:0002:trace:process:spawn ["--password", "ArraySecret!"]
+        argv --pass"word" RoseGarden!
+        102.005:0001:0002:trace:process:spawn --password\u{00A0}OtherSecret!
+        Content-Disposition: form-data; name="password"
+
+        Winter Garden!
+        --request--
+        Unity resumed safely
+        """.utf8)
+        try fs.writeAtomically(data, to: log)
+        try fs.writeAtomically(data, to: unity)
+        let runner = DiagnosticTestRunner { arguments in
+            let stage = try ContainedFileSystem(root: URL(fileURLWithPath: arguments[3]))
+            for path in [log, try SafeRelativePath("game-logs/zzz-output_log.txt")] {
+                let text = String(decoding: try stage.readFile(at: path, maxBytes: 16_384), as: UTF8.self)
+                #expect(text.contains("Unity resumed safely"))
+                for word in ["ArraySecret!", "RoseGarden!", "OtherSecret!", "Winter Garden!"] {
+                    #expect(!text.contains(word))
+                }
+            }
+            try Data("zip".utf8).write(to: URL(fileURLWithPath: arguments[4]))
+            return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+        }
+        try await DiagnosticBundle(logDirectory: root.appendingPathComponent("logs"), runner: runner,
+            sessionLogURLs: [log.resolved(against: root)], gameLogRoot: root, gameLogCandidates: ["zzz": [unity]])
+            .export(to: root.appendingPathComponent("out.zip"), systemInfo: diagnosticFixtureInfo(), runtimes: [:], failureStage: nil)
+    }
+}
+
 @Test func diagnosticBundleRedactsWineOutputAndKeepsNewestPerGame() async throws {
     try await BlockingIO.run {
         let root = try diagnosticTempDirectory()
@@ -792,6 +829,7 @@ func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
     let timeline = try #require(try recording.createOwnedFile(at: SafeRelativePath("timeline.log")))
     let cookie = #"103.000:0010:0012:trace:wininet:InternetSetCookieW (L"https://account.example.test/", L"login_ticket", L"mQfPzHnLvKrWdXsYtCbAeJuG")"#
     try wine.append(Data(("old wine beginning\n" + String(repeating: "line\n", count: 425_000) + "102.000:0010:0012:trace:seh:test wine tail uid=1504875130\n" + cookie + "\n").utf8))
+    try wine.append(Data("[1230/042513.298:INFO:CONSOLE(1)] \"Planted Name\", source: data:text/html,<p>Planted Page</p>\n".utf8))
     try timeline.append(Data("timeline https://example.test/?private=query-secret\n".utf8))
     try recording.writeLaunchAtomically(Data("summary device_id=planted-device\n".utf8), to: SafeRelativePath("summary.txt"))
     let supplied = DiagnosticRecording(game: "zzz", folder: folder, wine: wine.identity, timeline: timeline.identity, digests: [], summarySanitized: true)
@@ -800,7 +838,8 @@ func bundleIncludesOnlyOwnedSanitizedRecordingExcerpts() async throws {
         for (file, value) in [("wine.log", "wine tail"), ("timeline.log", "timeline"), ("summary.txt", "summary")] {
             let text = String(decoding: try fs.readFile(at: SafeRelativePath("recordings/zzz/\(file)"), maxBytes: 2 << 20), as: UTF8.self)
             #expect(text.contains(value))
-            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device", "mQfPzHnLvKrWdXsYtCbAeJuG"] {
+            for secret in ["old wine beginning", "1504875130", "query-secret", "planted-device", "mQfPzHnLvKrWdXsYtCbAeJuG",
+                "Planted Name", "Planted Page"] {
                 #expect(!text.contains(secret))
             }
         }
