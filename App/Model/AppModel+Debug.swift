@@ -166,6 +166,28 @@ extension AppModel {
                 }
             }
         }
+        if let model, let sample = defaults.string(forKey: "MacGachaDebugSurroundPreview"),
+            ["available", "installed"].contains(sample) {
+            // Inert game settings preview. Never open a runtime store or unpack an archive.
+            let id = defaults.string(forKey: "MacGachaDebugGame") ?? "genshin"
+            model.globalLaunchSettings.debugMode = DebugModeSettings(enabled: true, profile: .sound)
+            var settings = model.launchSettings(for: id)
+            settings.backend = .d3dmetal
+            settings.surroundSound = true
+            settings.surroundSystemSpatial = sample == "installed"
+            settings.surroundLowLatency = sample == "installed"
+            model.launchSettingsCache[id] = settings
+            Task {
+                await model.launchOptionState.loadTask?.value
+                model.manifest = try? await BundledRuntimeManifest.load(arguments: [])
+                if sample == "installed", let component = try? InstalledComponent(kind: .surroundAudio,
+                    version: SurroundPreview.component.version.rawValue, installedAt: .distantPast,
+                    source: .download, archiveDigest: SurroundPreview.component.sha256, isLocalDraft: true) {
+                    model.installed = [component]
+                    model.launchOptionState.values[id] = LaunchOptions(surroundPreview: true)
+                }
+            }
+        }
         if defaults.bool(forKey: "MacGachaDebugPlayTime") {
             // Inert sample totals for screenshots: 42 h in all, last session 1 h 20 min a day ago.
             let json = #"{"totalSeconds":151320,"lastSessionSeconds":4800,"lastPlayed":\#(Date.now.timeIntervalSinceReferenceDate - 86_400)}"#

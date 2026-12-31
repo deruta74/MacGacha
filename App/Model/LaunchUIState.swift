@@ -24,7 +24,7 @@ extension LaunchUIState {
 
 /// The footer's existing compatibility notes. Hosts-file evidence is independent.
 enum LaunchPresentationNote: Sendable, Equatable {
-    case starRailSettingsMissing, surroundUnavailable, fpsUnlockUnavailable
+    case starRailSettingsMissing, surroundUnavailable, surroundPreviewUnavailable, fpsUnlockUnavailable
     case frameLimitLeftToGame(limit: Int, refreshHz: Int)
 }
 

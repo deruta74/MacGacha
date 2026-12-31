@@ -21,7 +21,7 @@ public enum SurroundAudio {
         return bundleID == wine1122BundleID ? wine1122ComponentID : componentID
     }
     public static func profiles(for componentID: String) -> Set<String> {
-        if componentID == wine1122ComponentID || componentID == wine1122Revision2ComponentID || componentID == wine1122Revision3ComponentID {
+        if componentID == wine1122ComponentID || componentID == wine1122Revision2ComponentID || componentID == wine1122Revision3ComponentID || componentID == SurroundPreview.id {
             return [wine1122BundleID]
         }
         if componentID == Self.componentID { return bundleIDs.subtracting([wine1122BundleID]) }
@@ -49,6 +49,7 @@ public enum SurroundAudio {
 extension RuntimeComponent {
     /// Revisions are scoped to their Wine ABI. Wine 11.20 revision 3 is unrelated.
     public var supportsSystemSpatial: Bool {
+        if id.rawValue == SurroundPreview.id { return isLocalDraft && sha256 == SurroundPreview.component.sha256 }
         let prefix = "wine-11.22-"
         guard kind == .surroundAudio, version.rawValue.hasPrefix(prefix) else { return false }
         let suffix = version.rawValue.dropFirst(prefix.count)

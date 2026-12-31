@@ -147,9 +147,11 @@ struct GameSettingsSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                MaintenanceTabs(selection: $page, items: pages) { page in
-                    Label { Text(Self.title(of: page)) } icon: { Image(systemName: Self.symbol(of: page)) }
+                ViewThatFits(in: .horizontal) {
+                    pageTabs(compact: false)
+                    pageTabs(compact: true)
                 }
+                .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
                 Form {
@@ -270,9 +272,9 @@ struct GameSettingsSheet: View {
                             }
                         } footer: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("The game mixes 7.1 audio. On headphones and AirPods it plays as Spatial Audio, and a 5.1 or 7.1 output gets the channels directly. Also pick surround output in the game's audio settings.")
+                                Text("Select surround sound in the game too. Supported headphones can play spatial audio. A 5.1 or 7.1 output receives the channels directly.")
                                 if offersSystemSpatial {
-                                    Text("With macOS Spatial Audio, macOS renders the sound and tracks your head, and Control Center shows its usual Spatial Audio choices for the game. On AirPods the sound arrives a little later.")
+                                    Text("Head tracking requires compatible headphones and must be enabled in Control Center. If macOS Spatial Audio fails, the game switches back to regular surround sound.")
                                 }
                             }
                             .font(.caption)
@@ -426,6 +428,12 @@ struct GameSettingsSheet: View {
         .frame(width: 600, height: min(560, maxHeight))
     }
 
+    private func pageTabs(compact: Bool) -> some View {
+        MaintenanceTabs(selection: $page, items: pages, compact: compact) { page in
+            Label { Text(Self.title(of: page)) } icon: { Image(systemName: Self.symbol(of: page)) }
+        }
+    }
+
     private static func symbol(of page: Page) -> String {
         switch page {
         case .graphics: "cube.transparent"
@@ -540,10 +548,10 @@ private struct SurroundLeadControl: View {
         Measurement(value: Double(milliseconds), unit: UnitDuration.milliseconds).formatted(.measurement(width: .abbreviated))
     }
 
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     @Binding var value: Int?
     let range: ClosedRange<Int>
-    let automatic: LocalizedStringKey
+    let automatic: LocalizedStringResource
     let defaultValue: Int
 
     var body: some View {
@@ -551,7 +559,7 @@ private struct SurroundLeadControl: View {
             Text(title)
             Text(automatic)
         }
-        // The switch above already names the row.
+        .accessibilityLabel(Text(verbatim: String(localized: title) + ", " + String(localized: automatic)))
         if value != nil { editor }
     }
 
@@ -561,7 +569,9 @@ private struct SurroundLeadControl: View {
             Slider(value: Binding(get: { Double(current) }, set: { value = Int(($0 / 10).rounded()) * 10 }),
                 in: Double(range.lowerBound)...Double(range.upperBound))
                 .frame(minWidth: 140)
-            TextField(title, value: Binding(get: { current }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(verbatim: Self.formatted(current)))
+            TextField(String(localized: title), value: Binding(get: { current }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
                 format: .number)
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)

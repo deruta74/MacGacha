@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import DownloadEngine
 import LauncherCore
 import RuntimeManager
 import Launch
@@ -68,4 +69,12 @@ private struct ProbeRuntime: LaunchRuntimeProviding {
     func selection(for settings: LaunchSettings) async throws -> LaunchRuntimeSelection {
         LaunchRuntimeSelection(bundle: configuration.bundle, componentIDs: configuration.componentIDs, componentRoots: [:])
     }
+}
+
+/// Exercise the pinned download through the same installer that publishes the preview in the app.
+package func installSurroundFixture(paths: AppPaths, http: any HTTPClient) -> ComponentInstallStream {
+    let fetcher = ChunkFetcher(http: http, retry: RetryPolicy(maxAttempts: 1), sleeper: ContinuousSleeper())
+    return ComponentInstaller(store: RuntimeStore(paths: paths), consent: ConsentStore(url: paths.consent, root: paths.root),
+        fetcher: fetcher, extractor: ArchiveExtractor(runner: SystemProcessRunner()), disk: SystemDiskSpaceProbe())
+        .install(SurroundPreview.component)
 }

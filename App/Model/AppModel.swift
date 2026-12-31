@@ -282,9 +282,14 @@ final class AppModel {
     @ObservationIgnored private var generations: [String: UUID] = [:]
     @ObservationIgnored private var working: [String: RowState] = [:]
     @ObservationIgnored private var errors: [String: String] = [:]
+    private(set) var surroundPreviewInstalled = false
+    private(set) var installingSurroundPreview = false
     @ObservationIgnored var installed: [InstalledComponent] = [] {
         didSet {
-            if oldValue != installed { refreshLaunchOptionRuntimeVariables() }
+            if oldValue != installed {
+                surroundPreviewInstalled = installed.contains { $0.isLocalDraft && SurroundPreview.component.matchesInstallation($0) }
+                refreshLaunchOptionRuntimeVariables()
+            }
         }
     }
     private(set) var installedBundles: [String: InstalledRuntimeBundle] = [:]
@@ -1006,13 +1011,40 @@ final class AppModel {
         rescanGPTK()
     }
 
-    private func beginOperation(_ component: RuntimeComponent, from candidate: GPTKCandidate?, bundle: RuntimeBundle? = nil) {
+    func setSurroundPreview(_ enabled: Bool, for game: String) {
+        guard offersSurroundPreview(for: game), !isBusyForUpdates, canBeginGameOrRuntimeOperation() else { return }
+        if enabled && !surroundPreviewInstalled {
+            let revision = launchOptionState.revisions[game]
+            beginOperation(SurroundPreview.component, from: nil) { [weak self] in
+                guard let self else { return }
+                guard self.surroundPreviewInstalled else { throw LauncherError.io("Surround verification failed") }
+                // Keep the original edition and respect a reset or a change of runtime during the download.
+                await self.launchOptionState.loadTask?.value
+                try Task.checkCancellation()
+                guard self.offersSurroundPreview(for: game), self.launchOptionState.revisions[game] == revision else { return }
+                try self.saveSurroundPreview(true, for: game)
+            }
+        } else {
+            do { try saveSurroundPreview(enabled, for: game) }
+            catch { show(error) }
+        }
+    }
+
+    private func saveSurroundPreview(_ enabled: Bool, for game: String) throws {
+        var options = launchOptions(for: game)
+        guard options.surroundPreview != enabled else { return }
+        options.surroundPreview = enabled
+        try saveLaunchOptions(options, for: game)
+    }
+
+    private func beginOperation(_ component: RuntimeComponent, from candidate: GPTKCandidate?, bundle: RuntimeBundle? = nil,
+        afterInstall: (@MainActor () async throws -> Void)? = nil) {
         let id = bundle?.id.rawValue ?? component.id.rawValue
         guard canBeginGameOrRuntimeOperation(allowingCatalogID: id) else { return }
         let generation = UUID(); generations[id] = generation
         let services = services
         errors[id] = nil; progressTimes[id] = nil
-        working[id] = .working(phase: .staging, fraction: nil); rebuildRows()
+        working[id] = .working(phase: .staging, fraction: nil)
         let manifest = runtimeInstallContexts[id]?.manifest ?? manifest
         tasks[id] = Task { [weak self] in
             let stream: RuntimeInstallStream
@@ -1042,6 +1074,8 @@ final class AppModel {
                 }
                 try Task.checkCancellation()
                 if !completed { throw LauncherError.transport("Operation ended before completion") }
+                guard self?.generations[id] == generation else { return }
+                try await afterInstall?()
             } catch {
                 // Also join when cancellation is observed between two iterator pulls.
                 await stream.cancelAndWait()
@@ -1066,6 +1100,7 @@ final class AppModel {
             }
             self?.finish(id, generation: generation)
         }
+        rebuildRows()
     }
 
     private func updateProgress(_ id: String, downloaded: Int64, network: Int64, staged: Int64, totalStaged: Int64) {
@@ -1109,7 +1144,9 @@ final class AppModel {
         working[id] = .working(phase: .deleting, fraction: nil); rebuildRows()
         defer { working[id] = nil; rebuildRows() }
         do {
-            try await persistRuntimeCatalogSelection()
+            // A preview has no catalog selection to preserve or reconcile.
+            let invalidPreview = bad?.kind == .surroundAudio && bad?.rawName == SurroundPreview.component.version.rawValue
+            if id != SurroundPreview.id && !invalidPreview { try await persistRuntimeCatalogSelection() }
             if let component { try await services.remove(component) }
             else if let bad { try await services.removeInvalid(bad) }
             try await scanAndApply()
@@ -1166,6 +1203,7 @@ final class AppModel {
     }
 
     func rebuildRows() {
+        installingSurroundPreview = tasks[SurroundPreview.id] != nil
         isRuntimeOperationRunning = !tasks.isEmpty || !working.isEmpty
         var result: [RuntimeRow] = []
         let covered = Set((manifest?.bundles ?? []).flatMap(\.components))
@@ -1190,7 +1228,7 @@ final class AppModel {
                 state: working[id] ?? dependencyWorking[id] ?? errors[id].map { .failed(message: $0) } ?? existing.map { .installed(source: $0.source) } ?? .notInstalled,
                 canImportGPTK: component.kind == .d3dmetal, needsConsent: component.consent != nil, downloadSize: component.size, componentKind: component.kind))
         }
-        for component in installed where !covered.contains(where: { $0.rawValue == Self.id(component) }) && !result.contains(where: { $0.id == Self.id(component) }) {
+        for component in installed where Self.id(component) != SurroundPreview.id && !covered.contains(where: { $0.rawValue == Self.id(component) }) && !result.contains(where: { $0.id == Self.id(component) }) {
             let id = Self.id(component)
             result.append(RuntimeRow(id: id, kindName: Self.kindName(component.kind), version: component.version,
                 licenseName: String(localized: "Installed runtime"), state: working[id] ?? .installed(source: component.source), canImportGPTK: false, needsConsent: false, componentKind: component.kind))

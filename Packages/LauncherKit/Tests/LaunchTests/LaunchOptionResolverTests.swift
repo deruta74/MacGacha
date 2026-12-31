@@ -41,6 +41,30 @@ import Testing
         RowCase(.fmaFix, "on", dxmt: ["DXMT_CONFIG": "d3d11.defuseFma=true"]),
     ]
 
+    @Test func trialChoiceIsOptInAndSurvivesOldAndNewSettings() throws {
+        let old = try JSONDecoder().decode(LaunchOptions.self, from: Data("{}".utf8))
+        #expect(old.isDefault && !old.surroundPreview)
+        let new = LaunchOptions(surroundPreview: true)
+        #expect(!new.isDefault)
+        #expect(try JSONDecoder().decode(LaunchOptions.self, from: JSONEncoder().encode(new)) == new)
+    }
+
+    @Test func cannotOverrideSurroundPolicy() throws {
+        let variables = "MACGACHA_SURROUND_LOW_LATENCY=1\nmacgacha_surround_lead_focused_ms=10\nMACGACHA_SURROUND_SAFE_FOCUSED=1"
+        let resolved = try resolve(backend: .d3dmetal, options: LaunchOptions(variables: variables))
+        #expect(resolved.launchOptionChanges.isEmpty)
+        #expect(resolved.launchOptionSkips.map(\.reason) == [.refusedName, .refusedName, .refusedName])
+        #expect(!resolved.environment.keys.contains { $0.hasPrefix("MACGACHA_SURROUND") })
+    }
+
+    @Test func unavailableLaunchRowsAreReported() throws {
+        let options = LaunchOptions(d3dmetal: ["sync": "off", "metalFX": "off", "rayTracing": "automatic"])
+        let resolved = try resolve(backend: .d3dmetal, options: options, capabilities: [])
+        #expect(resolved.launchOptionChanges.isEmpty)
+        #expect(resolved.launchOptionSkips.map(\.name) == ["sync", "metalFX"])
+        #expect(resolved.launchOptionSkips.allSatisfy { $0.reason.explanation.contains("newer D3DMetal") })
+    }
+
     @Test(arguments: rows, [RuntimeBackend.dxmt, .d3dmetal])
     func everyChoiceMatchesBackend(row: RowCase, backend: RuntimeBackend) throws {
         var options = LaunchOptions()

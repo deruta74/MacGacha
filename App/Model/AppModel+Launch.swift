@@ -382,6 +382,9 @@ import RuntimeManager
             switch note {
             case .starRailSettingsMissing: launchNotes[id] = .starRailSettingsMissing
             case .surroundUnavailable: launchNotes[id] = .surroundUnavailable
+            case .surroundPreviewUnavailable:
+                launchNotes[id] = .surroundPreviewUnavailable
+                if surroundPreviewInstalled { scheduleRuntimeRescan() }
             case .fpsUnlockUnavailable: launchNotes[id] = .fpsUnlockUnavailable
             case .hostsFileRedirects(let matches): launchHostsFileRedirects[id] = matches
             // Informational only, so it never replaces a note the player has to act on.

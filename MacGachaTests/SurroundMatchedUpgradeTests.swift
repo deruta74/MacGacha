@@ -3,11 +3,103 @@
 import Foundation
 import Synchronization
 import Testing
+import Launch
 import LauncherCore
 import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test(arguments: [15, 26])
+    func trialIsPerEditionAndNeverActivatesOrChangesTheSetupPlan(major: Int) async throws {
+        let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))
+        let model = f.model
+        let current = try #require(model.runtimeCatalog)
+        let target = try current.selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        model.applyRuntimeCatalog(target)
+        #expect(!model.offersSurroundPreview(for: "genshin"))
+        model.debugMode = .init(enabled: true)
+        await model.launchOptionState.loadTask?.value
+        #expect(model.offersSurroundPreview(for: "genshin") == (major >= 26))
+        #expect(!model.offersSurroundPreview(for: "petit-planet-cn"))
+        let before = model.runtimeSetupRequirements(for: "genshin")?.map(\.item.id)
+        try model.saveLaunchOptions(.init(surroundPreview: true), for: "genshin")
+        try await model.flushLaunchSettings()
+        #expect(!model.offersSurroundSystemSpatial(for: "genshin"))
+        #expect(!model.hasChangedLaunchOptions("genshin"))
+        let preview = SurroundPreview.component
+        let receipt = try InstalledComponent(kind: .surroundAudio, version: preview.version.rawValue, installedAt: .now,
+            source: .download, archiveDigest: preview.sha256, isLocalDraft: true)
+        f.services.state.withLock { $0.components.append(receipt) }
+        try await model.scanAndApply()
+        #expect(model.offersSurroundSystemSpatial(for: "genshin") == (major >= 26))
+        #expect(model.hasChangedLaunchOptions("genshin") == (major >= 26))
+        #expect(!model.offersSurroundSystemSpatial(for: "genshin-cn"))
+        #expect(model.runtimeCatalog?.selections == target.selections)
+        #expect(model.runtimeSetupRequirements(for: "genshin")?.map(\.item.id) == before)
+        model.debugMode = .init(enabled: false)
+        #expect(!model.offersSurroundSystemSpatial(for: "genshin"))
+        #expect(!model.hasChangedLaunchOptions("genshin"))
+        #expect(model.runtimeCatalog?.selections == target.selections)
+        #expect(try LaunchOptionsStore(paths: f.paths).load("genshin").surroundPreview)
+    }
+
+    @Test(arguments: ["success", "failure", "cancel", "unverified", "debugOff", "reset"])
+    func enablingThePreviewDownloadsOnceAndSelectsOnlyAfterVerification(_ result: String) async throws {
+        let f = try await MatchedSurroundFixture.make(), model = f.model
+        let target = try #require(model.runtimeCatalog).selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        model.applyRuntimeCatalog(target)
+        model.setSurroundPreview(true, for: "genshin")
+        #expect(!model.isRuntimeOperationRunning)
+        model.debugMode = .init(enabled: true)
+        await model.launchOptionState.loadTask?.value
+        var events = f.services.installEvents.stream.makeAsyncIterator()
+        model.setSurroundPreview(true, for: "genshin")
+        try #require(model.isRuntimeOperationRunning)
+        #expect(model.installingSurroundPreview)
+        model.setSurroundPreview(true, for: "genshin")
+        #expect(await events.next() == SurroundPreview.id)
+        #expect(f.services.snapshot.installs.count == 1)
+        let request = try #require(f.services.snapshot.installs.first)
+        #expect(request.candidate == nil)
+        #expect(request.component.url?.absoluteString == "https://github.com/deruta74/MacGacha/releases/download/surround-audio-wine-11.22-3/surround-audio-wine-11.22-3.zip")
+        #expect(request.component.sha256?.hex == "dbd99f47021f1857f90872366f24690a24074b09b38bc0a4fb9ee6a3d4a0e9ee")
+        #expect(!model.launchOptions(for: "genshin").surroundPreview)
+        if result == "debugOff" { model.debugMode = .init(enabled: false) }
+        if result == "reset" { model.resetLaunchOptions(for: "genshin") }
+        switch result {
+        case "unverified": f.services.emit(.phase(.completed))
+        case "cancel": model.cancel(SurroundPreview.id)
+        case "failure": f.services.emit(.failed(.io("Preview unavailable")))
+        default:
+            let component = SurroundPreview.component
+            let receipt = try InstalledComponent(kind: component.kind, version: component.version.rawValue, installedAt: .now,
+                source: .download, archiveDigest: component.sha256, isLocalDraft: true)
+            f.services.state.withLock { $0.components.append(receipt) }
+            f.services.emit(.phase(.completed))
+        }
+        try await waitForCatalogModel { !model.isRuntimeOperationRunning }
+        #expect(!model.installingSurroundPreview)
+        #expect(model.surroundPreviewInstalled == ["success", "reset", "debugOff"].contains(result))
+        #expect((model.lastError != nil) == ["failure", "unverified"].contains(result))
+        try await model.flushLaunchSettings()
+        #expect(model.launchOptions(for: "genshin").surroundPreview == (result == "success"))
+        #expect(try LaunchOptionsStore(paths: f.paths).load("genshin").surroundPreview == (result == "success"))
+        #expect(!model.launchOptions(for: "genshin-cn").surroundPreview)
+        if result == "success" {
+            model.setSurroundPreview(false, for: "genshin")
+            #expect(!model.launchOptions(for: "genshin").surroundPreview)
+            model.setSurroundPreview(true, for: "genshin")
+            #expect(model.launchOptions(for: "genshin").surroundPreview)
+            #expect(f.services.snapshot.installs.count == 1)
+            try await model.flushLaunchSettings()
+            await model.remove(SurroundPreview.id)
+            #expect(!model.surroundPreviewInstalled)
+            #expect(f.services.snapshot.calls.contains("remove"))
+        }
+        #expect(f.services.snapshot.components.contains { $0.version == SurroundAudio.version })
+        #expect(model.runtimeCatalog?.selections == target.selections)
+    }
+
     @Test func ordinaryDependenciesExcludeUnpublishedSurround() async throws {
         let manifest = try await BundledRuntimeManifest.load(arguments: [])
         let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)

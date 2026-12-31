@@ -10,20 +10,24 @@ public struct LaunchOptions: Codable, Equatable, Sendable {
 
     public var d3dmetal: [String: String]
     public var dxmt: [String: String]
+    public var surroundPreview: Bool
     public var arguments: String
     public var variables: String
 
-    public init(d3dmetal: [String: String] = [:], dxmt: [String: String] = [:], arguments: String = "", variables: String = "") {
+    public init(d3dmetal: [String: String] = [:], dxmt: [String: String] = [:], arguments: String = "", variables: String = "",
+        surroundPreview: Bool = false) {
+        self.surroundPreview = surroundPreview
         self.d3dmetal = d3dmetal
         self.dxmt = dxmt
         self.arguments = arguments
         self.variables = variables
     }
 
-    private enum CodingKeys: String, CodingKey { case d3dmetal, dxmt, arguments, variables }
+    private enum CodingKeys: String, CodingKey { case d3dmetal, dxmt, arguments, variables, surroundPreview }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        surroundPreview = (try? fields.decode(Bool.self, forKey: .surroundPreview)) ?? false
         d3dmetal = (try? fields.decode(Choices.self, forKey: .d3dmetal).values) ?? [:]
         dxmt = (try? fields.decode(Choices.self, forKey: .dxmt).values) ?? [:]
         arguments = (try? fields.decode(String.self, forKey: .arguments)) ?? ""
@@ -62,7 +66,7 @@ public struct LaunchOptions: Codable, Equatable, Sendable {
     }
 
     public var isDefault: Bool {
-        d3dmetal.values.allSatisfy { $0 == "automatic" } && dxmt.values.allSatisfy { $0 == "automatic" }
+        !surroundPreview && d3dmetal.values.allSatisfy { $0 == "automatic" } && dxmt.values.allSatisfy { $0 == "automatic" }
             && arguments.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && variables.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -196,7 +200,7 @@ public struct LaunchOptions: Codable, Equatable, Sendable {
     ]
     private static let refusedPrefixes = [
         "WINEDLLPATH", "WINE_MSYNC_TEST_", "D3DM_DEVICE_", "DXMT_CAPTURE_", "DXMT_LOG_",
-        "MTL_HUD_", "MTL_CAPTURE_", "MACGACHA_FSR_", "GST_PLUGIN_", "GST_REGISTRY",
+        "MTL_HUD_", "MTL_CAPTURE_", "MACGACHA_FSR_", "MACGACHA_SURROUND_", "GST_PLUGIN_", "GST_REGISTRY",
     ]
 
     private static func rowOwns(_ name: String, backend: RuntimeBackend) -> Bool {

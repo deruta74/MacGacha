@@ -49,7 +49,17 @@ import RuntimeManager
         try saveLaunchSettings(settings, for: gameID)
     }
 
+    func offersSurroundPreview(for gameID: String) -> Bool {
+        debugMode.enabled && offersSurround(for: gameID) && runtimeProfile(for: .d3dmetal) == SurroundAudio.wine1122BundleID
+    }
+
+    func usesSurroundPreview(for gameID: String) -> Bool {
+        offersSurroundPreview(for: gameID) && surroundPreviewInstalled && surroundSound(for: gameID)
+            && launchOptions(for: gameID).surroundPreview
+    }
+
     func offersSurroundSystemSpatial(for gameID: String) -> Bool {
+        if usesSurroundPreview(for: gameID) { return true }
         let backend = launchSettings(for: gameID).backend
         guard offersSurround(for: gameID), runtimeProfile(for: backend) == SurroundAudio.wine1122BundleID,
             let manifest = effectiveRuntimeManifest, let bundle = manifest.defaultBundle(for: backend) else { return false }

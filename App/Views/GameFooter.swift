@@ -347,6 +347,8 @@ struct GameFooter: View {
             String(localized: "Change any option in the game's graphics settings once, then play again to use 120 FPS")
         case .surroundUnavailable:
             String(localized: "Surround sound wasn't available for this launch, so the game used stereo")
+        case .surroundPreviewUnavailable:
+            String(localized: "Surround 3 was unavailable. This launch used your usual surround sound.")
         case .fpsUnlockUnavailable:
             String(localized: "The frame-rate unlock didn't apply this time, so the game ran at its normal frame rate")
         case .frameLimitLeftToGame:
