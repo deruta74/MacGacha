@@ -87,6 +87,19 @@ enum RuntimeSetupItemState {
                 if !required.contains(kind) { required.append(kind) }
             }
         }
+        // DXMT can borrow a library from D3DMetal, which installs only as its own bundle.
+        if let index = required.firstIndex(of: .d3dmetal) {
+            required.remove(at: index)
+            guard let metal = manifest.defaultBundle(for: .d3dmetal),
+                let graphics = manifest.components.first(where: { $0.kind == .d3dmetal && metal.components.contains($0.id) }) else { return nil }
+            if !installed.contains(where: { $0.kind == .d3dmetal && $0.version == graphics.version.rawValue }) {
+                let components = manifest.components.filter { metal.components.contains($0.id) }
+                result.append(RuntimeSetupRequirement(item: .init(id: metal.id.rawValue, name: metal.displayName,
+                    size: RuntimeSetupPlan.total(components.filter { component in
+                        !bundle.components.contains(component.id)
+                    }.map(\.size))), components: components))
+            }
+        }
         // Keep the ABI-specific Wine correction beside its bundle, before optional wrappers.
         let scoped: Set<ComponentKind> = [.crypt32Fix, .surroundAudio, .genshinFps]
         let kinds = required.filter { scoped.contains($0) } + required.filter { !scoped.contains($0) }

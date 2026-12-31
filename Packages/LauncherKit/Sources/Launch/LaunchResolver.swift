@@ -86,6 +86,7 @@ public enum LaunchResolver {
             required.append(.surroundAudio)
         }
         if settings.unlockFPS && GenshinFps.applies(to: recipe.game) { required.append(.genshinFps) }
+        if RosettaCodeRegions.needsD3DMetalLibrary(game: recipe.game, backend: settings.backend) { required.append(.d3dmetal) }
         return required
     }
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
@@ -157,6 +158,10 @@ public enum LaunchResolver {
             environment["WINESERVER"] = helper.wineserver.path
         }
         environment["WINEDLLOVERRIDES"] = ""
+        if requiredComponents.contains(.d3dmetal) {
+            environment[RosettaCodeRegions.variable] = RosettaCodeRegions.libraryPath
+                .resolved(against: try requiredRoot(.d3dmetal, in: componentRoots)).path
+        }
         if requiredComponents.contains(.crypt32Fix) {
             environment["WINEDLLOVERRIDES"] = "crypt32=n,b"
             componentCopies.append(LaunchComponentCopy(root: try requiredRoot(.crypt32Fix, in: componentRoots),

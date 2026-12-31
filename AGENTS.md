@@ -206,6 +206,7 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 - **New third-party components** in `runtime-manifest.json` need a pinned HTTPS URL, size, SHA-256 and license, with redistribution checked. Call them out in the PR description.
 
 - **Petit Planet D3DMetal display routing:** `LaunchResolver` sets `MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING=1` only for Petit Planet editions using D3DMetal. The updated sidecar forwards `GetContainingOutput` and `SetFullscreenState` to the original framework for those processes; older installed runtimes ignore the variable. DXMT and other games keep their existing launch environment.
+- **Petit Planet on DXMT:** Wine registers Windows code with Rosetta through D3DMetal's `libd3dshared.dylib`, and only D3DMetal's start script sets its path. Without it, indexed `gs:` reads return macOS thread data and Unity's allocator crashes at startup. `RosettaCodeRegions` makes the selected D3DMetal version a required component for Petit Planet on DXMT, with the usual Apple consent, setup and session pin, and `LaunchResolver` sets `CX_APPLEGPTK_LIBD3DSHARED_PATH` to that installed library. Setup installs the D3DMetal bundle, because the component has no separate row. Other games on DXMT start without it and don't require it.
 
 ### Dock icon preservation (runtime preparation)
 
