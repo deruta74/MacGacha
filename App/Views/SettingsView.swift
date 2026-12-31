@@ -95,6 +95,7 @@ private struct GeneralSettings: View {
     @State private var language = InterfaceLanguageSettings()
     @AppStorage("animatedBackgrounds") private var animatedBackgrounds = true
     @AppStorage("animatedBackgroundsChosen") private var animatedChosen = false
+    @AppStorage(NewYearTheme.key) private var newYearTheme = NewYearTheme.automatic
 
     var body: some View {
         SettingsPane {
@@ -145,6 +146,11 @@ private struct GeneralSettings: View {
                 SettingsFooter("Games need a lot of space. Pick a drive with at least 100 GB free.")
             }
             Section {
+                Picker("New Year theme", selection: $newYearTheme) {
+                    Text("Automatic (Dec–Jan)").tag(NewYearTheme.automatic)
+                    Text("On").tag(NewYearTheme.on)
+                    Text("Off").tag(NewYearTheme.off)
+                }
                 Toggle("Animated backgrounds", isOn: Binding(
                     get: { animatedBackgrounds },
                     set: { animatedBackgrounds = $0; animatedChosen = true }

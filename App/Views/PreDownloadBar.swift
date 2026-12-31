@@ -5,6 +5,7 @@ import SwiftUI
 /// The next version's pre-download, a smaller capsule above the primary action.
 /// It never replaces Play: the installed version stays playable throughout.
 struct PreDownloadBar: View {
+    @Environment(\.newYear) private var newYear
     @Environment(AppModel.self) private var model
     let game: LauncherGame
     /// A running or starting game holds the session, so a new transfer can't start.
@@ -81,7 +82,7 @@ struct PreDownloadBar: View {
                     ProgressView().progressViewStyle(.linear)
                 }
             }
-            .tint(game.tint)
+            .tint(newYear ? NewYearTheme.progress : game.tint)
             .frame(width: 260)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(amount.map { StatusText.joined(label, $0) } ?? label)
@@ -132,6 +133,7 @@ struct PreDownloadButton: View {
             }
             .launcherGlassButton()
             .buttonBorderShape(.circle)
+            .snowCap(round: true)
             .foregroundStyle(.white)
             .disabled(model.isGameOperationRunning || gameIsLive || !model.canOperateGameDuringPlay(game.id, isDownload: true) || model.gameRecord(game.id)?.pending != nil)
             .help(label)

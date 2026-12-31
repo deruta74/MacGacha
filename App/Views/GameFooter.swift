@@ -121,6 +121,7 @@ struct GameFooter: View {
                     PrimaryActionButton(game: game, action: action, state: state, panel: $panel,
                         gameSheet: $gameSheet, confirmingParts: $confirmingParts, confirmingUninstall: $confirmingUninstall,
                         progressHovered: $progressHovered)
+                        .snowCap()
                 }
                 // Every action fits this height, so switching states never moves the footer.
                 .frame(height: 52)
@@ -170,6 +171,7 @@ struct GameFooter: View {
         }
         .launcherGlassButton()
         .buttonBorderShape(.circle)
+        .snowCap(round: true)
         .foregroundStyle(.white)
         .help(backgroundToggleLabel)
         .accessibilityLabel(backgroundToggleLabel)
@@ -461,6 +463,7 @@ struct GameFooter: View {
 
 /// The footer's big button. `PrimaryAction` decides what it is; this decides how it looks.
 struct PrimaryActionButton: View {
+    @Environment(\.newYear) private var newYear
     @Environment(AppModel.self) private var model
     let game: LauncherGame
     let action: PrimaryAction
@@ -563,11 +566,11 @@ struct PrimaryActionButton: View {
             // Game tints are light, so the label takes the game's dark tone for contrast.
             Text(title)
                 .frame(minWidth: 180, minHeight: labelHeight)
-                .foregroundStyle(game.deepTint)
+                .foregroundStyle(newYear ? Color(red: 0.03, green: 0.17, blue: 0.32) : game.deepTint)
         }
         .launcherGlassButton(prominent: true)
         .buttonBorderShape(.capsule)
-        .tint(game.tint)
+        .tint(newYear ? Color(red: 0.68, green: 0.88, blue: 1) : game.tint)
         .font(.title3)
         .keyboardShortcut(.defaultAction)
         .disabled(blocked && !alwaysEnabled)
@@ -655,7 +658,7 @@ struct PrimaryActionButton: View {
                         ProgressView().progressViewStyle(.linear)
                     }
                 }
-                .tint(game.tint)
+                .tint(newYear ? NewYearTheme.progress : game.tint)
                 .frame(minWidth: canPause ? 300 : Self.buttonlessWidth, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityElement(children: .ignore)
@@ -703,7 +706,7 @@ struct PrimaryActionButton: View {
                     ProgressView().progressViewStyle(.linear)
                 }
             }
-            .tint(game.tint)
+            .tint(newYear ? NewYearTheme.progress : game.tint)
             .frame(minWidth: 300, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityElement(children: .ignore)
@@ -733,7 +736,7 @@ struct PrimaryActionButton: View {
                 .font(.callout.weight(.medium))
             ProgressView().progressViewStyle(.linear)
         }
-        .tint(game.tint)
+        .tint(newYear ? NewYearTheme.progress : game.tint)
         .frame(width: Self.buttonlessWidth, alignment: .leading)
         .padding(.horizontal, 18)
         .frame(height: 52)
@@ -894,6 +897,7 @@ struct GameMenu: View {
         .menuIndicator(.hidden)
         .launcherGlassButton()
         .buttonBorderShape(.circle)
+        .snowCap(round: true)
         .foregroundStyle(.white)
         .help("More for \(game.name)")
         .accessibilityLabel("More for \(game.name)")
