@@ -127,7 +127,7 @@ private func assertIsolatedProfiles(_ fs: ContainedFileSystem) throws {
     }
 }
 
-private struct IsolatedShellFolderRunner: ProcessRunner {
+struct IsolatedShellFolderRunner: ProcessRunner {
     let home: URL
     func isolated(_ environment: [String: String]) -> [String: String] {
         environment.merging(["HOME": home.path, "WINEHOMEDIR": home.path,

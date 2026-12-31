@@ -4,7 +4,7 @@ import Foundation
 import Testing
 import LauncherCore
 import RuntimeManager
-import Launch
+@testable import Launch
 
 private let installRoot = URL(fileURLWithPath: "/Users/x/Games/MacGacha/Honkai: Star Rail", isDirectory: true)
 private let prefix = URL(fileURLWithPath: "/Prefixes/game-bundle", isDirectory: true)
@@ -18,6 +18,25 @@ private func resolve(_ game: String, settings: LaunchSettings? = nil, components
     try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: game)), settings: settings ?? .defaults(for: game),
         installRoot: installRoot, prefix: prefix, wineBinary: wine, proxyPort: 12345,
         componentRoots: components, baseEnvironment: base)
+}
+
+@Test(arguments: ["petit-planet", "petit-planet-cn", "zzz", "genshin"], [false, true])
+func browserOverrideIsScopedToPetitPlanetWithCompatibilityPatches(game: String, patches: Bool) throws {
+    var settings = LaunchSettings.defaults(for: game)
+    settings.compatibilityPatches = patches
+    let launch = try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: game)), settings: settings,
+        installRoot: installRoot, prefix: prefix, wineBinary: wine, proxyPort: 12345, componentRoots: roots,
+        baseEnvironment: [:], runtimeBundleID: "d3dmetal-wine11.22mg1.0-gptk4.0b3")
+    #expect(try resolve(game, settings: settings).preparation.petitPlanetBrowser != .preferNative)
+    let eligible = patches && game.hasPrefix("petit-planet")
+    #expect(launch.preparation.petitPlanetBrowser == (eligible ? .preferNative : game.hasPrefix("petit-planet") ? .restore : .unchanged))
+    #expect(launch.filesToHide(after: .init()) == launch.hidden)
+    let applied = launch.filesToHide(after: .init(nativeBrowserVulkan: true))
+    if eligible {
+        #expect(applied.map(\.description) == ["PetitPlanet_Data/Plugins/x86/vulkan-1.dll"])
+    } else {
+        #expect(applied == launch.hidden)
+    }
 }
 
 @Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])

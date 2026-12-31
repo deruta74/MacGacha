@@ -44,6 +44,12 @@ public struct ResolvedLaunch: Equatable, Sendable {
     public let copyIfPresent: [(source: SafeRelativePath, toSystem32: String)]
     public let blockedHosts: [String]
     public let preparation: PreparationRequest
+
+    func filesToHide(after outcome: PreparationOutcome) -> [SafeRelativePath] {
+        guard preparation.petitPlanetBrowser == .preferNative, outcome.nativeBrowserVulkan else { return hidden }
+        return hidden.filter { $0 != PetitPlanetBrowser.loader }
+    }
+
     public let requiredComponents: [ComponentKind]
     public let componentCopies: [LaunchComponentCopy]
     public let displayFallback: Bool
@@ -223,6 +229,8 @@ public enum LaunchResolver {
                 starRailRegion: starRail ? (definition?.region ?? .global) : .global,
                 windowsVersion: definition.flatMap { [.genshin, .zzz, .honkaiImpact, .petitPlanet].contains($0.family) ? .win11 : nil },
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },
+                petitPlanetBrowser: definition?.family == .petitPlanet
+                    ? PetitPlanetBrowser.policy(patches: settings.compatibilityPatches, profile: runtimeBundleID) : .unchanged,
                 wpfSoftwareRendering: definition?.family == .genshin,
                 gameData: definition.map {
                     GameDataTransferRequest(gameID: profile.prefixNamespace(for: $0.id), product: $0.unityLogProductName, installRoot: installRoot,
