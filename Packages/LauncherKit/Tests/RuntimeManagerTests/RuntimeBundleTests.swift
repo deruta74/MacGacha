@@ -167,6 +167,37 @@ func bundleComponent(_ c: RuntimeComponent, bytes: Data) throws -> RuntimeCompon
         license: c.license, consent: c.consent, rootPath: c.rootPath, wineBinary: c.wineBinary, overlay: c.overlay)
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: ["wineboot", #"C:\windows\system32\winecfg.exe"#])
+func timedOutPrefixSetupJoinsBeforeRetry(command: String) async throws {
+    let fixture = try BundleFixture()
+    let runtime = try await fixture.manager.install(fixture.bundle)
+    let paths = AppPaths(root: fixture.temp.url)
+    let entered = TestEvent(), never = TestEvent(), joined = Mutex(false)
+    let expectedTimeout: Duration = command == "wineboot" ? .seconds(180) : .seconds(60)
+    let runner = FakeProcessRunner { call in
+        if call.arguments.first == command {
+            defer { joined.withLock { $0 = true } }
+            entered.signal()
+            try await never.wait()
+        }
+        return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+    let prefixes = PrefixManager(paths: paths, runner: runner, inspector: IdlePrefixInspector(), timeoutWait: { duration in
+        guard duration == expectedTimeout else { return try await never.wait() }
+        try await entered.wait()
+    })
+    await #expect(throws: LauncherError.io("Process timed out")) {
+        try await prefixes.createPrefix(game: "genshin", bundle: runtime)
+    }
+    #expect(joined.withLock { $0 })
+    let root = try prefixes.prefixURL(game: "genshin", bundle: runtime.id)
+    let marker = try SafeRelativePath(".macgacha-prefix.json")
+    #expect(try ContainedFileSystem(root: root).itemType(at: marker) == nil)
+    let retry = PrefixManager(paths: paths, runner: FakeProcessRunner(), inspector: IdlePrefixInspector())
+    _ = try await retry.createPrefix(game: "genshin", bundle: runtime)
+    #expect(try ContainedFileSystem(root: root).itemType(at: marker) == .regularFile)
+}
+
 @Test(.timeLimit(.minutes(1))) func bundlePrefixUsesBundleIdentityWin10AndUpgradesInPlace() async throws {
     let fixture = try BundleFixture()
     let runtime = try await fixture.manager.install(fixture.bundle)
@@ -175,7 +206,7 @@ func bundleComponent(_ c: RuntimeComponent, bytes: Data) throws -> RuntimeCompon
     let url = try await prefixes.createPrefix(game: "genshin", bundle: runtime)
     #expect(url == (try prefixes.prefixURL(game: "genshin", bundle: runtime.id)))
     #expect(url.lastPathComponent == "genshin-dxmt-test")
-    #expect(runner.invocations.map(\.arguments) == [["wineboot", "--init"], ["winecfg", "-v", "win10"]])
+    #expect(runner.invocations.map(\.arguments) == [["wineboot", "--init"], [#"C:\windows\system32\winecfg.exe"#, "-v", "win10"]])
     #expect(runner.invocations.allSatisfy { $0.environment["WINEDLLOVERRIDES"] == "winemenubuilder.exe=d;mscoree=d;mshtml=d" })
     try Data("save".utf8).write(to: url.appendingPathComponent("save"))
     _ = try await prefixes.createPrefix(game: "genshin", bundle: runtime)
@@ -183,7 +214,7 @@ func bundleComponent(_ c: RuntimeComponent, bytes: Data) throws -> RuntimeCompon
     for try await _ in fixture.installer.install(fixture.manifest.components[1]) { }
     let changed = try await fixture.manager.install(fixture.bundle)
     _ = try await prefixes.createPrefix(game: "genshin", bundle: changed)
-    #expect(runner.invocations.map(\.arguments).suffix(2) == [["wineboot", "-u"], ["winecfg", "-v", "win10"]])
+    #expect(runner.invocations.map(\.arguments).suffix(2) == [["wineboot", "-u"], [#"C:\windows\system32\winecfg.exe"#, "-v", "win10"]])
     #expect(try Data(contentsOf: url.appendingPathComponent("save")) == Data("save".utf8))
     let marker = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url.appendingPathComponent(".macgacha-prefix.json"))) as? [String: Any])
     #expect(marker["bundleID"] as? String == runtime.id.rawValue)

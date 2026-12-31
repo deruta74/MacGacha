@@ -7,6 +7,8 @@ import LauncherCore
 import TestSupport
 @testable import RuntimeManager
 
+private let registryEditor = #"C:\windows\system32\reg.exe"#
+
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_LIVE_WINE"]?.isEmpty == false))
 struct PrefixShellFoldersLiveTests {
     @Test(.timeLimit(.minutes(5))) func isolatedFoldersSurviveWinebootUpdate() async throws {
@@ -59,7 +61,7 @@ struct PrefixShellFoldersLiveTests {
                     ("HKCU\\Software\\Wine\\DllOverrides", "winemenubuilder.exe", "REG_SZ"),
                     ("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Desktop", "%USERPROFILE%\\Desktop")
                 ] {
-                    let query = try await runner.run(wine, arguments: ["reg", "query", key, "/v", value], environment: environment, currentDirectory: nil)
+                    let query = try await runner.run(wine, arguments: [registryEditor, "query", key, "/v", value], environment: environment, currentDirectory: nil)
                     #expect(query.exitCode == 0)
                     #expect(String(decoding: query.stdout, as: UTF8.self).contains(expected))
                 }

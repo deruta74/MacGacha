@@ -8,6 +8,10 @@ import LauncherCore
 /// Shares PrefixManager's lock so initialization and preparation cannot overlap.
 public struct LaunchPreparation: Sendable {
     public static let provisioningRevision = 4
+    // A bare command, even "reg.exe", makes Wine launch start.exe /exec
+    // and wait for a second process. Run the prefix tool directly so a
+    // stalled wait cannot hold the preparation lock after reg.exe exits.
+    static let registryEditor = #"C:\windows\system32\reg.exe"#
     private let paths: AppPaths
     private let runner: any ProcessRunner
     private let inspector: any ProcessInspector
@@ -85,21 +89,21 @@ public struct LaunchPreparation: Sendable {
             binary: binary, environment: environment)
         let needsProvisioning = (marker.provisioningRevision ?? 0) < Self.provisioningRevision
         if needsProvisioning {
-            try await run(binary, ["reg", "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
+            try await run(binary, [Self.registryEditor, "add", Self.internetSettings, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"], environment)
             for value in ["ProxyServer", "ProxyOverride"] {
-                try await run(binary, ["reg", "delete", Self.internetSettings, "/v", value, "/f"], environment, allowMissingValue: true)
+                try await run(binary, [Self.registryEditor, "delete", Self.internetSettings, "/v", value, "/f"], environment, allowMissingValue: true)
             }
-            try await run(binary, ["reg", "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "winemenubuilder.exe", "/t", "REG_SZ", "/d", "", "/f"], environment)
+            try await run(binary, [Self.registryEditor, "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "winemenubuilder.exe", "/t", "REG_SZ", "/d", "", "/f"], environment)
             for (value, folder) in PrefixShellFolders.registryValues {
-                try await run(binary, ["reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                try await run(binary, [Self.registryEditor, "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
                     "/v", value, "/t", "REG_EXPAND_SZ", "/d", "%USERPROFILE%\\" + folder, "/f"], environment)
             }
         }
-        try await run(binary, ["reg", "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", request.retina ? "y" : "n", "/f"], environment)
+        try await run(binary, [Self.registryEditor, "add", "HKCU\\Software\\Wine\\Mac Driver", "/v", "RetinaMode", "/t", "REG_SZ", "/d", request.retina ? "y" : "n", "/f"], environment)
         // Apply per launch even to an already prepared prefix. The persistence
         // barrier below must succeed before launch or revision publication.
         if let version = request.windowsVersion {
-            try await run(binary, ["reg", "add", "HKCU\\Software\\Wine", "/v", "Version", "/t", "REG_SZ", "/d", version.rawValue, "/f"], environment)
+            try await run(binary, [Self.registryEditor, "add", "HKCU\\Software\\Wine", "/v", "Version", "/t", "REG_SZ", "/d", version.rawValue, "/f"], environment)
         }
         if let shim = request.steamShim {
             let source = try ContainedFileSystem(root: shim)
@@ -122,14 +126,14 @@ public struct LaunchPreparation: Sendable {
         if request.nvidiaKeys {
             // MIT: yaagl setNVExtension (Copyright (c) 2023 3Shain).
             for key in ["HKLM\\SOFTWARE\\NVIDIA Corporation\\Global", "HKLM\\SYSTEM\\ControlSet001\\Services\\nvlddmkm"] {
-                try await run(binary, ["reg", "add", key, "/v", "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}", "/t", "REG_BINARY", "/d", "1", "/f"], environment)
+                try await run(binary, [Self.registryEditor, "add", key, "/v", "{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}", "/t", "REG_BINARY", "/d", "1", "/f"], environment)
             }
-            try await run(binary, ["reg", "add", "HKLM\\SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", "/v", "FullPath", "/t", "REG_SZ", "/d", "C:\\Windows\\System32", "/f"], environment)
+            try await run(binary, [Self.registryEditor, "add", "HKLM\\SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore", "/v", "FullPath", "/t", "REG_SZ", "/d", "C:\\Windows\\System32", "/f"], environment)
         }
         if request.crypt32Native {
             // The pinned yaagl wrapper removes WINEDLLOVERRIDES. Persist the
             // same policy in this game/bundle's prefix, not in the runtime.
-            try await run(binary, ["reg", "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "crypt32", "/t", "REG_SZ", "/d", "native,builtin", "/f"], environment)
+            try await run(binary, [Self.registryEditor, "add", "HKCU\\Software\\Wine\\DllOverrides", "/v", "crypt32", "/t", "REG_SZ", "/d", "native,builtin", "/f"], environment)
         }
         let frameRate = try await applyStarRailFrameRate(request, binary: binary, environment: environment)
         try await resetWebViewRender(request, binary: binary, environment: environment)
@@ -228,7 +232,7 @@ public struct LaunchPreparation: Sendable {
         let path = try SafeRelativePath("drive_c/windows/temp/\(filename)")
         do {
             try prefixFS.writeAtomically(bytes, to: path)
-            let result = try await runner.run(binary, arguments: ["reg", "import", "C:\\windows\\temp\\\(filename)"],
+            let result = try await runner.run(binary, arguments: [Self.registryEditor, "import", "C:\\windows\\temp\\\(filename)"],
                 environment: environment, currentDirectory: nil, timeout: .seconds(30), timeoutWait: timeoutWait)
             try Task.checkCancellation()
             guard result.exitCode == 0 else { throw LauncherError.io("Game data import failed") }
@@ -281,7 +285,7 @@ public struct LaunchPreparation: Sendable {
         guard let mode = request.starRailFrameRate else { return nil }
         let key = StarRailFrameRate.registryKey(for: request.starRailRegion)
         do {
-            let query = try await runner.run(binary, arguments: ["reg", "query", key], environment: environment,
+            let query = try await runner.run(binary, arguments: [Self.registryEditor, "query", key], environment: environment,
                 currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
             try Task.checkCancellation()
             let diagnostic = String(decoding: query.stdout + query.stderr, as: UTF8.self).lowercased()
@@ -300,7 +304,7 @@ public struct LaunchPreparation: Sendable {
                 let fps = mode == .unlock120 ? 120 : 60
                 if oldFPS == Double(fps) || (mode == .restore && oldFPS != 120) { continue }
                 guard let rewritten = StarRailFrameRate.rewrite(payload, fps: fps) else { unreadable = true; continue }
-                let result = try await runner.run(binary, arguments: ["reg", "add", key, "/v", value.name,
+                let result = try await runner.run(binary, arguments: [Self.registryEditor, "add", key, "/v", value.name,
                     "/t", "REG_BINARY", "/d", StarRailFrameRate.encodeHex(rewritten), "/f"], environment: environment,
                     currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
                 try Task.checkCancellation()
@@ -318,12 +322,12 @@ public struct LaunchPreparation: Sendable {
         guard let region = request.webViewRenderReset else { return }
         let key = WebViewRenderReset.registryKey(for: region)
         do {
-            let query = try await runner.run(binary, arguments: ["reg", "query", key], environment: environment,
+            let query = try await runner.run(binary, arguments: [Self.registryEditor, "query", key], environment: environment,
                 currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
             try Task.checkCancellation()
             guard query.exitCode == 0, query.stdout.count <= WebViewRenderReset.maximumQueryBytes else { return }
             for name in WebViewRenderReset.valueNames(in: String(decoding: query.stdout, as: UTF8.self)) {
-                _ = try await runner.run(binary, arguments: ["reg", "delete", key, "/v", name, "/f"], environment: environment,
+                _ = try await runner.run(binary, arguments: [Self.registryEditor, "delete", key, "/v", name, "/f"], environment: environment,
                     currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
                 try Task.checkCancellation()
             }
@@ -337,7 +341,7 @@ public struct LaunchPreparation: Sendable {
         guard request.wpfSoftwareRendering else { return true }
         let key = "HKCU\\Software\\Microsoft\\Avalon.Graphics", name = "DisableHWAcceleration"
         do {
-            let query = try await runner.run(binary, arguments: ["reg", "query", key, "/v", name], environment: environment,
+            let query = try await runner.run(binary, arguments: [Self.registryEditor, "query", key, "/v", name], environment: environment,
                 currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
             try Task.checkCancellation()
             if query.exitCode == 0 {
@@ -359,7 +363,7 @@ public struct LaunchPreparation: Sendable {
                 guard query.exitCode == 1, diagnostic.contains("unable to find the specified registry key") ||
                     diagnostic.contains("unable to find the specified registry value") else { return false }
             }
-            let result = try await runner.run(binary, arguments: ["reg", "add", key, "/v", name, "/t", "REG_DWORD", "/d", "1", "/f"],
+            let result = try await runner.run(binary, arguments: [Self.registryEditor, "add", key, "/v", name, "/t", "REG_DWORD", "/d", "1", "/f"],
                 environment: environment, currentDirectory: nil, timeout: .seconds(10), timeoutWait: timeoutWait)
             try Task.checkCancellation()
             return result.exitCode == 0
@@ -370,7 +374,8 @@ public struct LaunchPreparation: Sendable {
     }
 
     private func run(_ binary: URL, _ arguments: [String], _ environment: [String: String], allowMissingValue: Bool = false) async throws {
-        let result = try await runner.run(binary, arguments: arguments, environment: environment, currentDirectory: nil)
+        let result = try await runner.run(binary, arguments: arguments, environment: environment,
+            currentDirectory: nil, timeout: registryWaitTimeout, timeoutWait: timeoutWait)
         guard !Task.isCancelled else { throw LauncherError.cancelled }
         if result.exitCode == 0 { return }
         // Wine reg.exe reports an absent value as exit 1. Force the C locale so
