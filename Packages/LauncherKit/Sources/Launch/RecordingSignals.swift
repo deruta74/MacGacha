@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
+import Foundation
+
+/// Copy only the time and known diagnostic categories. CEF messages can
+/// include full sign-in URLs, script text and game account information.
+struct BrowserSignals {
+    private var started: String?
+    private var firstExit: (time: String, code: Int32?)?
+    private typealias CommandFailure = (monthDay: String, time: String)
+    private var lastCommandFailure: CommandFailure?
+    private var exits = 0
+    private var vulkan: String?
+    private var egl: String?
+    private var disabled: String?
+
+    mutating func consume(_ line: String) {
+        guard line.utf8.count <= 4096, line.contains(")] "),
+            let header = line.firstMatch(of: /\[([0-9]{4})\/([0-9]{2})([0-9]{2})([0-9]{2}\.[0-9]{3}):(?:ERROR|INFO|WARNING):([A-Za-z_.]+)\([0-9]+\)\]\x20/) else { return }
+        let time = "\(header.2):\(header.3):\(header.4)"
+        let message = line[header.range.upperBound...]
+        switch header.5 {
+        case "API.cpp" where message.hasPrefix("zfb_init: Started browser"):
+            if started == nil { started = time }
+        case "gpu_process_host.cc" where message.hasPrefix("GPU process exited unexpectedly"):
+            if firstExit == nil {
+                let code = message.wholeMatch(of: /GPU process exited unexpectedly: exit_code=(-?[0-9]{1,10})\r?/)
+                    .flatMap { Int32($0.1) }
+                firstExit = (time, code)
+            }
+            exits += 1
+        case "command_buffer_proxy_impl.cc" where message.hasPrefix("ContextResult::kTransientFailure: Failed to send GpuControl.CreateCommandBuffer."):
+            lastCommandFailure = Self.latest(lastCommandFailure, (String(header.1), time))
+        case "angle_platform_impl.cc", "gl_surface_egl.cc":
+            if vulkan == nil, let match = message.firstMatch(of: /Internal Vulkan error \((-?[0-9]{1,10})\)/) {
+                vulkan = "\(time) Vulkan error \(match.1)"
+            }
+            if egl == nil, message.contains("EGL_NOT_INITIALIZED") { egl = time }
+        case "gpu_init.cc" where message.contains("GL is disabled"):
+            if disabled == nil { disabled = time }
+        default: break
+        }
+    }
+
+    private static func latest(_ lhs: CommandFailure?, _ rhs: CommandFailure?) -> CommandFailure? {
+        guard let lhs, let rhs else { return lhs ?? rhs }
+        // CEF includes MMDD but no year. Within one session January follows December.
+        if lhs.monthDay.hasPrefix("12"), rhs.monthDay.hasPrefix("01") { return rhs }
+        if rhs.monthDay.hasPrefix("12"), lhs.monthDay.hasPrefix("01") { return lhs }
+        return (lhs.monthDay, lhs.time) < (rhs.monthDay, rhs.time) ? rhs : lhs
+    }
+
+    /// Chromium often mirrors the same events to both Unity and stderr.
+    /// Use the more complete exit count, never sum duplicate transcripts.
+    func observations(supplementedBy wine: Self) -> [String] {
+        let started = started ?? wine.started
+        let firstExit = wine.exits > exits ? wine.firstExit : firstExit
+        let count = max(exits, wine.exits)
+        let exit = firstExit.map { sample in
+            let code = sample.code.map { value in
+                // Wine maps both failed assertions and SIGABRT to 0x80000101.
+                // Decode the number without inferring which component failed.
+                let name = switch UInt32(bitPattern: value) {
+                case 0x80000101: ", 0x80000101 EXCEPTION_WINE_ASSERTION"
+                case 0xc0000005: ", 0xc0000005 STATUS_ACCESS_VIOLATION"
+                default: ""
+                }
+                return " (exit code \(value)\(name))"
+            } ?? ""
+            return "\(sample.time) first unexpected exit\(code), GPU process exits: \(count)"
+        }
+        return [started.map { "\($0) browser started" }, exit,
+            Self.latest(lastCommandFailure, wine.lastCommandFailure).map { "\($0.time) last GPU command buffer failure" },
+            vulkan ?? wine.vulkan, (egl ?? wine.egl).map { "\($0) EGL_NOT_INITIALIZED" },
+            (disabled ?? wine.disabled).map { "\($0) GL disabled" }].compactMap { $0 }
+    }
+}

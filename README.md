@@ -63,6 +63,7 @@ Later versions arrive through **Check for Updates…** in the MacGacha menu, so 
 - **One-click Play.** MacGacha sets up Wine with DXMT or D3DMetal for each game, starts it and puts everything back when it closes. macOS Game Mode is on by default for full-screen play. Runtimes update in the background and roll back in one click.
 - **Downloads on your terms.** Pause and resume, a speed limit, **Install After Current** to line up several games, **Install Later**, an update queue with quiet night downloads, and optional downloads while you play.
 - **Per-game settings.** Frame limit, display, Metal HUD, surround sound with Spatial Audio, Star Rail at 120 FPS and an opt-in Genshin Impact frame-rate unlock.
+- **Debug mode.** Record a launch, mark a problem as it happens and export a redacted copy for review. You can also try launch options and Surround 3 per game.
 - **Library tools.** Move games between drives, play from an external drive, free up space, create shortcuts, track play time, export wish history (opt-in) and install Miliastra Sandbox.
 - **HoYoPlay's look.** Animated backgrounds, Version Highlights and events, in 14 interface languages.
 - **Recovery built in.** Crash-safe downloads, restored game files after a crash, and Launch Details when a game fails to start.

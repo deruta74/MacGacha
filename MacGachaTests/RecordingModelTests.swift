@@ -32,6 +32,13 @@ import Testing
         let menu = try #require(delegate.applicationDockMenu(NSApplication.shared))
         let item = try #require(menu.items.first { $0.title == model.captureFreezeTitle })
         #expect(item.representedObject as? String == game)
+        let marker = try #require(menu.items.first { $0.title == model.recordingMarkerTitle })
+        let target = try #require(marker.representedObject as? RecordingMarkerTarget)
+        #expect(target.game == game)
+        #expect(await model.markRecording(target))
+        #expect(await !model.markRecording(.init(game: game, name: "previous")))
+        #expect(await services.markers == 1)
+        #expect(await services.captures == 0)
         model.startFreezeCapture(game)
         model.startFreezeCapture(game)
         #expect(model.freezeCaptureState(for: game) == .capturing)
@@ -51,6 +58,8 @@ import Testing
 
         await services.stopRecording()
         await model.handleLaunch(.recordingChanged, id: game)
+        #expect(await !model.markRecording(target))
+        #expect(model.recordingMarkerTarget(game) == nil)
         #expect(model.activeRecording(for: game) == nil)
         #expect(!model.recordingReduced(for: game))
         #expect(!model.canCaptureFreeze(game))
@@ -284,6 +293,12 @@ private actor RecordingLaunchServices: LaunchServices {
     let root: URL
     let sampledProcesses: Int
     private(set) var captures = 0
+    private(set) var markers = 0
+    func markRecording(game: String, name: String) -> Bool {
+        guard name == recordingActivity(game: game)?.name else { return false }
+        markers += 1
+        return true
+    }
     private var recording = true
     private var update: LaunchRecordingUpdate?
     private var continuation: AsyncStream<LaunchRecordingUpdate>.Continuation?

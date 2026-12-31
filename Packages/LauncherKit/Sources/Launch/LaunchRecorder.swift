@@ -428,9 +428,14 @@ package final class LaunchRecorder: Sendable {
         }
     }
 
-    private func enqueue(_ data: Data, source: Packet.Source) {
+    func mark() -> Bool {
+        enqueue(Data("user marker\n".utf8), source: .timeline(now()), requireActive: true)
+    }
+
+    @discardableResult
+    private func enqueue(_ data: Data, source: Packet.Source, requireActive: Bool = false) -> Bool {
         pending.withLock { pending in
-            guard !pending.closed else { return }
+            guard !pending.closed, !requireActive || pending.reason == nil else { return false }
             let child = source.isChild
             let lost = if child {
                 pending.child.admit(data.count, maxBytes: limits.bufferBytes, maxPackets: limits.bufferPackets)
@@ -439,7 +444,7 @@ package final class LaunchRecorder: Sendable {
             }
             guard let lost else {
                 if child, data.last == 10 { pending.lostChildLineEnd = true }
-                return
+                return false
             }
             let lostLineEnd = child && pending.lostChildLineEnd
             if child { pending.lostChildLineEnd = false }
@@ -448,6 +453,7 @@ package final class LaunchRecorder: Sendable {
                 pending.pumping = true
                 writer.async { [self] in pump() }
             }
+            return true
         }
     }
 

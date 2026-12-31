@@ -63,6 +63,7 @@ enum RecordingSummary {
         let sanitizer = LogSanitizer(knownDigests: Set([manifest.launch?.digest].compactMap { $0 }))
         var wine = Wine(executable: GameDefinition.find(manifest.game)?.executableName.lowercased())
         var hud = HUD()
+        var browser = BrowserSignals()
         var failures: [String] = []
         func read(_ path: SafeRelativePath, limit: Int64, includePartial: Bool = true, consume: (String) throws -> Void) throws {
             do {
@@ -90,6 +91,7 @@ enum RecordingSummary {
                 failures.append("wine.log: could not summarize")
             }
         }
+        try read(RecordingCollectors.gameLog, limit: 32 << 20) { browser.consume($0) }
         try read(RecordingStore.hud, limit: 65 << 20) { hud.consume($0) }
 
         let crashes = crashEvidence ?? storedCrashes(in: fs, manifest: manifest)
@@ -130,6 +132,9 @@ enum RecordingSummary {
             }
         }
         rows = rows.map(sanitizer.sanitize)
+        section("User markers", values: timeline.markers, rows: &rows)
+        let signals = browser.observations(supplementedBy: wine.browser)
+        section("Browser", values: [timeline.browser].compactMap { $0 } + signals, rows: &rows)
         section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
         section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
         var observations: [String] = []
@@ -201,11 +206,19 @@ enum RecordingSummary {
         var failureStage: String?
         var thermal: [String] = []
         var freezes: [String] = []
+        var markers: [String] = []
+        var browser: String?
 
         mutating func consume(_ line: String) {
             guard let space = line.firstIndex(of: " ") else { return }
             let message = line[line.index(after: space)...]
             if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
+            else if message == "user marker", line.utf8.count <= 80, RecordingText.timestamp(line[..<space]) != nil {
+                if markers.count == 32 { markers.removeFirst() }
+                markers.append(line)
+            } else if message == "browser Vulkan: native for ZFGameBrowser" || message == "browser Vulkan: previous workaround" {
+                browser = String(message)
+            }
             else if message.hasPrefix("thermal "), thermal.count < 256, line.utf8.count <= 256 { thermal.append(line) }
             else if message.hasPrefix("freeze capture "), freezes.count < 20, line.utf8.count <= 256 { freezes.append(line) }
             else if message.hasPrefix("failed ") || message.hasPrefix("launch failed during ") {
@@ -234,12 +247,16 @@ enum RecordingSummary {
         var repeats: [String: UInt64] = [:]
         var unhandled: Exception?
         var dispatch: Exception?
+        var browser = BrowserSignals()
         var slowest = Slowest()
         private var errorKeys = Set<String>()
 
         init(executable: String?) { self.executable = executable }
 
         mutating func consume(_ line: String) {
+            if line.utf8.first == 126 || line.utf8.first == 91 {
+                browser.consume(line)
+            }
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),
                 let count = UInt64(match.1) {
                 tally(String(match.2), count: count)

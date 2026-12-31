@@ -856,6 +856,11 @@ struct GameMenu: View {
                 if isInstalled {
                     Button("Show Session Logs", systemImage: "doc.text.magnifyingglass") { model.showSessionLogs(for: game.id) }
                 }
+                if let target = model.recordingMarkerTarget(game.id) {
+                    Button(model.recordingMarkerTitle, systemImage: "bookmark") {
+                        Task { await model.markRecording(target) }
+                    }
+                }
                 if model.canCaptureFreeze(game.id) {
                     Button("Capture a Freeze", systemImage: "snowflake") { model.startFreezeCapture(game.id) }
                 }

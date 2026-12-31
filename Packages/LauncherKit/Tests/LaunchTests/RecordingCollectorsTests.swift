@@ -27,6 +27,22 @@ struct RecordingCollectorsTests {
         }
     }
 
+    @Test func capturesFreshUnityOutputFromTheSameEditionOnly() throws {
+        let temp = try TempDir(), root = try ContainedFileSystem(root: temp.url)
+        let prefix = try root.createExclusiveDirectory(at: SafeRelativePath("prefix"))
+        let folder = try root.createExclusiveDirectory(at: SafeRelativePath("recording"))
+        let log = try #require(LaunchLogFiles.gameLogPaths(for: "petit-planet-cn").first { $0.components.last == "output_log.txt" })
+        let path = try SafeRelativePath("drive_c/users/a/\(log)")
+        let file = try prefix.openForWriting(at: path, truncate: true)
+        let data = Data("[1226/223005.922:INFO:API.cpp(330)] zfb_init: Started browser\n".utf8)
+        try file.write(contentsOf: data)
+        try file.close()
+        let interval = Date.distantPast...Date.distantFuture
+        #expect(try !RecordingCollectors.copyPlayerLog(game: "zzz", prefix: prefix, to: folder, interval: interval))
+        #expect(try RecordingCollectors.copyPlayerLog(game: "petit-planet-cn", prefix: prefix, to: folder, interval: interval))
+        #expect(try folder.readFile(at: RecordingCollectors.gameLog, maxBytes: 4096) == data)
+    }
+
     @Test func copiesOnlyFreshPlayerLogAndKeepsHeadAndTail() async throws {
         let temp = try TempDir()
         let root = try ContainedFileSystem(root: temp.url)
