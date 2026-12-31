@@ -260,6 +260,9 @@ private actor RunnerSession {
             if proposed == nil { try root.createRootDurably() }
             let pinned = try root.pinRoot()
             let identity = try pinned.rootIdentity()
+            // A previous installation can leave unrelated staging on a shared
+            // folder. Do not turn a failed repair into a permanent paused plan.
+            if !fresh { try InstallOperation.checkExistingStaging(for: requested, in: pinned) }
             // Durable order 1 -> 2. The engine is not constructed until both finish.
             try await store.savePlan(requested, for: game)
             hooks.reach(.afterGamePlanSaved)
