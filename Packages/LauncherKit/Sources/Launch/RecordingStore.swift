@@ -36,6 +36,11 @@ package struct RecordingManifest: Codable, Sendable {
     var estimatedExit: Date?
     package var collected: [String: String]?
     var summarySanitized: Bool?
+    var summarySanitizerVersion: Int?
+    static let currentSanitizerVersion = 5
+    var hasCurrentSummary: Bool {
+        summarySanitized == true && summarySanitizerVersion == Self.currentSanitizerVersion
+    }
 }
 
 /// Blocking, best-effort management of private, manifest-owned recording folders.
@@ -270,7 +275,7 @@ package struct RecordingStore: Sendable {
                 defer { withExtendedLifetime(lock) {} }
                 let reservation = RecordingCollectors.reservation(for: manifest)
                 let summarySize = try folder.size(at: RecordingSummary.path, requiringSingleLink: true) ?? 0
-                guard reservation > 0 || summarySize == 0 || manifest.summarySanitized != true else { continue }
+                guard reservation > 0 || summarySize == 0 || !manifest.hasCurrentSummary else { continue }
                 // Reclaim expired bytes before reserving growth for the
                 // current recording, which is protected by its own lock.
                 try prune(in: root, keepingPerGame: .max, totalBytes: totalBytes,
@@ -285,10 +290,11 @@ package struct RecordingStore: Sendable {
                 result.remaining -= 1
                 var updated = try await collectors.collect(in: folder, manifest: manifest)
                 if updated.collected != manifest.collected { result.progressed = true }
-                if updated.collected != manifest.collected || summarySize == 0 || manifest.summarySanitized != true,
+                if updated.collected != manifest.collected || summarySize == 0 || !manifest.hasCurrentSummary,
                     try collectors.hasRoom(in: folder, keeping: 0) {
                     try RecordingSummary.write(in: folder, manifest: updated)
                     updated.summarySanitized = true
+                    updated.summarySanitizerVersion = RecordingManifest.currentSanitizerVersion
                     try Self.write(updated, fs: folder)
                     result.progressed = true
                 }

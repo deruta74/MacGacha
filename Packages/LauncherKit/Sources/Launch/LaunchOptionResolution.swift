@@ -208,10 +208,25 @@ struct LaunchOptionResolution {
         self.frameLimit = resolvedFrameLimit
         var changes = Set(defaults.keys).union(environment.keys).sorted().compactMap { key -> LaunchOptionChange? in
             guard defaults[key] != environment[key] else { return nil }
+            if LogSanitizer.containsPrivateOption(key + "=") {
+                return LaunchOptionChange(name: key, value: environment[key].map { _ in "<redacted>" },
+                    replaced: defaults[key].map { _ in "<redacted>" })
+            }
             return LaunchOptionChange(name: key, value: environment[key], replaced: defaults[key])
         }
-        if !arguments.isEmpty { changes.append(LaunchOptionChange(name: "arguments", value: options.arguments, replaced: nil)) }
+        if !arguments.isEmpty {
+            let value = Self.recordedArguments(options.arguments, parsed: arguments)
+            changes.append(LaunchOptionChange(name: "arguments", value: value, replaced: nil))
+        }
         self.changes = changes
+    }
+
+    /// Use the same token boundaries as spawn, including for pre-upgrade manifests.
+    /// Keep the user's original spelling only if every argument can be shown.
+    static func recordedArguments(_ raw: String, parsed: [String]? = nil) -> String {
+        guard let argv = parsed ?? (try? LaunchOptions.parsedArguments(raw)),
+            !LogSanitizer.containsPrivateOption(argv.joined(separator: " ")) else { return "<redacted>" }
+        return raw
     }
 
     private static func frameLimit(_ value: String) -> ResolvedFrameLimit? {

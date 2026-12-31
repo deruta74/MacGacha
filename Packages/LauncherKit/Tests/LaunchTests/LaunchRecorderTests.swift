@@ -54,6 +54,8 @@ import Testing
         recorder.receiveForTesting(Data("first\n".utf8))
         try await gate.entered.wait()
         recorder.receiveForTesting(Data("lost one\n".utf8))
+        // Timeline events have a separate budget even while the child writer is full.
+        #expect(recorder.mark())
         recorder.receiveForTesting(Data("lost two\n".utf8))
         gate.release()
         try await BlockingIO.run {
@@ -64,6 +66,45 @@ import Testing
         await recorder.waitUntilFinished()
         let fs = try ContainedFileSystem(root: recorder.directory)
         #expect(try read(fs, "wine.log") == "~1970-01-01T00:00:00.000Z first\n\n[… 18 bytes dropped by recorder …]\n~1970-01-01T00:00:00.000Z last\n")
+        let summary = try RecordingSummary.render(in: fs, manifest: manifest(fs))
+        #expect(summary.contains("wine.log: 18 bytes dropped by the recorder queue"))
+        #expect(try read(fs, "timeline.log") == "~1970-01-01T00:00:00.000Z user marker\n")
+        #expect(summary.contains("00:00:00.000Z user marker"))
+    }
+
+    @Test(arguments: ["millisecond", "bytes", "gap"])
+    func adjacentWritesShareOneQueueSlotWithinReceiptAndBudget(boundary: String) async throws {
+        let temp = try TempDir(), root = temp.url
+        let gate = BlockingTestGate(), clock = Mutex(Date(timeIntervalSince1970: 0))
+        defer { gate.release() }
+        let recorder = try await BlockingIO.run {
+            try makeRecorder(root, limits: .init(bufferBytes: boundary == "bytes" ? 15 : 20,
+                bufferPackets: boundary == "millisecond" ? 2 : 3),
+                now: { clock.withLock { $0 } }, beforeWrite: { gate.block() })
+        }
+        recorder.receiveForTesting(Data("busy\n".utf8))
+        try await gate.entered.wait()
+        recorder.receiveForTesting(Data("two\n".utf8))
+        clock.withLock { $0 = Date(timeIntervalSince1970: 0.0004) }
+        recorder.receiveForTesting(Data("three\n".utf8))
+        if boundary == "millisecond" { clock.withLock { $0 = Date(timeIntervalSince1970: 0.100) } }
+        if boundary == "gap" {
+            recorder.receiveForTesting(Data("lost!\n".utf8))
+            recorder.receiveForTesting(Data("last\n".utf8))
+        } else {
+            recorder.receiveForTesting(Data("lost\n".utf8))
+        }
+        gate.release()
+        recorder.finish(reason: "ended")
+        await recorder.waitUntilFinished()
+        let output = try read(ContainedFileSystem(root: recorder.directory), "wine.log")
+        #expect(output.contains("00:00:00.000Z three\n"))
+        if boundary == "gap" {
+            #expect(output.contains("6 bytes dropped by recorder …]\n~1970-01-01T00:00:00.000Z last\n"))
+        } else {
+            #expect(output.contains("5 bytes dropped by recorder"))
+        }
+        #expect(!output.contains("lost"))
     }
 
     @Test func lowSpaceReducesAtStartAndStopsOnTheMinute() async throws {
@@ -374,6 +415,40 @@ import Testing
         #expect(try read(fs, "timeline.log") == "~2026-10-25T02:30:00.125+01:00 resumed\n")
     }
 
+    @Test func socketBatchesPreserveLongLinesTimestampsAndTheFinalFragment() async throws {
+        let temp = try TempDir(), root = temp.url
+        let long = String(repeating: "x", count: 70 << 10)
+        let timed = "1000.382:00e8:00ec:warn:d3d:example\n"
+        let bytes = Data((String(repeating: long + "\n" + timed, count: 3) + "tail").utf8)
+        let recorder = try await BlockingIO.run {
+            let recorder = try makeRecorder(root, now: { Date(timeIntervalSince1970: 0) })
+            defer { recorder.finish(reason: "ended") }
+            guard case .session(let stream) = recorder.output else { throw LauncherError.io("Missing test stream") }
+            let fd = try stream.duplicate()
+            defer { close(fd) }
+            try bytes.withUnsafeBytes { buffer in
+                let base = try #require(buffer.baseAddress)
+                var sent = 0
+                while sent < buffer.count {
+                    let n = Darwin.write(fd, base.advanced(by: sent), min(3071, buffer.count - sent))
+                    if n > 0 { sent += n; continue }
+                    let code = errno
+                    if n < 0 && code == EINTR { continue }
+                    try #require(n < 0 && (code == EAGAIN || code == EWOULDBLOCK))
+                    var event = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    try #require(Darwin.poll(&event, 1, 3000) > 0)
+                }
+            }
+            return recorder
+        }
+        await recorder.waitUntilFinished()
+        let prefix = "~1970-01-01T00:00:00.000Z "
+        let expected = String(repeating: prefix + long + "\n" + timed, count: 3) + prefix + "tail"
+        let output = try read(ContainedFileSystem(root: recorder.directory), "wine.log")
+        #expect(output.utf8.count == expected.utf8.count)
+        #expect(output.utf8.elementsEqual(expected.utf8))
+    }
+
     @Test func stalledSocketCountsFailedNonblockingWritesWithoutSchedulingAssumptions() throws {
         let socket = try #require(LogOutputSocket(label: "MacGacha.tests.stalled-reader", qos: .userInitiated, largeBuffers: true))
         socket.source.activate()
@@ -445,31 +520,35 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MACGACHA_RECORDING_BENCHMARK"] == "1"))
     func recorderSocketBurstBenchmark() async throws {
         let temp = try TempDir(), root = temp.url
-        let (baseline, recorder) = try await BlockingIO.run {
+        let (baseline, recorder, accepted) = try await BlockingIO.run {
             let baseline = try SessionLog.create(paths: AppPaths(root: root), game: "genshin", header: [:])
-            try burst(output: baseline.processOutput, root: root)
+            _ = try burst(output: baseline.processOutput, root: root)
             baseline.finish()
             let recorder = try makeRecorder(root)
-            try burst(output: recorder.output, root: root)
+            let accepted = try burst(output: recorder.output, root: root)
             recorder.finish(reason: "ended")
-            return (baseline.url, recorder)
+            return (baseline.url, recorder, accepted)
         }
         await recorder.waitUntilFinished()
         try await BlockingIO.run {
-            let before = try countBurst(url: baseline)
-            let after = try countBurst(url: recorder.directory.appendingPathComponent("wine.log"))
-            print("Recording burst: attempted=\(Self.lines) lines (\(Self.lines * 512) bytes), baseline=\(before), recorder=\(after), lost before=\(Self.lines - before), lost after=\(Self.lines - after)")
+            let (before, _) = try countBurst(url: baseline)
+            let (after, dropped) = try countBurst(url: recorder.directory.appendingPathComponent("wine.log"))
+            #expect(accepted == after + dropped / 512)
+            #expect(dropped % 512 == 0)
+            print("Recording burst: attempted=\(Self.lines), baseline=\(before), accepted=\(accepted), recorder=\(after), socket losses=\(Self.lines - accepted), queue losses=\(dropped / 512)")
         }
     }
 
     private static let lines = 102_400
 
-    private func burst(output: ProcessOutput, root: URL) throws {
+    private func burst(output: ProcessOutput, root: URL) throws -> Int {
         let script = """
             use Errno qw(EAGAIN EWOULDBLOCK EINTR);
+            my $accepted = 0;
             for my $i (0..\(Self.lines - 1)) {
                 my $line = sprintf("burst %06d ", $i) . ("x" x 498) . "\\n";
                 my $n = syswrite(STDOUT, $line);
+                $accepted++ if defined($n) && $n > 0;
                 if (defined($n) && $n > 0 && $n < length($line)) {
                     while ($n < length($line)) {
                         my $next = syswrite(STDOUT, $line, length($line) - $n, $n);
@@ -478,6 +557,9 @@ import Testing
                     }
                 }
             }
+            open(my $result, ">", "accepted") or exit 3;
+            print $result $accepted;
+            close $result or exit 4;
             """
         let child = try SystemProcessSpawner().spawn(URL(fileURLWithPath: "/usr/bin/perl"), arguments: ["-e", script],
             environment: [:], currentDirectory: root, output: output)
@@ -485,13 +567,18 @@ import Testing
         var result: Int32
         repeat { result = waitpid(child.pid, &status, 0) } while result < 0 && errno == EINTR
         try #require(result == child.pid && status == 0)
+        return try #require(Int(String(contentsOf: root.appendingPathComponent("accepted"), encoding: .utf8)))
     }
 
-    private func countBurst(url: URL) throws -> Int {
+    private func countBurst(url: URL) throws -> (lines: Int, dropped: Int) {
         let fs = try ContainedFileSystem(root: url.deletingLastPathComponent())
         let data = try fs.readFile(at: SafeRelativePath(url.lastPathComponent), maxBytes: 64 << 20)
-        var last = -1, count = 0
+        var last = -1, count = 0, dropped = 0
         for raw in data.split(separator: 10) {
+            if raw.first == 91, let gap = String(decoding: raw, as: UTF8.self).wholeMatch(of: /\[… ([0-9]+) bytes dropped by recorder …\]/) {
+                dropped += try #require(Int(gap.1))
+                continue
+            }
             let line: Data
             if raw.first == 126, let separator = raw.firstIndex(of: 32) {
                 line = raw[raw.index(after: separator)...]
@@ -504,7 +591,7 @@ import Testing
             last = number
             count += 1
         }
-        return count
+        return (count, dropped)
     }
 
     private func mode(_ url: URL) throws -> Int {

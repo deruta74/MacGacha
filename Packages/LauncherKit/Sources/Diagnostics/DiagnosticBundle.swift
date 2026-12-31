@@ -439,7 +439,10 @@ public struct DiagnosticBundle: Sendable {
         try Task.checkCancellation()
         return safe
     }
-    private func readCompleteRedactedLog(_ handle: FileHandle) throws -> Data { try redactComplete(readCompleteLog(handle)) }
+
+    private func readCompleteRedactedLog(_ handle: FileHandle) throws -> Data {
+        try LogSanitizer().sanitizeDiagnosticLog(redactComplete(readCompleteLog(handle)))
+    }
 
     private func readCompleteEventLog(_ handle: FileHandle) throws -> Data {
         let raw = try readCompleteLog(handle)

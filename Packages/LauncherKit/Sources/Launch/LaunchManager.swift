@@ -672,7 +672,8 @@ public actor LaunchManager {
                 skips.append(.init(name: "Surround component", reason: .previewUnavailable))
             }
             context.session.launchOptionsApplied = changes.isEmpty ? nil : true
-            let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified) }
+            let recordingDetails = attempted.map { RecordingLaunchDetails($0, game: game.id, unverified: unverified,
+                surroundMode: originalLaunch.environment["MACGACHA_SURROUND"]) }
             if !skips.isEmpty {
                 eventLog.post(.warning, "launch", "Launch option lines skipped", metadata: ["count": String(skips.count)])
             }
@@ -962,7 +963,7 @@ public actor LaunchManager {
         enableRecoveredLog(context)
         if let name = snapshot.recording, context.recordingAttempt == nil {
             context.recordingAttempt = resumeRecording(name: name, game: snapshot.game)
-            context.recordingAttempt?.append("recording gap: launcher was closed and child output cannot be reattached")
+            context.recordingAttempt?.append(LaunchRecorder.reattachmentGap)
         }
     }
 
@@ -975,24 +976,31 @@ public actor LaunchManager {
         sessionLogWriter.post(.cap(log), bytes: 0)
     }
 
+    private enum Sampling { case qualification, recording }
+
     private func startQualificationMonitor(_ context: Context) async {
         guard context.qualificationTask == nil, !context.hasEnded,
-            (context.session.confirmedRunningSeconds ?? 0) < 120 else { return }
+            (context.session.confirmedRunningSeconds ?? 0) < 120 || context.session.recording != nil else { return }
         let session = context.session
         let sampleClock = clock
         context.qualificationTask = Task { [weak self] in
+            var mode = Sampling.qualification
             while !Task.isCancelled {
-                do { try await sampleClock.sleep(for: .seconds(5)) } catch { return }
-                guard let self else { return }
-                guard await self.sampleQualification(game: session.game, sessionID: session.sessionID) else { return }
+                do { try await sampleClock.sleep(for: mode == .qualification ? .seconds(5) : .seconds(15)) }
+                catch { return }
+                guard let next = await self?.sampleProcesses(game: session.game, sessionID: session.sessionID,
+                    mode: mode) else { return }
+                mode = next
             }
         }
     }
 
-    private func sampleQualification(game: String, sessionID: UUID) async -> Bool {
+    private func sampleProcesses(game: String, sessionID: UUID, mode: Sampling) async -> Sampling? {
         guard let context = contexts[game], context.session.sessionID == sessionID, !context.hasEnded,
-            context.session.state == .running, (context.session.confirmedRunningSeconds ?? 0) < 120,
-            let executable = Self.executable(context.session) else { return false }
+            context.session.state == .running, let executable = Self.executable(context.session) else { return nil }
+        let qualifying = mode == .qualification && (context.session.confirmedRunningSeconds ?? 0) < 120
+        let recording = context.session.recording != nil && context.recordingAttempt?.activeRecorder?.isCapturing == true
+        guard qualifying || recording else { return nil }
         let session = context.session, inspector = inspector, root = paths.runtimes
         let name = executable.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map { $0.lowercased() } ?? ""
         do {
@@ -1002,15 +1010,21 @@ public actor LaunchManager {
                     scope: session.inspectionScope(runtimesRoot: root))
                 return session.recording == nil ? matches : RecordingEvents.eligible(matches, session: session, runtimes: root)
             }
-            guard contexts[game] === context, !context.hasEnded, !Task.isCancelled else { return false }
+            guard contexts[game] === context, !context.hasEnded, !Task.isCancelled else { return nil }
             let games = processes.filter { SessionWatcher.isGame($0, name: name) }.map(\.identity)
             context.recordingAttempt?.observeProcesses(processes, games: games, at: observedAt, source: recordingEvents)
-            guard !games.isEmpty else { context.runningTimer = nil; context.lastConfirmedElapsed = .zero; return false }
+            // Keep recording while wineserver -w is blocked. These later
+            // observations do not publish game identities or add play time.
+            guard qualifying else { return .recording }
+            guard !games.isEmpty else {
+                context.runningTimer = nil; context.lastConfirmedElapsed = .zero
+                return recording ? .recording : nil
+            }
             try await observed(game: game, processes: games)
-            return true
+            return .qualification
         } catch {
-            context.runningTimer = nil; context.lastConfirmedElapsed = .zero
-            return false
+            if qualifying { context.runningTimer = nil; context.lastConfirmedElapsed = .zero }
+            return recording ? .recording : nil
         }
     }
 

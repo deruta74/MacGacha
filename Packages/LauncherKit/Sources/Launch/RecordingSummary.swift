@@ -13,11 +13,11 @@ struct RecordingLaunchDetails: Codable, Sendable {
     let settings: [String: String]
     let environment: LaunchEnvironment?
 
-    init(_ configuration: LaunchConfiguration, game: String, unverified: Bool) {
+    init(_ configuration: LaunchConfiguration, game: String, unverified: Bool, surroundMode: String? = nil) {
         build = String(configuration.gameBuild.prefix(128))
         self.unverified = unverified
         bundle = configuration.bundleID
-        components = Array(configuration.componentIDs.prefix(64))
+        components = Array(Set(configuration.componentIDs + configuration.compatibilityComponentIDs.values).sorted().prefix(72))
         digest = configuration.runtimeDigest.hex
         environment = configuration.environment
         let actual = configuration.settings, defaults = LaunchSettings.defaults(for: game)
@@ -28,7 +28,15 @@ struct RecordingLaunchDetails: Codable, Sendable {
         if actual.directX12 != defaults.directX12 { settings["DirectX 12"] = String(actual.directX12) }
         if actual.compatibilityPatches != defaults.compatibilityPatches { settings["compatibility patches"] = String(actual.compatibilityPatches) }
         if actual.display != nil { settings["display"] = "selected" }
-        if actual.surroundSound { settings["surround sound"] = "on" }
+        if actual.surroundSound {
+            settings["Surround requested"] = actual.surroundSystemSpatial ? "macOS Spatial Audio" : "standard"
+            settings["Surround at launch"] = surroundMode == "system" ? "system" : surroundMode == "1" ? "standard" : "off"
+            if actual.surroundSystemSpatial && actual.surroundLowLatency {
+                let focused = actual.surroundFocusedLeadMs.map { "\($0) ms" } ?? "automatic"
+                let background = actual.surroundUnfocusedLeadMs.map { "\($0) ms" } ?? "automatic"
+                settings["Latency requested"] = "focused \(focused), background \(background)"
+            }
+        }
         if actual.metalHUD {
             settings["Metal HUD"] = actual.metalHUDContents.rawValue
             if actual.metalHUDContents == .custom { settings["HUD elements"] = actual.metalHUDElements.map(\.rawValue).joined(separator: ", ") }
@@ -116,13 +124,20 @@ enum RecordingSummary {
             rows.append(contentsOf: launch.settings.keys.sorted().map { "Settings        \($0) = \(launch.settings[$0]!)" })
         }
         section("Changed launch options", values: (manifest.launchOptionChanges ?? []).map { change in
-            let previous = change.replaced.map { " (was " + $0 + ")" } ?? ""
-            return change.name + " = " + (change.value ?? "(unset)") + previous
+            func display(_ raw: String) -> String {
+                change.name == "arguments" ? LaunchOptionResolution.recordedArguments(raw) : raw
+            }
+            let previous = change.replaced.map { " (was " + display($0) + ")" } ?? ""
+            return change.name + " = " + (change.value.map(display) ?? "(unset)") + previous
         }, rows: &rows)
         section("Skipped launch options", values: (manifest.launchOptionSkips ?? []).map { skip in
             skip.name + ": " + skip.reason.explanation
         }, rows: &rows)
         if let reason = manifest.stopReason { rows.append("Recording       \(reason)") }
+        var limits = wine.gaps.notes(file: "wine.log") + timeline.gaps.notes(file: "timeline.log")
+        if timeline.reattached { limits.append("Child output stopped when the launcher closed.") }
+        if allowWine { limits.append("Child output is nonblocking. Lines lost before reaching the recorder cannot be counted.") }
+        section("Capture limits", values: limits, rows: &rows)
         if hud.total.frames > 0 {
             let low = wine.slowest.lowFPS.map { "\(decimal($0)) 1% low (retained intervals)" } ?? "1% low unavailable"
             rows.append("FPS             \(decimal(hud.total.fps)) average, \(low), \(decimal(hud.longest)) ms longest frame")
@@ -134,13 +149,18 @@ enum RecordingSummary {
         rows = rows.map(sanitizer.sanitize)
         section("User markers", values: timeline.markers, rows: &rows)
         let signals = browser.observations(supplementedBy: wine.browser)
-        section("Browser", values: [timeline.browser].compactMap { $0 } + signals, rows: &rows)
+        section("Browser", values: [timeline.browser, timeline.browserWait].compactMap { $0 } + signals, rows: &rows)
+        section("Surround observations", values: wine.surround.observations.map(sanitizer.sanitize), rows: &rows)
         section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
         section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
         var observations: [String] = []
         if !crashes.isEmpty {
             observations.append("\(crashes.count) matched macOS crash reports (\(crashes.filter(\.game).count) game)")
         }
+        if let fault = wine.debuggerFault {
+            observations.append("Wine started its debugger after an unhandled page fault (\(fault))")
+        }
+        if timeline.debuggerWait { observations.append(RecordingEvents.debuggerWait) }
         if let last = wine.lastUnhandled { observations.append("Observed \(last.description) at Wine time \(last.tick)") }
         section("Crash observations", values: observations, rows: &rows)
         section("First errors", values: wine.firstErrors, rows: &rows)
@@ -201,23 +221,55 @@ enum RecordingSummary {
 
     private static func decimal(_ value: Double) -> String { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value) }
 
+    /// Only count explicit markers in retained data. The child writes to a
+    /// nonblocking socket, so the receiver cannot count failed writes there.
+    private struct Gaps {
+        private var dropped: UInt64 = 0
+        private var omitted: UInt64 = 0
+
+        mutating func consume(_ line: String) {
+            guard line.utf8.first == 91, line.utf8.count <= 80,
+                let marker = line.wholeMatch(of: /\[… ([0-9]{1,12}) bytes (dropped by recorder|left out) …\]/),
+                let bytes = UInt64(marker.1) else { return }
+            if marker.2 == "left out" { omitted += bytes }
+            else { dropped += bytes }
+        }
+
+        func notes(file: String) -> [String] {
+            var notes: [String] = []
+            if dropped > 0 { notes.append("\(file): \(dropped) bytes dropped by the recorder queue (retained markers)") }
+            if omitted > 0 { notes.append("\(file): \(omitted) bytes omitted between the start and end") }
+            return notes
+        }
+    }
+
     private struct Timeline {
+        var gaps = Gaps()
+        var reattached = false
         var readyAt: Date?
         var failureStage: String?
         var thermal: [String] = []
         var freezes: [String] = []
         var markers: [String] = []
         var browser: String?
+        var browserWait: String?
+        var debuggerWait = false
 
         mutating func consume(_ line: String) {
+            gaps.consume(line)
             guard let space = line.firstIndex(of: " ") else { return }
             let message = line[line.index(after: space)...]
-            if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
+            if message == LaunchRecorder.reattachmentGap { reattached = true }
+            else if message == "game window ready", readyAt == nil { readyAt = RecordingText.timestamp(line[..<space]) }
             else if message == "user marker", line.utf8.count <= 80, RecordingText.timestamp(line[..<space]) != nil {
                 if markers.count == 32 { markers.removeFirst() }
                 markers.append(line)
             } else if message == "browser Vulkan: native for ZFGameBrowser" || message == "browser Vulkan: previous workaround" {
                 browser = String(message)
+            } else if message == RecordingEvents.browserWait, RecordingText.timestamp(line[..<space]) != nil {
+                browserWait = RecordingEvents.browserWait
+            } else if message == RecordingEvents.debuggerWait, RecordingText.timestamp(line[..<space]) != nil {
+                debuggerWait = true
             }
             else if message.hasPrefix("thermal "), thermal.count < 256, line.utf8.count <= 256 { thermal.append(line) }
             else if message.hasPrefix("freeze capture "), freezes.count < 20, line.utf8.count <= 256 { freezes.append(line) }
@@ -242,21 +294,39 @@ enum RecordingSummary {
         let executable: String?
         var gamePIDs: Set<Substring> = []
         var lastUnhandled: Exception?
+        var debuggerFault: String?
         var firstErrors: [String] = []
         var lastLines: [String] = []
         var repeats: [String: UInt64] = [:]
         var unhandled: Exception?
         var dispatch: Exception?
+        var gaps = Gaps()
         var browser = BrowserSignals()
+        var surround = SurroundSignals()
         var slowest = Slowest()
         private var errorKeys = Set<String>()
 
         init(executable: String?) { self.executable = executable }
 
         mutating func consume(_ line: String) {
-            if line.utf8.first == 126 || line.utf8.first == 91 {
+            if line.utf8.first == 126 || line.utf8.first == 91 || line.hasPrefix("macgacha-surround: ") {
                 browser.consume(line)
+                surround.consume(line)
             }
+            // Wine's plain crash announcement has no process identity. It
+            // may be a service, so never use it to classify the game's exit.
+            if debuggerFault == nil, line.utf8.first == 126 || line.utf8.first == 119,
+                line.utf8.count <= 256, line.contains("starting debugger...") {
+                var message = line[...]
+                if message.first == "~", let space = message.firstIndex(of: " "),
+                    RecordingText.timestamp(message[..<space]) != nil {
+                    message = message[message.index(after: space)...]
+                }
+                if let match = message.wholeMatch(of: /wine: Unhandled page fault on (read|write|execute) access to [0-9A-Fa-f]{8,16} at address [0-9A-Fa-f]{8,16} \(thread [0-9A-Fa-f]{4,8}\), starting debugger\.\.\.\r?/) {
+                    debuggerFault = String(match.1)
+                }
+            }
+            if line.utf8.first == 91 { gaps.consume(line) }
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),
                 let count = UInt64(match.1) {
                 tally(String(match.2), count: count)
