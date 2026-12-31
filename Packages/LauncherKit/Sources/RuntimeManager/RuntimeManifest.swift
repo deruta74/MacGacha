@@ -104,6 +104,24 @@ public struct RuntimeComponent: Codable, Sendable, Identifiable {
     public let wineBinary: SafeRelativePath?
     public let overlay: [RuntimeOverlay]
 
+    // Provenance comes only from the local manifest, never from catalog JSON.
+    private(set) var isLocalDraft = false
+
+    func asLocalDraft() -> Self {
+        var descriptor = self
+        descriptor.isLocalDraft = true
+        return descriptor
+    }
+
+    public func matchesInstallation(_ receipt: InstalledComponent) -> Bool {
+        guard receipt.kind == kind, receipt.version == version.rawValue else { return false }
+        // Early Surround revision 3 drafts were installed without a receipt marker.
+        guard isLocalDraft || receipt.isLocalDraft || id.rawValue == SurroundAudio.wine1122Revision3ComponentID else {
+            return true
+        }
+        return sha256 != nil && receipt.archiveDigest == sha256
+    }
+
     public init(id: SafeIdentifier, kind: ComponentKind, version: SafeIdentifier, sourceMode: SourceMode,
         url: URL? = nil, size: Int64? = nil, installedSize: Int64? = nil, sha256: Digest? = nil,
         archive: ArchiveFormat? = nil, patch: RuntimePatchArchive? = nil, license: ComponentLicense, consent: ConsentKind? = nil,
@@ -202,6 +220,8 @@ public struct RuntimeManifest: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case schemaVersion, components, bundles }
+    private enum LocalKeys: String, CodingKey { case draftComponents }
+    private static let localInputs = CodingUserInfoKey(rawValue: "MacGacha.localRuntimeInputs")!
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -213,14 +233,34 @@ public struct RuntimeManifest: Codable, Sendable {
             guard components.count < 256 else { throw LauncherError.io("Too many runtime components") }
             components.append(try array.decode(RuntimeComponent.self))
         }
+        // Only local app files can append unpublished descriptors. The first
+        // released component keeps its priority and the same limits apply.
+        if decoder.userInfo[Self.localInputs] as? Bool == true {
+            let local = try decoder.container(keyedBy: LocalKeys.self)
+            if local.contains(.draftComponents) {
+                var drafts = try local.nestedUnkeyedContainer(forKey: .draftComponents)
+                while !drafts.isAtEnd {
+                    guard components.count < 256 else { throw LauncherError.io("Too many runtime components") }
+                    components.append(try drafts.decode(RuntimeComponent.self).asLocalDraft())
+                }
+            }
+        }
         try self.init(schemaVersion: schema, components: components, bundles: c.decodeIfPresent([RuntimeBundle].self, forKey: .bundles) ?? [])
     }
 
-    public static func load(from url: URL) throws -> RuntimeManifest {
+    public static func load(from url: URL, includeDraftComponents: Bool = false) throws -> RuntimeManifest {
         guard let data = try RuntimeJSONFile.read(url, limit: 1 << 20) else {
             throw LauncherError.io("Runtime manifest is missing")
         }
-        return try JSONDecoder().decode(RuntimeManifest.self, from: data)
+        let decoder = JSONDecoder()
+        #if DEBUG
+        decoder.userInfo[Self.localInputs] = includeDraftComponents
+        #endif
+        return try decoder.decode(RuntimeManifest.self, from: data)
+    }
+
+    public func installedComponentIDs(in receipts: [InstalledComponent]) -> Set<SafeIdentifier> {
+        Set(components.filter { component in receipts.contains(where: component.matchesInstallation) }.map(\.id))
     }
 
     public func component(id: SafeIdentifier) -> RuntimeComponent? { components.first { $0.id == id } }

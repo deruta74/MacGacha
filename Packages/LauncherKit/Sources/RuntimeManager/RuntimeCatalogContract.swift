@@ -112,14 +112,23 @@ struct RuntimeCatalogContract: Sendable {
     /// A newer app can add trusted compiled profiles without rewriting the
     /// immutable remote binding history. App-owned helper/profile extensions
     /// remain separate and are consulted by snapshot compatibility lookups.
-    func restoring(_ state: RuntimeCatalogStoredState) throws -> RuntimeCatalogSnapshot {
+    func restoring(_ state: RuntimeCatalogStoredState, authenticated: Bool = false) throws -> RuntimeCatalogSnapshot {
         guard let stored = state.catalog else { throw catalogError("Stored catalog is unreadable") }
         let tolerant = stored.clientContract == RuntimeCatalog.tolerantContract
         // An earlier catalog can predate a family this app added. It starts with the app's own version.
         let bundleChoices = stored.recommendedBundles.merging(baseline.recommendedBundles) { published, _ in published }
         let helperChoices = stored.recommendedHelpers.merging(baseline.recommendedHelpers) { published, _ in published }
         if bundleChoices.count == stored.recommendedBundles.count, helperChoices.count == stored.recommendedHelpers.count { try validate(stored) }
-        let components = try merge(stored.manifest.components, baseline.manifest.components, id: { $0.id })
+        // Unsigned local history may contain a previous qualification build.
+        // Restore draft provenance and current bytes from the app alone.
+        let history = stored.manifest.components.map { component in
+            if !authenticated, let local = baseline.manifest.component(id: component.id), local.isLocalDraft {
+                return local
+            }
+            return component
+        }
+        let compiled = resolvingDrafts(in: baseline.manifest, against: stored.manifest, authenticated: authenticated)
+        let components = try merge(history, compiled, id: { $0.id })
         let bundles = try merge(stored.manifest.bundles, baseline.manifest.bundles, id: { $0.id })
         // A later app can bundle an already-known remote release. bundled()
         // generates a self-profile for it, but the persisted release retains
@@ -144,7 +153,7 @@ struct RuntimeCatalogContract: Sendable {
         for (backend, id) in catalog.recommendedBundles where selections.bundles[backend] == nil { selections.bundles[backend] = .init(id: id) }
         for (kind, id) in catalog.recommendedHelpers where selections.helpers[kind] == nil { selections.helpers[kind] = .init(id: id) }
         if tolerant { selections = repairing(selections, in: catalog) }
-        return try RuntimeCatalogSnapshot(catalog: catalog, selections: selections, contract: self)
+        return try restoredSnapshot(catalog, selections: selections)
     }
 
     /// A newer app can leave a selection this one passes over. Losing one choice
@@ -177,10 +186,41 @@ struct RuntimeCatalogContract: Sendable {
         return profiles.allSatisfy { !supportsHelper(kind: kind, profile: $0) || known.contains($0) }
     }
 
-    func merging(_ update: RuntimeCatalog, into history: RuntimeCatalog) throws -> RuntimeCatalog {
+    // A local qualification pin can outlive its Debug descriptor. Only
+    // migrate that exact missing helper. A signed release of it stays valid.
+    func restoredSnapshot(_ catalog: RuntimeCatalog, selections: RuntimeCatalogSelections) throws -> RuntimeCatalogSnapshot {
+        var result = selections
+        if let draft = selections.helpers[.surroundAudio]?.id,
+            draft.rawValue == SurroundAudio.wine1122Revision3ComponentID, catalog.manifest.component(id: draft) == nil,
+            let bundle = selections.bundles[.d3dmetal]?.id,
+            let profile = catalog.bundleBindings.first(where: { $0.bundleID == bundle })?.profileID {
+            let bindings = catalog.helperBindings + baseline.helperBindings
+            let compatible = catalog.manifest.components.filter { item in
+                item.kind == .surroundAudio && bindings.contains { $0.componentID == item.id && $0.profileIDs.contains(profile) }
+            }
+            if let replacement = compatible.first(where: { $0.id == catalog.recommendedHelpers[.surroundAudio] }) ?? compatible.first {
+                result.helpers[.surroundAudio] = .init(id: replacement.id)
+            }
+        }
+        return try RuntimeCatalogSnapshot(catalog: catalog, selections: result, contract: self)
+    }
+
+    // Replace only local drafts before the immutable history check. Even
+    // identical signed bytes must lose draft status on first publication.
+    private func resolvingDrafts(in local: RuntimeManifest, against remote: RuntimeManifest,
+        authenticated: Bool) -> [RuntimeComponent] {
+        guard authenticated else { return local.components }
+        return local.components.map { component in
+            guard component.isLocalDraft else { return component }
+            return remote.component(id: component.id) ?? component
+        }
+    }
+
+    func merging(_ update: RuntimeCatalog, into history: RuntimeCatalog, authenticated: Bool) throws -> RuntimeCatalog {
         try validate(update)
         guard update.revision >= history.revision else { throw catalogError("Revision regression") }
-        let components = try merge(history.manifest.components, update.manifest.components, id: { $0.id })
+        let prior = resolvingDrafts(in: history.manifest, against: update.manifest, authenticated: authenticated)
+        let components = try merge(prior, update.manifest.components, id: { $0.id })
         let bundles = try merge(history.manifest.bundles, update.manifest.bundles, id: { $0.id })
         // Revision zero is app-owned compatibility, not published remote history.
         // A baseline can promote an existing remote bundle or extend helper scope.

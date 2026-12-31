@@ -18,3 +18,9 @@ compat/surround-audio/wine-11.22/archive-scripts/** -text
 compat/surround-audio/wine-11.22-rev2/wine-runtime/** -text
 compat/surround-audio/wine-11.22-rev2/wine-runtime/wine-11.22-compat.patch -text -whitespace
 compat/surround-audio/wine-11.22-rev2/winecoreaudio-surround.patch -text -whitespace
+compat/surround-audio/wine-11.22-rev2/archive-scripts/** -text
+
+# Preserve Wine inputs and unified diff context for Surround rev 3.
+compat/surround-audio/wine-11.22-rev3/wine-runtime/** -text
+compat/surround-audio/wine-11.22-rev3/wine-runtime/wine-11.22-compat.patch -text -whitespace
+compat/surround-audio/wine-11.22-rev3/winecoreaudio-surround.patch -text -whitespace

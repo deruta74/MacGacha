@@ -132,7 +132,9 @@ cp "$repo_root/compat/steam-shim/toolchain.lock" "$archive_root/compat/steam-shi
 cp "$shared_inputs/wine-11.22/archive-scripts/build-wine.py" "$helper_dir/"
 for script in build-surround-audio-1122-rev2.sh check-surround-audio-1122-rev2.py \
         install-steam-shim-toolchain.py check-steam-shim-toolchain.py test-surround-audio.py; do
-    cp "$repo_root/scripts/$script" "$archive_root/scripts/"
+    source="$repo_root/scripts/$script"
+    if [[ -f "$inputs/archive-scripts/$script" ]]; then source="$inputs/archive-scripts/$script"; fi
+    cp "$source" "$archive_root/scripts/"
 done
 cp "$repo_root/LICENSE" "$repo_root/NOTICE" "$archive_root/"
 python3 -I "$repo_root/scripts/test-surround-audio.py" --wine-1122-rev2 > "$output/audit/native.log" 2>&1

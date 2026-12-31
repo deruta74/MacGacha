@@ -80,9 +80,10 @@ def main():
         assert not any(p.endswith(('.dll', '.exe')) for p in archive.namelist())
         sources = wine_files + [BUILD_WINE, *(FROZEN_INPUTS / name for name in
             ('NOTICE.md', 'PATCHSUMS', 'winecoreaudio-surround.patch', 'test-follow.c'))]
-        sources += [REPOSITORY / 'scripts' / name for name in ARCHIVE_SCRIPTS]
+        sources += [FROZEN_INPUTS / 'archive-scripts' / name for name in ARCHIVE_SCRIPTS]
         for source in sources:
-            assert archive.read(f'build-inputs/{source.relative_to(REPOSITORY)}') == source.read_bytes(), source.name
+            relative = Path('scripts') / source.name if source.name in ARCHIVE_SCRIPTS else source.relative_to(REPOSITORY)
+            assert archive.read(f'build-inputs/{relative}') == source.read_bytes(), source.name
         digest = hashlib.sha256(data).hexdigest()
         assert archive.read('SHA256SUMS').decode() == f'{digest}  x86_64-unix/winecoreaudio.so\n'
         for info in archive.infolist():

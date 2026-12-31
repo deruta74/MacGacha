@@ -39,6 +39,7 @@ jobs:
           python3 -I scripts/test-surround-audio.py
           python3 -I scripts/test-surround-audio.py --wine-1122
           python3 -I scripts/test-surround-audio.py --wine-1122-rev2
+          python3 -I scripts/test-surround-audio.py --wine-1122-rev3
 
       - name: Validate runtime catalog publication
         run: |

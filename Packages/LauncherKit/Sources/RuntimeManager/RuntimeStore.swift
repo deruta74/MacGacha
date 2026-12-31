@@ -12,24 +12,30 @@ public struct InstalledComponent: Codable, Sendable, Equatable {
     public let source: SourceMode
     public let archiveDigest: Digest?
     public let publicationID: UUID?
+    // Omit the marker on ordinary installations to retain the legacy receipt format.
+    private let localDraft: Bool?
+    public var isLocalDraft: Bool { localDraft == true }
 
-    public init(kind: ComponentKind, version: String, installedAt: Date, source: SourceMode, archiveDigest: Digest? = nil, publicationID: UUID? = UUID()) throws {
+    public init(kind: ComponentKind, version: String, installedAt: Date, source: SourceMode, archiveDigest: Digest? = nil,
+        publicationID: UUID? = UUID(), isLocalDraft: Bool = false) throws {
         _ = try SafeIdentifier(version)
         guard installedAt.timeIntervalSinceReferenceDate.isFinite else { throw LauncherError.io("Invalid installation date") }
         self.kind = kind
         self.version = version
         self.installedAt = installedAt
         self.source = source
+        self.localDraft = isLocalDraft ? true : nil
         self.archiveDigest = archiveDigest; self.publicationID = publicationID
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, version, installedAt, source, archiveDigest, publicationID }
+    private enum CodingKeys: String, CodingKey { case kind, version, installedAt, source, archiveDigest, publicationID, localDraft }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(kind: c.decode(ComponentKind.self, forKey: .kind), version: c.decode(String.self, forKey: .version),
             installedAt: c.decode(Date.self, forKey: .installedAt), source: c.decode(SourceMode.self, forKey: .source),
-            archiveDigest: c.decodeIfPresent(Digest.self, forKey: .archiveDigest), publicationID: c.decodeIfPresent(UUID.self, forKey: .publicationID))
+            archiveDigest: c.decodeIfPresent(Digest.self, forKey: .archiveDigest), publicationID: c.decodeIfPresent(UUID.self, forKey: .publicationID),
+            isLocalDraft: c.decodeIfPresent(Bool.self, forKey: .localDraft) ?? false)
     }
 }
 

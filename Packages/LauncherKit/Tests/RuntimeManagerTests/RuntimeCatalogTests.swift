@@ -1,18 +1,212 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // MacGacha — https://github.com/deruta74/MacGacha — see LICENSE and NOTICE (additional term under GPL section 7(b)).
 import Foundation
+import CryptoKit
 import Synchronization
 import Testing
+import Launch
 import LauncherCore
 @testable import RuntimeManager
 import TestSupport
 
 @Suite struct RuntimeCatalogTests {
+    @Test(arguments: [false, true])
+    func signedPublicationSupersedesBundledDraftAcrossRestart(sameBytes: Bool) async throws {
+        let f = try BundleFixture()
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "next")
+        let changed = try bundleComponent(published, bytes: Data("other bytes".utf8))
+        let draft = (sameBytes ? published : changed).asLocalDraft()
+        let baseline = try RuntimeManifest(components: f.manifest.components + [draft], bundles: [f.bundle])
+        func metadata(_ component: RuntimeComponent, revision: UInt64) throws -> Data {
+            let manifest = try RuntimeManifest(components: f.manifest.components + [component], bundles: [f.bundle])
+            let bindings = RuntimeCatalog.bundled(manifest)
+            return try JSONEncoder().encode(RuntimeCatalog(revision: revision, manifest: manifest,
+                bundleBindings: bindings.bundleBindings, helperBindings: bindings.helperBindings,
+                recommendedBundles: bindings.recommendedBundles, recommendedHelpers: bindings.recommendedHelpers))
+        }
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let store = RuntimeCatalogStore(root: f.temp.url)
+        let service = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: verifier)
+        let body = try metadata(published, revision: 1)
+        let signature = try key.signature(for: body)
+        if !sameBytes {
+            let unsigned = RuntimeCatalogService(baseline: baseline)
+            await #expect(throws: LauncherError.self) { try await unsigned.accept(metadata: body, signature: signature) }
+        }
+        let accepted = try await service.accept(metadata: body, signature: signature)
+        let reopened = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: verifier)
+        let restored = try await reopened.snapshot()
+        let receipt = try InstalledComponent(kind: draft.kind, version: draft.version.rawValue,
+            installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: draft.sha256, isLocalDraft: true)
+        for snapshot in [accepted, restored] {
+            let selected = try #require(snapshot.selectedHelper(for: .jadeite))
+            #expect(!selected.isLocalDraft && selected.sha256 == published.sha256)
+            #expect(selected.matchesInstallation(receipt) == sameBytes)
+        }
+        let mutation = try metadata(changed, revision: 2)
+        let nextSignature = try key.signature(for: mutation)
+        await #expect(throws: LauncherError.self) { try await reopened.accept(metadata: mutation, signature: nextSignature) }
+        let conflicting = try RuntimeManifest(components: f.manifest.components + [changed], bundles: [f.bundle])
+        let strict = RuntimeCatalogService(baseline: conflicting, store: store, signatureVerifier: verifier)
+        await #expect(throws: LauncherError.self) { try await strict.snapshot() }
+    }
+
+    @Test func signedSurroundRevision3RequiresDigestForUnmarkedReceipts() async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let published = try CatalogFixture.makeComponent(kind: .surroundAudio, version: "wine-11.22-3")
+        let next = try RuntimeManifest(components: baseline.components + [published], bundles: baseline.bundles)
+        let bindings = RuntimeCatalog.bundled(next)
+        let catalog = RuntimeCatalog(revision: 1, manifest: next, bundleBindings: bindings.bundleBindings,
+            helperBindings: bindings.helperBindings, recommendedBundles: bindings.recommendedBundles,
+            recommendedHelpers: bindings.recommendedHelpers)
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: baseline, signatureVerifier: verifier)
+        let body = try JSONEncoder().encode(catalog)
+        let accepted = try await service.accept(metadata: body, signature: key.signature(for: body))
+        let manifest = accepted.catalog.manifest
+        let released = try #require(manifest.component(id: published.id))
+        #expect(!released.isLocalDraft)
+        let old = try bundleComponent(published, bytes: Data("early draft".utf8))
+        for digest in [nil, old.sha256, published.sha256] {
+            let receipt = try InstalledComponent(kind: .surroundAudio, version: published.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            let matches = digest == published.sha256
+            #expect(released.matchesInstallation(receipt) == matches)
+            #expect(manifest.installedComponentIDs(in: [receipt]).contains(published.id) == matches)
+        }
+    }
+
+    @Test func installedDraftRequiresMatchingBytesAfterSignedPublication() async throws {
+        let fixture = try BundleFixture()
+        _ = try await fixture.manager.install(fixture.bundle)
+        let initial = try CatalogFixture.makeComponent(kind: .jadeite, version: "initial")
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "next")
+        let baseline = try RuntimeManifest(components: fixture.manifest.components + [initial], bundles: [fixture.bundle])
+        let next = try RuntimeManifest(components: fixture.manifest.components + [published], bundles: [fixture.bundle])
+        let bindings = RuntimeCatalog.bundled(next)
+        let catalog = RuntimeCatalog(revision: 1, manifest: next, bundleBindings: bindings.bundleBindings,
+            helperBindings: bindings.helperBindings, recommendedBundles: bindings.recommendedBundles,
+            recommendedHelpers: bindings.recommendedHelpers)
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: baseline, signatureVerifier: verifier)
+        let body = try JSONEncoder().encode(catalog)
+        let accepted = try await service.accept(metadata: body, signature: key.signature(for: body))
+        let released = try #require(accepted.recommendedHelper(for: .jadeite))
+        #expect(!released.isLocalDraft && released.id == published.id)
+        let fs = try ContainedFileSystem(root: fixture.store.paths.runtimes)
+        let path = try SafeRelativePath("jadeite/next")
+        try fs.createDirectory(at: path)
+        let outdated = try bundleComponent(published, bytes: Data("old draft".utf8)).asLocalDraft()
+        let current = published.asLocalDraft()
+        for draft in [outdated, current] {
+            try RuntimePublication.prepare(draft, fs: fs, incoming: path)
+            let receipt = try #require(fixture.store.installed().first { $0.kind == .jadeite })
+            let matches = draft.sha256 == released.sha256
+            #expect(receipt.isLocalDraft && receipt.archiveDigest == draft.sha256)
+            #expect(current.matchesInstallation(receipt) == matches)
+            #expect(released.matchesInstallation(receipt) == matches)
+            let ids = accepted.catalog.manifest.installedComponentIDs(in: [receipt])
+            if matches {
+                _ = try await service.selectHelper(id: released.id, pinned: true, installedComponentIDs: ids)
+            } else {
+                await #expect(throws: LauncherError.self) {
+                    try await service.selectHelper(id: released.id, pinned: true, installedComponentIDs: ids)
+                }
+            }
+        }
+    }
+
+    @Test func legacyReceiptsKeepPublishedIdentityAndDraftDigestChecks() async throws {
+        let fixture = try BundleFixture()
+        _ = try await fixture.manager.install(fixture.bundle)
+        let published = try CatalogFixture.makeComponent(kind: .jadeite, version: "test")
+        let draft = published.asLocalDraft()
+        let old = try bundleComponent(published, bytes: Data("old draft".utf8)).asLocalDraft()
+        let store = RuntimeCatalogStore(root: fixture.temp.url)
+        let first = try RuntimeManifest(components: fixture.manifest.components + [old], bundles: [fixture.bundle])
+        _ = try await RuntimeCatalogService(baseline: first, store: store).persistSelection()
+        let updated = try RuntimeManifest(components: fixture.manifest.components + [draft], bundles: [fixture.bundle])
+        let service = RuntimeCatalogService(baseline: updated, store: store)
+        let restored = try await service.snapshot()
+        let selected = try #require(restored.selectedHelper(for: .jadeite))
+        #expect(selected.isLocalDraft && selected.sha256 == draft.sha256)
+        let launch = LiveLaunchRuntimes(paths: fixture.store.paths, manager: fixture.manager,
+            store: fixture.store, snapshot: { try await service.snapshot() })
+        let directory = fixture.store.installURL(for: draft)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for digest in [nil, old.sha256, draft.sha256] {
+            let receipt = try InstalledComponent(kind: .jadeite, version: draft.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            try JSONEncoder().encode(receipt).write(to: directory.appendingPathComponent(".macgacha-component.json"))
+            let matches = digest == draft.sha256
+            #expect(!receipt.isLocalDraft && published.matchesInstallation(receipt))
+            #expect(restored.manifest.installedComponentIDs(in: [receipt]).contains(draft.id) == matches)
+            var settings = LaunchSettings.defaults(for: "genshin")
+            settings.backend = .dxmt
+            let selection = try await launch.selection(for: settings)
+            #expect((selection.componentRoots[.jadeite] != nil) == matches)
+            #expect((selection.compatibilityComponentIDs[.jadeite] == draft.id.rawValue) == matches)
+        }
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func ordinaryStartupReplacesOnlyTheUnpublishedSurroundPin(proof: Int) async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let baseline = try RuntimeManifest.load(from: root.appendingPathComponent("App/Resources/runtime-manifest.json"))
+        let fs = try ContainedFileSystem(root: root)
+        let draft = try JSONDecoder().decode(RuntimeComponent.self, from: fs.readFile(
+            at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096))
+        let debug = try RuntimeManifest(components: baseline.components + [draft], bundles: baseline.bundles)
+        let bytes = Mutex<Data?>(nil)
+        let failWrite = Mutex(false)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in
+            if failWrite.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
+            bytes.withLock { $0 = data }
+        })
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = RuntimeCatalogSignatureVerifier(publicKeys: [key.publicKey.rawRepresentation])
+        let service = RuntimeCatalogService(baseline: debug, store: store, signatureVerifier: proof == 0 ? nil : verifier)
+        if proof == 2 {
+            let body = try fs.readFile(at: SafeRelativePath("RuntimeCatalog/runtime-catalog.json"), maxBytes: 1 << 20)
+            _ = try await service.accept(metadata: body, signature: key.signature(for: body))
+        }
+        let bundle = try SafeIdentifier(SurroundAudio.wine1122BundleID)
+        _ = try await service.selectBundle(id: bundle, pinned: true, installedBundleIDs: [bundle])
+        let selected = try await service.selectHelper(id: draft.id, pinned: true, installedComponentIDs: [draft.id])
+        var expected = selected.selections
+        expected.helpers[.surroundAudio] = .init(id: try #require(selected.catalog.recommendedHelpers[.surroundAudio]))
+        let normal = RuntimeCatalogService(baseline: baseline, store: store, signatureVerifier: proof == 0 ? nil : verifier)
+        failWrite.withLock { $0 = true }
+        await #expect(throws: RuntimeCatalogPublicationFailure.self) { try await normal.persistSelection() }
+        #expect(try store.load()?.selections == selected.selections)
+        failWrite.withLock { $0 = false }
+        let restored = try await normal.persistSelection()
+        #expect(restored.selections == expected)
+        #expect(restored.catalog.manifest.component(id: draft.id) == nil)
+        #expect(try store.load()?.selections == expected)
+    }
+
     @Test(arguments: ["cn-profile2-dxmt-v1", "cn-dxmt-v1", "d3dmetal-wrong-backend"])
     func remoteBundleIDsMustStartWithTheirBackend(id: String) throws {
         let fixture = try CatalogFixture()
         let catalog = try fixture.update(revision: 1, bundleID: id)
         #expect(throws: LauncherError.self) { try RuntimeCatalogContract(fixture.baseline).validate(catalog) }
+    }
+
+    @Test func onlyWine1122SurroundRevisionThreeAndLaterSupportSystemSpatialization() throws {
+        for version in ["wine-11.22-1", "wine-11.22-2", "wine-11.20-3", "wine-11.22-3beta", "wine-11.22-03"] {
+            #expect(try !CatalogFixture.makeComponent(kind: .surroundAudio, version: version).supportsSystemSpatial)
+        }
+        for version in ["wine-11.22-3", "wine-11.22-10"] {
+            #expect(try CatalogFixture.makeComponent(kind: .surroundAudio, version: version).supportsSystemSpatial)
+            #expect(try !CatalogFixture.makeComponent(kind: .crypt32Fix, version: version).supportsSystemSpatial)
+        }
     }
 
     @Test func newBaselineRecommendsBothMacGachaWineBundles() throws {

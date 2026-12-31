@@ -20,6 +20,45 @@ struct SurroundAudioIntegrationTests {
             archive: "surround-audio-wine-11.22-1.zip", checker: "check-surround-audio-1122.py")
     }
 
+    @Test func revision3IsPinnedLocallyWithoutChangingPublishedDefaults() throws {
+        let url = Self.repository.appendingPathComponent("App/Resources/runtime-manifest.json")
+        let local = try RuntimeManifest.load(from: url, includeDraftComponents: true)
+        let fs = try ContainedFileSystem(root: Self.repository)
+        let published = try JSONDecoder().decode(RuntimeManifest.self,
+            from: fs.readFile(at: SafeRelativePath("App/Resources/runtime-manifest.json"), maxBytes: 1 << 20))
+        let descriptor = try JSONDecoder().decode(RuntimeComponent.self,
+            from: fs.readFile(at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096))
+        #expect(descriptor.id.rawValue == SurroundAudio.wine1122Revision3ComponentID)
+        #expect(try RuntimeManifest.load(from: url).component(id: descriptor.id) == nil)
+        #expect(published.component(id: descriptor.id) == nil)
+        #if DEBUG
+        let bundled = try #require(local.component(id: descriptor.id))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(try encoder.encode(bundled) == encoder.encode(descriptor))
+        #else
+        #expect(local.component(id: descriptor.id) == nil)
+        #endif
+        #expect(descriptor.supportsSystemSpatial)
+        #expect(SurroundAudio.profiles(for: descriptor.id.rawValue) == [SurroundAudio.wine1122BundleID])
+        #expect(RuntimeCatalog.bundled(local).recommendedHelpers == RuntimeCatalog.bundled(published).recommendedHelpers)
+    }
+
+    @Test func localDraftCannotReplacePublishedComponents() throws {
+        let temp = try TempDir()
+        let bytes = try ContainedFileSystem(root: Self.repository).readFile(
+            at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096)
+        let item = try JSONSerialization.jsonObject(with: bytes)
+        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 3, "components": [item], "draftComponents": [item]])
+        let file = temp.url.appendingPathComponent("manifest.json")
+        try data.write(to: file)
+        #if DEBUG
+        #expect(throws: LauncherError.io("Duplicate runtime component ID")) { try RuntimeManifest.load(from: file, includeDraftComponents: true) }
+        #else
+        #expect(try RuntimeManifest.load(from: file, includeDraftComponents: true).components.count == 1)
+        #endif
+    }
+
     @Test func revision2UsesTheWine1122ProfileWithoutChangingTheBaseline() {
         #expect(SurroundAudio.profiles(for: SurroundAudio.wine1122Revision2ComponentID) == [SurroundAudio.wine1122BundleID])
         #expect(SurroundAudio.recommendedComponentID(for: SurroundAudio.wine1122BundleID) == SurroundAudio.wine1122ComponentID)
@@ -33,6 +72,16 @@ struct SurroundAudioIntegrationTests {
         #expect(component.id.rawValue == SurroundAudio.wine1122Revision2ComponentID)
         try await verify(variable: "MACGACHA_SURROUND_AUDIO_1122_REV2_BUILD",
             archive: "surround-audio-wine-11.22-2.zip", checker: "check-surround-audio-1122-rev2.py", component: component)
+    }
+
+    @Test(.timeLimit(.minutes(3)), .enabled(if: ProcessInfo.processInfo.environment["MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD"] != nil))
+    func verifiesInstallsAndLoads1122Revision3ModuleWithoutWine() async throws {
+        let bytes = try ContainedFileSystem(root: Self.repository).readFile(
+            at: SafeRelativePath("compat/surround-audio/wine-11.22-rev3/test-component.json"), maxBytes: 4096)
+        let component = try JSONDecoder().decode(RuntimeComponent.self, from: bytes)
+        #expect(component.id.rawValue == SurroundAudio.wine1122Revision3ComponentID)
+        try await verify(variable: "MACGACHA_SURROUND_AUDIO_1122_REV3_BUILD",
+            archive: "surround-audio-wine-11.22-3.zip", checker: "check-surround-audio-1122-rev3.py", component: component)
     }
 
     private static var repository: URL {

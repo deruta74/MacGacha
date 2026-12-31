@@ -8,6 +8,78 @@ import RuntimeManager
 @testable import MacGacha
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct SurroundMatchedUpgradeTests {
+    @Test func ordinaryDependenciesExcludeUnpublishedSurround() async throws {
+        let manifest = try await BundledRuntimeManifest.load(arguments: [])
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        #expect(manifest.component(id: id) == nil)
+    }
+
+    @Test func leavingDraftQualificationRestoresOrdinaryDependencies() async throws {
+        let bytes = Mutex<Data?>(nil)
+        let store = RuntimeCatalogStore(read: { bytes.withLock { $0 } }, write: { data in bytes.withLock { $0 = data } })
+        let draft = try await BundledRuntimeManifest.load(arguments: ["-MacGachaDebugDraftComponents"])
+        let service = RuntimeCatalogService(baseline: draft, store: store)
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        _ = try await service.selectHelper(id: id, pinned: true, installedComponentIDs: [id])
+        let ordinary = try await BundledRuntimeManifest.load(arguments: [])
+        let reopened = RuntimeCatalogService(baseline: ordinary, store: store)
+        let snapshot = try await reopened.snapshot()
+        #expect(snapshot.catalog.manifest.component(id: id) == nil)
+        #expect(snapshot.selectedHelper(for: .surroundAudio)?.id == snapshot.recommendedHelper(for: .surroundAudio)?.id)
+        #expect(snapshot.selections.helpers[.surroundAudio]?.pinned == false)
+    }
+
+    @Test func staleDraftRequiresReinstallationBeforeActivation() async throws {
+        let f = try await MatchedSurroundFixture.make()
+        try f.publishBundle(f.new)
+        let access = try #require(f.model.catalogAccess)
+        let current = try await access.snapshot()
+        let newer = try current.selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        let id = try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID)
+        let draft = try #require(newer.catalog.manifest.component(id: id))
+        var selections = newer.selections
+        selections.helpers[.surroundAudio] = .init(id: id, pinned: true)
+        f.model.applyRuntimeCatalog(try newer.replacingSelections(selections))
+        let stale = try Digest(algorithm: .sha256, hex: String(repeating: "0", count: 64))
+        for digest in [stale, draft.sha256] {
+            let receipt = try InstalledComponent(kind: .surroundAudio, version: draft.version.rawValue,
+                installedAt: Date(timeIntervalSince1970: 1), source: .download, archiveDigest: digest)
+            f.services.state.withLock { $0.components = [receipt] }
+            try await f.model.scanAndApply()
+            let missing = try #require(f.model.runtimeSetupRequirements(for: "genshin"))
+            let row = try #require(f.model.rows.first { $0.id == id.rawValue })
+            if digest == stale {
+                #expect(missing.contains { $0.item.id == id.rawValue })
+                #expect(row.state == .notInstalled)
+                guard case .idle = f.model.runtimeSetupItemState(id.rawValue) else { Issue.record("Stale draft marked ready"); return }
+                await #expect(throws: LauncherError.self) { try await access.activate(selections) }
+            } else {
+                #expect(!missing.contains { $0.item.id == id.rawValue })
+                #expect(row.state == .installed(source: .download))
+                let activated = try await access.activate(selections)
+                #expect(activated.selectedHelper(for: .surroundAudio)?.id == id)
+            }
+        }
+    }
+
+    @Test(arguments: [15, 26])
+    func systemSpatialOfferTracksSelectedHelperAndProfile(major: Int) async throws {
+        let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: major, minorVersion: 4, patchVersion: 0))
+        let current = try #require(f.model.runtimeCatalog)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+        let newer = try current.selectingBundle(id: SafeIdentifier(f.new), pinned: false)
+        f.model.applyRuntimeCatalog(newer)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+        var selections = newer.selections
+        selections.helpers[.surroundAudio] = .init(id: try SafeIdentifier(SurroundAudio.wine1122Revision3ComponentID), pinned: true)
+        f.model.applyRuntimeCatalog(try newer.replacingSelections(selections))
+        #expect(f.model.offersSurroundSystemSpatial(for: "genshin") == (major >= 26))
+        #expect(f.model.offersSurroundSystemSpatial(for: "zzz-cn") == (major >= 26))
+        #expect(!f.model.offersSurroundSystemSpatial(for: "starrail"))
+        f.model.applyRuntimeCatalog(newer)
+        #expect(!f.model.offersSurroundSystemSpatial(for: "genshin"))
+    }
+
     @Test func sequoiaSetupSkipsThePairedSurroundInstallAndKeepsTheOptIn() async throws {
         let f = try await MatchedSurroundFixture.make(operatingSystemVersion: .init(majorVersion: 15, minorVersion: 4, patchVersion: 0))
         let game = "genshin"
@@ -248,7 +320,7 @@ import RuntimeManager
 
     static func make(game: String = "genshin",
         operatingSystemVersion: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) async throws -> Self {
-        let baseline = try await BundledRuntimeManifest.load()
+        let baseline = try await BundledRuntimeManifest.load(arguments: ["-MacGachaDebugDraftComponents"])
         let paths = AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("surround-matched-\(UUID().uuidString)"))
         let services = FakeRuntimeServices()
         services.state.withLock { $0.accepted = true }

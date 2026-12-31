@@ -14,6 +14,52 @@ import RuntimeManager
         try saveLaunchSettings(settings, for: gameID)
     }
 
+    func surroundSystemSpatial(for gameID: String) -> Bool { launchSettings(for: gameID).surroundSystemSpatial }
+
+    func setSurroundSystemSpatial(_ enabled: Bool, for gameID: String) throws {
+        var settings = launchSettings(for: gameID)
+        settings.surroundSystemSpatial = enabled
+        try saveLaunchSettings(settings, for: gameID)
+    }
+
+    static let surroundFocusedLeadRange = LaunchSettings.surroundFocusedLeadRange
+    static let surroundUnfocusedLeadRange = LaunchSettings.surroundUnfocusedLeadRange
+
+    func surroundLowLatency(for gameID: String) -> Bool { launchSettings(for: gameID).surroundLowLatency }
+
+    func setSurroundLowLatency(_ value: Bool, for gameID: String) throws {
+        var settings = launchSettings(for: gameID)
+        settings.surroundLowLatency = value
+        try saveLaunchSettings(settings, for: gameID)
+    }
+
+    func surroundFocusedLeadMs(for gameID: String) -> Int? { launchSettings(for: gameID).surroundFocusedLeadMs }
+
+    func setSurroundFocusedLeadMs(_ value: Int?, for gameID: String) throws {
+        var settings = launchSettings(for: gameID)
+        settings.surroundFocusedLeadMs = value
+        try saveLaunchSettings(settings, for: gameID)
+    }
+
+    func surroundUnfocusedLeadMs(for gameID: String) -> Int? { launchSettings(for: gameID).surroundUnfocusedLeadMs }
+
+    func setSurroundUnfocusedLeadMs(_ value: Int?, for gameID: String) throws {
+        var settings = launchSettings(for: gameID)
+        settings.surroundUnfocusedLeadMs = value
+        try saveLaunchSettings(settings, for: gameID)
+    }
+
+    func offersSurroundSystemSpatial(for gameID: String) -> Bool {
+        let backend = launchSettings(for: gameID).backend
+        guard offersSurround(for: gameID), runtimeProfile(for: backend) == SurroundAudio.wine1122BundleID,
+            let manifest = effectiveRuntimeManifest, let bundle = manifest.defaultBundle(for: backend) else { return false }
+        if let runtimeCatalog {
+            return runtimeCatalog.helper(kind: .surroundAudio, for: bundle.id)?.supportsSystemSpatial == true
+        }
+        let recommended = SurroundAudio.recommendedComponentID(for: bundle.id.rawValue)
+        return manifest.components.first { $0.id.rawValue == recommended }?.supportsSystemSpatial == true
+    }
+
     func offersSurround(for gameID: String) -> Bool {
         let settings = launchSettings(for: gameID)
         return LaunchResolver.offersSurroundSound(gameID, backend: settings.backend,
