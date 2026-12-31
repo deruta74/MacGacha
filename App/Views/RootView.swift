@@ -123,6 +123,9 @@ struct RootView: View {
                     .transition(.identity)
                     .opacity(incomingVisible ? 1 : 0)
             }
+            NewYearBackdrop(active: activeState != .inactive && scenePhase == .active
+                && panel == nil && gameSheet == nil && !model.launchedHidden,
+                animatedBackgrounds: animated.wrappedValue)
             if let slides = selection.slides, !slides.dotIDs.isEmpty, let shown = shownSlide {
                 BackgroundDots(ids: slides.dotIDs, current: shown.id,
                     onHover: { id, inside in if inside { selection.hoverDot(id) } else { selection.leaveDot(id) } },
@@ -145,6 +148,7 @@ struct RootView: View {
                                 Text("Official website")
                             }
                         }
+                        .snowCap()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -164,6 +168,7 @@ struct RootView: View {
             // Only the footer animates with the switch; the backdrop fades explicitly.
             .animation(.smooth(duration: 0.35), value: game.id)
         }
+        .modifier(NewYearAppearance(animatedBackgrounds: animated.wrappedValue))
         .onChange(of: selectionInputs, initial: true) { old, new in
             if old.gameID != new.gameID || old.region != new.region { shownSlide = nil; shownSlideGameID = nil }
             images.preload(new.backgrounds.flatMap { [$0.image, $0.theme, $0.highlights?.image, $0.highlights?.hoverImage].compactMap { $0 } })

@@ -6,6 +6,7 @@ import SwiftUI
 /// A background Miliastra Sandbox update. Play stays the main action and stops this first,
 /// so the capsule only reports progress and offers to stop it.
 struct SandboxUpdateBar: View {
+    @Environment(\.newYear) private var newYear
     @Environment(AppModel.self) private var model
     let game: LauncherGame
     let state: GameState
@@ -33,7 +34,7 @@ struct SandboxUpdateBar: View {
                     ProgressView().progressViewStyle(.linear)
                 }
             }
-            .tint(game.tint)
+            .tint(newYear ? NewYearTheme.progress : game.tint)
             .frame(width: 260)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(amount.map { StatusText.joined(label, $0) } ?? label)

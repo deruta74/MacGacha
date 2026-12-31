@@ -19,7 +19,11 @@ enum LauncherGlass {
 }
 
 extension View {
-    @ViewBuilder func launcherGlass(_ style: LauncherGlass = .regular, in shape: some Shape) -> some View {
+    func launcherGlass(_ style: LauncherGlass = .regular, in shape: some Shape) -> some View {
+        glassSurface(style, in: shape).frostedEdge(in: shape)
+    }
+
+    @ViewBuilder private func glassSurface(_ style: LauncherGlass, in shape: some Shape) -> some View {
         if #available(macOS 26, *), !LauncherGlass.forcesFallback {
             switch style {
             case .regular: glassEffect(.regular, in: shape)

@@ -27,6 +27,7 @@ struct EventsPanel: View {
             .padding(.horizontal, 4)
             .frame(maxWidth: 380, alignment: .leading)
             .background(.black.opacity(0.35), in: .rect(cornerRadius: 14))
+            .frostedEdge(in: .rect(cornerRadius: 14))
         }
     }
 }

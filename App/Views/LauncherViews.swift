@@ -78,6 +78,7 @@ struct GameRail: View {
         .frame(width: 64)
         .foregroundStyle(.white)
         .launcherGlass(in: .rect(cornerRadius: 18, style: .continuous))
+        .snowCap()
     }
 }
 
