@@ -693,6 +693,74 @@ import TestSupport
         withExtendedLifetime(separate) {}
     }
 
+    @Test func matchingStagingWaitsForExclusiveOwnerThenAllowsRepair() async throws {
+        let root = try TempDir(), records = try TempDir(), cdn = MockCDN()
+        let plan = try bridgePlan(), record = try bridgeRecord(root.url)
+        let store = GameRecordStore(directory: records.url)
+        try await bridgeSave(record, store: store)
+        bridgeServe(cdn, plan)
+        let fs = try ContainedFileSystem(root: root.url)
+        let lock = try InstallLock(fs: fs, path: SafeRelativePath(".macgacha-staging/.lock"))
+        let directory = ".macgacha-staging/\(plan.id)"
+        try fs.writeAtomically(JSONEncoder().encode(plan), to: SafeRelativePath("\(directory)/plan.json"))
+        let journal = try SafeRelativePath("\(directory)/journal.jsonl")
+        let torn = Data("{torn".utf8)
+        try fs.writeAtomically(torn, to: journal)
+        let runner = bridgeRunner(store, cdn)
+        func repair() async throws {
+            _ = try await bridgeCollect(await runner.start("genshin", record: record, plan: plan, kind: .repair,
+                target: bridgeBuild("new"), approved: true, managedPaths: Set(plan.files.map(\.path))))
+        }
+        await #expect(throws: LauncherError.busy("install root in use")) { try await repair() }
+        #expect(try await store.load("genshin") == record)
+        #expect(try await store.loadPlan(for: "genshin") == nil)
+        #expect(try fs.readFile(at: journal, maxBytes: 64) == torn)
+        #expect(cdn.requestLog.isEmpty)
+        lock.release()
+        try await repair()
+        #expect(try await store.load("genshin")?.installed == bridgeBuild("new"))
+        #expect(try await store.load("genshin")?.pending == nil)
+    }
+
+    @Test(arguments: ["conflict", "marker", "invalidJournal", "invalidPlan"])
+    func staleStagingDoesNotPublishAnUnresumableOperation(problem: String) async throws {
+        let root = try TempDir(), records = try TempDir(), cdn = MockCDN()
+        let plan = try bridgePlan(), other = try bridgePlan(id: "other")
+        let record = try bridgeRecord(root.url)
+        let store = GameRecordStore(directory: records.url)
+        try await bridgeSave(record, store: store)
+        let fs = try ContainedFileSystem(root: root.url)
+        let original = try SafeRelativePath("a")
+        try fs.writeAtomically(Data("original".utf8), to: original)
+        let journal = try SafeRelativePath(".macgacha-staging/other/journal.jsonl")
+        let metadata = try SafeRelativePath(".macgacha-staging/other/plan.json")
+        let saved = try problem == "invalidPlan" ? Data("{".utf8) : JSONEncoder().encode(other)
+        let bytes = Data((problem == "invalidJournal" ? "bad\nmore\n" : "{torn").utf8)
+        if problem == "marker" {
+            try InstallStateMarker(planID: other.id).write(fs: fs)
+        } else {
+            try fs.writeAtomically(saved, to: metadata)
+            try fs.writeAtomically(bytes, to: journal)
+        }
+        do {
+            _ = try await bridgeCollect(await bridgeRunner(store, cdn).start("genshin", record: record,
+                plan: plan, kind: .repair, target: bridgeBuild("new"), approved: true,
+                managedPaths: Set(plan.files.map(\.path))))
+            Issue.record("Started a repair over ambiguous staging")
+        } catch LauncherError.journalCorrupt { }
+        #expect(try await store.load("genshin") == record)
+        #expect(try await store.loadPlan(for: "genshin") == nil)
+        #expect(try fs.readFile(at: original, maxBytes: 16) == Data("original".utf8))
+        #expect(cdn.requestLog.isEmpty)
+        if problem == "marker" {
+            #expect(try InstallStateMarker.load(fs: fs)?.planID == other.id)
+            #expect(try fs.itemType(at: SafeRelativePath(".macgacha-staging")) == nil)
+        } else {
+            #expect(try fs.readFile(at: metadata, maxBytes: 65536) == saved)
+            #expect(try fs.readFile(at: journal, maxBytes: 64) == bytes)
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func resumeRefusesAnotherStagingPlanBeforeMutation(sameID: Bool, committed: Bool) async throws {
         let root = try TempDir(); let records = try TempDir(); let cdn = MockCDN()

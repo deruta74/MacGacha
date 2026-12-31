@@ -111,6 +111,8 @@ swift test --package-path Packages/LauncherKit --filter <Suite>   # one package 
 - `swift test --package-path Packages/LauncherKit --filter 'SandboxMetadataTests|SandboxArchiveTests|SandboxFilesTests|SandboxPublicationTests|SandboxLifecycleTests'` runs synthetic metadata/archive/list/config/publication/operation tests offline; existing Sophon, archive and GameLibrary suites cover compatibility. App model tests are `AppModelSandboxTests` and require the normal app test environment.
 - **Network volumes:** SMB shares reject `F_FULLFSYNC`, `RENAME_EXCL`, `RENAME_SWAP`, hard links and clones with `ENOTSUP`. Durable synchronization falls back to `fsync` and exclusive renames to the checked plain rename above, so installs, updates and repairs work on SMB. Because smbfs can grant conflicting locks within one process, `InstallLock` reserves the case-folded path for one writer or multiple readers before opening the file. Even opening and closing a refused contender can strand the SMB lock, so only admitted holders use `flock` for cross-process exclusion. SMB shares also report no persistent object IDs and derive a file’s inode from its name, so a rename changes it. `VolumeCapabilities.keepsFileIdentityAcrossRenames` reads that capability for the installation, and `HiddenFiles` then sets `ContainedFileSystem.identifyingByContent`: claim stamps carry `byContent`, a zero inode, and identify a file by device, type, size and mtime, while every ownership decision still compares the recorded SHA-256. Stamps from older journals decode as inode stamps and compare by content against a content stamp, so a restore left pending by inode identity finishes on retry. An unknown capability keeps inode identity. `MACGACHA_SMB_ROOT=/absolute/empty/folder/on/a/share swift test --package-path Packages/LauncherKit --filter 'VolumeFallbackTests|LaunchVolumeIdentityTests|ContentIdentityTests|InstallLockTests'` checks them on a real share. Unit suites inject their synchronizer, so they do not reach these system calls even with `TMPDIR` on a share.
 
+- **Existing installation staging.** Before saving a new plan or pending record for a nonempty installation, `OperationRunner` checks the pinned folder's state marker, plans and journals using `InstallOperation.checkExistingStaging`. An existing install lock is taken in shared mode. Preflight never repairs, replaces or drops another plan. The engine repeats the checks with exclusive ownership before modifying staging. Only an exact pending plan may resume.
+
 ## Code conventions
 
 - Match the surrounding code: naming, comment density, file size. Comments explain *why*, not what.
@@ -207,6 +209,7 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 - **New third-party components** in `runtime-manifest.json` need a pinned HTTPS URL, size, SHA-256 and license, with redistribution checked. Call them out in the PR description.
 
 - **Petit Planet D3DMetal display routing:** `LaunchResolver` sets `MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING=1` only for Petit Planet editions using D3DMetal. The updated sidecar forwards `GetContainingOutput` and `SetFullscreenState` to the original framework for those processes; older installed runtimes ignore the variable. DXMT and other games keep their existing launch environment.
+- **Petit Planet on DXMT:** Wine registers Windows code with Rosetta through D3DMetal's `libd3dshared.dylib`, and only D3DMetal's start script sets its path. Without it, indexed `gs:` reads return macOS thread data and Unity's allocator crashes at startup. `RosettaCodeRegions` makes the selected D3DMetal version a required component for Petit Planet on DXMT, with the usual Apple consent, setup and session pin, and `LaunchResolver` sets `CX_APPLEGPTK_LIBD3DSHARED_PATH` to that installed library. Setup installs the D3DMetal bundle, because the component has no separate row. Other games on DXMT start without it and don't require it.
 
 ### Dock icon preservation (runtime preparation)
 
@@ -236,6 +239,10 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 5. If the change adds a module, script, feature or rule, update this file in the same PR, and `ROADMAP.md` (plus the README Features list when it changes) when a user-visible feature lands.
 6. Workflow actions use immutable commit references, checked by the catalog policy suite. CI (`.github/workflows/ci.yml`) must pass on the PR's latest commit. PRs are squash-merged.
 
+## Shortcut category
+
+- New and recreated game shortcuts, including fixed Wine profiles, declare the Games category. Apple Games decides whether to list them.
+
 ## Game update queue
 
 - `UpdateQueue`, `AppModel+UpdateQueue` and `UpdateQueueEnvironment` own the ordered queue and its settings. The contained `update-queue.json` under the app data root is loaded and atomically saved on BlockingIO. Migrate `updateQueue.v1` defaults after a successful write. Keep launcher edition order and display names, with all five HI3 servers grouped in the automatic-check picker.
@@ -246,6 +253,10 @@ Code must keep these guarantees. A PR that weakens one won't be merged.
 - **Keep this Mac awake for scheduled downloads** defaults on. With AC power, hold a localized `PreventUserIdleSystemSleep` assertion for an armed install or a waiting or running daily-window update. A running transfer can keep the assertion after the window ends. Release on battery, when eligible work ends, when the setting is disabled, or on Quit. The display can sleep and the lid can still trigger sleep. Use the system wake notification to reevaluate overdue work.
 - **After Current:** while another edition holds the game operation slot, `canQueueAfterCurrent(_:)` offers `queueInstallAfterCurrent(_:voices:at:approved:)` (captured exact install request) and `queueUpdateAfterCurrent(_:)`. Entries carry `afterCurrent` (absent decodes as false), run FIFO ahead of scheduled and automatic entries, ignore the start date, daily window, idle time, AC power and Low Data Mode (they wait only for an available network), use the ordinary delivery profile and run even when the scheduled queue is off. `afterCurrentPosition(for:)` is the one-based place among waiting entries. Removal uses `removeQueuedUpdate(_:)`. Exact binding, space approval and typed failures are unchanged. The footer shows Install/Update After Current, a queued game shows its place in line, and the install sheet's When choice reads After Current.
 - Closing the window keeps MacGacha open while runnable queue work, an armed install or automatic discovery remains. Held entries alone do not keep the windowless app open. Quit cancels owned work and joins pending state writes. MacGacha runs in the app process.
+
+## Game window focus
+
+- On a fresh launch, request activation once for the owner of the largest visible game window while MacGacha is active. Skip fully transparent windows and one-point helpers. Reattachment and fallback minimization never request focus.
 
 ## Current state
 
