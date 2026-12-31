@@ -66,8 +66,8 @@ package struct RecordingCollectors: Sendable {
                 if let prefix = manifest.prefix, let root = try openPrefix(prefix),
                     try Self.copyPlayerLog(game: manifest.game, prefix: root, to: folder, interval: interval) {
                     collected["game.log"] = "collected"
-                } else { collected["game.log"] = "no fresh Player.log in the recorded prefix" }
-            } catch { collected["game.log"] = "could not copy Player.log" }
+                } else { collected["game.log"] = "no fresh Player.log or output_log.txt in the recorded prefix" }
+            } catch { collected["game.log"] = "could not copy the Unity log" }
             try Self.checkpoint(collected, manifest: &result, in: folder)
         }
         if collected["system.log"] == nil, try hasRoom(in: folder, keeping: 32 << 20) {
@@ -114,7 +114,7 @@ package struct RecordingCollectors: Sendable {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         var newest: (path: SafeRelativePath, stamp: Date)?
         for user in try users.contentsOfRootDirectory(maximumEntries: 32) {
-            for relative in LaunchLogFiles.gameLogPaths(for: game) where relative.components.last == "Player.log" {
+            for relative in LaunchLogFiles.gameLogPaths(for: game) {
                 let path = try SafeRelativePath("\(user)/\(relative)")
                 guard ContinuousClock.now < deadline else { throw LauncherError.io("Player.log collection timed out") }
                 guard let handle = try? users.openForReading(at: path) else { continue }
