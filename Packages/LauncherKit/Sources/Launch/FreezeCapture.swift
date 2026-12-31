@@ -83,14 +83,14 @@ struct FreezeCapture: Sendable {
                 // attachment remains possible. The final check discards output
                 // if the kernel start identity changed during that window.
                 guard isRecording(), isAlive(identity) else { return false }
-                // Route sample's report through the capped process pipe. No
-                // report path is published until the second identity check.
+                // Collect about 300 snapshots. The 1 ms default can spend
+                // longer than the deadline unwinding large translated games.
                 let result = try await runner.run(URL(fileURLWithPath: "/usr/bin/sample"),
-                    arguments: [String(identity.pid), "3", "-mayDie", "-file", "/dev/stdout"],
+                    arguments: [String(identity.pid), "3", "10", "-mayDie", "-file", "/dev/stdout"],
                     environment: [:], currentDirectory: nil, timeout: .seconds(20), timeoutWait: timeoutWait)
-                guard isRecording(), isAlive(identity), result.exitCode == 0, !result.stdout.isEmpty,
-                    result.stdout.count < Self.sampleLimit else { return false }
-                try output.writeLaunchAtomically(result.stdout, to: SafeRelativePath("\(identity.pid)-\(identity.startTime).sample"))
+                guard result.exitCode == 0, let report = RecordingSampleReport.bounded(result.stdout),
+                    !Task.isCancelled, isRecording(), isAlive(identity) else { return false }
+                try output.writeLaunchAtomically(report, to: SafeRelativePath("\(identity.pid)-\(identity.startTime).sample"))
                 return true
             }
         } catch { return false }

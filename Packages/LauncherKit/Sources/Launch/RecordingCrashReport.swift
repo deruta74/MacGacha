@@ -95,6 +95,24 @@ struct RecordingCrashReport {
 }
 
 enum RecordingSampleReport {
+    private static let truncation = Data("[MacGacha: sample truncated at 8 MiB]\n".utf8)
+
+    static func bounded(_ bytes: Data) -> Data? {
+        guard !bytes.isEmpty, bytes.count <= FreezeCapture.sampleLimit else { return nil }
+        guard bytes.count == FreezeCapture.sampleLimit else { return bytes }
+
+        // The pipe retains a prefix. Never let a partial symbol or image path
+        // reach the export parser as though it were a complete frame.
+        let prefix = bytes.dropLast(truncation.count)
+        guard let end = prefix.lastIndex(of: 10),
+            let graph = prefix.range(of: Data("Call graph:\n".utf8)),
+            graph.lowerBound == prefix.startIndex || prefix[graph.lowerBound - 1] == 10,
+            graph.upperBound < end else { return nil }
+        var report = Data(prefix[...end])
+        report.append(truncation)
+        return report
+    }
+
     static func sanitized(_ data: Data, using sanitizer: LogSanitizer) throws -> Data {
         guard data.count <= FreezeCapture.sampleLimit else { throw LauncherError.io("Sample is too large") }
         var stack = false
@@ -117,6 +135,7 @@ enum RecordingSampleReport {
             }
         }
         guard !output.isEmpty else { throw LauncherError.io("Sample has no exportable frames or images") }
+        if data.suffix(truncation.count) == truncation { output.append(truncation) }
         return output
     }
 }

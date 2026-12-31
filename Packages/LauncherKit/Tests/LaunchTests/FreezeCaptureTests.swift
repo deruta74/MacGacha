@@ -22,8 +22,50 @@ struct FreezeCaptureTests {
             processes: processes, games: [game], isAlive: { _ in true }, isRecording: { true })
         #expect(runner.invocations.first?.arguments.first == String(game.pid))
         #expect(runner.invocations.count == 8)
-        #expect(runner.invocations.allSatisfy { Array($0.arguments.dropFirst()) == ["3", "-mayDie", "-file", "/dev/stdout"] })
+        #expect(runner.invocations.allSatisfy { Array($0.arguments.dropFirst()) == ["3", "10", "-mayDie", "-file", "/dev/stdout"] })
         #expect(result.processes == 8)
+    }
+
+    @Test func cappedSampleKeepsCompleteFramesAndMarksTheExport() async throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let game = ProcessIdentity(pid: 42, startTime: 13)
+        let runner = FakeProcessRunner { _ in
+            var data = Data("Process: /Users/private/Game\nCall graph:\n    12 Render (in Game.exe) + 12 [0x123]\n".utf8)
+            let cut = Data("\n    9 Incomplete (in Game.exe) + 2 [0x12".utf8)
+            data.append(Data(repeating: 32, count: FreezeCapture.sampleLimit - data.count - cut.count))
+            data.append(cut)
+            return ProcessResult(exitCode: 0, stdout: data, stderr: Data())
+        }
+        let result = try await FreezeCapture(runner: runner).run(in: fs, directory: temp.url, at: Date(), timeZone: .gmt,
+            processes: [game], games: [game], isAlive: { _ in true }, isRecording: { true })
+        try #require(result.processes == 1)
+        let file = try ContainedFileSystem(root: result.directory)
+        let sample = try file.readFile(at: SafeRelativePath("42-13.sample"), maxBytes: FreezeCapture.sampleLimit)
+        #expect(!sample.contains(Data("Incomplete".utf8)))
+        let exported = try RecordingSampleReport.sanitized(sample, using: LogSanitizer())
+        let text = String(decoding: exported, as: UTF8.self)
+        #expect(text.contains("Render (in Game.exe)"))
+        #expect(text.contains("truncated"))
+        #expect(!text.contains("private"))
+        #expect(!text.contains("0x123"))
+    }
+
+    @Test(arguments: [0, 1] as [Int32])
+    func cappedSampleRequiresACompleteGraphLineAndSuccessfulExit(exitCode: Int32) async throws {
+        let temp = try TempDir()
+        let fs = try ContainedFileSystem(root: temp.url)
+        let game = ProcessIdentity(pid: 42, startTime: 13)
+        let runner = FakeProcessRunner { _ in
+            var data = Data("Process: Game\nCall graph:\n".utf8)
+            if exitCode != 0 { data.append(contentsOf: "    12 Render (in Game.exe)\n".utf8) }
+            data.append(Data(repeating: 32, count: FreezeCapture.sampleLimit - data.count))
+            return ProcessResult(exitCode: exitCode, stdout: data, stderr: Data())
+        }
+        let result = try await FreezeCapture(runner: runner).run(in: fs, directory: temp.url, at: Date(), timeZone: .gmt,
+            processes: [game], games: [game], isAlive: { _ in true }, isRecording: { true })
+        #expect(result.processes == 0)
+        #expect(try ContainedFileSystem(root: result.directory).contentsOfRootDirectory().isEmpty)
     }
 
     @Test func skipsReusedPIDAndDiscardsResultIfIdentityChanges() async throws {
