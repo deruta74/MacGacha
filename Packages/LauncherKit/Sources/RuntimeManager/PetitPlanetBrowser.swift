@@ -10,11 +10,22 @@ package enum PetitPlanetBrowser {
     private static let profiles: Set<String> = ["d3dmetal-wine11.22mg1.0-gptk4.0b3", "dxmt-wine11.22mg1.0-dxmt0.80"]
     private static let directory = "PetitPlanet_Data/Plugins/x86_64"
     package static let loader = try! SafeRelativePath("\(directory)/vulkan-1.dll")
-    private static let files: [(String, Int, String)] = [
-        ("ZFGameBrowser.exe", 895_792, "b470e62e189ac80bc5a096f80f9053ea863ef18413bf502c57d2b276cf068a9f"),
-        ("vulkan-1.dll", 823_088, "896f6112eb468cbfbedd009554f2a950ffcef02f415f19391481e692dcee690d"),
-        ("vk_swiftshader.dll", 3_999_536, "1629ad3ffe55d78e7e19cf33663178e8328e68acc93ddb8b521796ad20bd6b1c"),
-        ("vk_swiftshader_icd.json", 106, "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9")
+    // The two 1.0.0 releases have identical PE sections but different file hashes.
+    // Match a whole set so a partially updated installation keeps the fallback.
+    private static let icd = ("vk_swiftshader_icd.json", 106, "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9")
+    private static let builds: [[(String, Int, String)]] = [
+        [
+            ("ZFGameBrowser.exe", 895_792, "b470e62e189ac80bc5a096f80f9053ea863ef18413bf502c57d2b276cf068a9f"),
+            ("vulkan-1.dll", 823_088, "896f6112eb468cbfbedd009554f2a950ffcef02f415f19391481e692dcee690d"),
+            ("vk_swiftshader.dll", 3_999_536, "1629ad3ffe55d78e7e19cf33663178e8328e68acc93ddb8b521796ad20bd6b1c"),
+            icd
+        ],
+        [
+            ("ZFGameBrowser.exe", 895_776, "fa1a66f4e92eba6c9280bda34b5765ff5b2fcc05d79899ccd1269ee073d75a56"),
+            ("vulkan-1.dll", 823_072, "9cdfdd9d2a72b894f29d14550bd619b10a82d34590c0817bd9896151bc4f7b76"),
+            ("vk_swiftshader.dll", 3_999_520, "0d6cc8b5bc2d5f9018d3874d093bc3a76715257b6ad6ebcdbe184b5beeef6c77"),
+            icd
+        ]
     ]
 
     package static func policy(patches: Bool, profile: String?) -> PetitPlanetBrowserPolicy {
@@ -24,15 +35,20 @@ package enum PetitPlanetBrowser {
     static func recognizes(in installRoot: URL) throws -> Bool {
         let fs = try ContainedFileSystem(root: installRoot)
         guard let plugins = try fs.pinDirectoryIfPresent(at: SafeRelativePath(directory)) else { return false }
-        for (name, count, digest) in files {
+        return try matchesKnownBuild { name, count, digest in
             try Task.checkCancellation()
             let path = try SafeRelativePath(name)
             guard try plugins.size(at: path) == Int64(count) else { return false }
             var hash = StreamingHasher(.sha256)
             hash.update(try plugins.readFile(at: path, maxBytes: count))
-            guard hash.finalize().hex == digest else { return false }
+            return hash.finalize().hex == digest
         }
-        return true
+    }
+
+    static func matchesKnownBuild(_ matches: (String, Int, String) throws -> Bool) rethrows -> Bool {
+        try builds.contains { files in
+            try files.allSatisfy { try matches($0.0, $0.1, $0.2) }
+        }
     }
 
     private enum Override { case missing, native, custom, unknown }

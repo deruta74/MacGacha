@@ -97,6 +97,22 @@ struct PetitPlanetBrowserTests {
         }
     }
 
+    @Test func requiresOneCompleteGlobalOrMainlandChinaBrowserBuild() {
+        let global = [895_792, 823_088, 3_999_536, 106]
+        let mainland = [895_776, 823_072, 3_999_520, 106]
+        let names = ["ZFGameBrowser.exe", "vulkan-1.dll", "vk_swiftshader.dll", "vk_swiftshader_icd.json"]
+        for mask in 0..<8 {
+            let recognized = PetitPlanetBrowser.matchesKnownBuild { name, size, _ in
+                guard let i = names.firstIndex(of: name) else { return false }
+                return size == (mask & (1 << i) == 0 ? global[i] : mainland[i])
+            }
+            #expect(recognized == (mask == 0 || mask == 7))
+        }
+        for missing in names {
+            #expect(!PetitPlanetBrowser.matchesKnownBuild { name, _, _ in name != missing })
+        }
+    }
+
     @Test func missingOrChangedFilesKeepBothHides() throws {
         let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
         #expect(try !PetitPlanetBrowser.recognizes(in: temp.url))
