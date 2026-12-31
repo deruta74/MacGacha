@@ -55,6 +55,23 @@ enum WineRegistryText {
         return result
     }
 
+    /// Only decode requested binary values, one bounded payload at a time.
+    /// Wine can normalize strings on import. Album records are REG_BINARY
+    /// and must retain the exact bytes, including the optional trailing NUL.
+    static func checkImport(_ text: String, keyFilter: @escaping (String) -> Bool, maxValueBytes: Int,
+        expected: (String, String) -> WineRegistryValue?) throws -> Bool {
+        var valid = true
+        try scan(text, keyFilter: keyFilter) { key, name, line, lines in
+            guard let value = expected(key, name), value.type == 3 else { return }
+            guard let actual = readValue(name: name, line: &line, lines: &lines, limit: maxValueBytes),
+                  actual.type == value.type, actual.data == value.data else {
+                valid = false
+                return
+            }
+        }
+        return valid
+    }
+
     private static func scan(_ text: String, keyFilter: ((String) -> Bool)?,
         visitValue: (String, String, inout Scalars, inout Scalars) throws -> Void) throws {
         var lines = text.unicodeScalars[...]

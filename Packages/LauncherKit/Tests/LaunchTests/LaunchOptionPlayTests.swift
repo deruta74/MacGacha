@@ -195,6 +195,9 @@ import Testing
         #expect(startup.sessions[f.game.id]?.sessionID == snapshot.sessionID)
         #expect(await manager.liveSession(for: f.game.id)?.sessionID == snapshot.sessionID)
         #expect(reads.withLock { $0 } == 0)
+        // The first launch already used two grace periods on this clock.
+        // Wait for the reattached watcher before advancing its deadline.
+        await f.clock.waitForSleep(3, duration: .seconds(3))
         try await f.end(manager)
         await f.waitForRestore(manager)
         #expect(try await f.journal() == nil)

@@ -10,7 +10,8 @@ private let installRoot = URL(fileURLWithPath: "/Users/x/Games/MacGacha/Honkai: 
 private let prefix = URL(fileURLWithPath: "/Prefixes/game-bundle", isDirectory: true)
 private let wine = URL(fileURLWithPath: "/Runtimes/bundle/bin/wine")
 private let roots: [ComponentKind: URL] = [.jadeite: URL(fileURLWithPath: "/Components/jadeite 4.1.0"),
-    .steamShim: URL(fileURLWithPath: "/Components/steam-shim"), .genshinFps: URL(fileURLWithPath: "/Components/genshin-fps")]
+    .steamShim: URL(fileURLWithPath: "/Components/steam-shim"), .genshinFps: URL(fileURLWithPath: "/Components/genshin-fps"),
+    .d3dmetal: URL(fileURLWithPath: "/Components/D3DMetal 4")]
 
 private func resolve(_ game: String, settings: LaunchSettings? = nil, components: [ComponentKind: URL] = roots,
     base: [String: String] = [:]) throws -> ResolvedLaunch {
@@ -29,6 +30,22 @@ func nativeDisplayRoutingOnlyForPetitPlanetOnD3DMetal(backend: RuntimeBackend) t
             base: ["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING": "inherited"])
         let expected: String? = game.family == .petitPlanet && backend == .d3dmetal ? "1" : nil
         #expect(launch.environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] == expected)
+    }
+}
+
+@Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
+func rosettaLibraryOnlyForPetitPlanetOnDXMT(backend: RuntimeBackend) throws {
+    for game in GameDefinition.all {
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.backend = backend
+        settings.compatibilityPatches = false
+        let launch = try resolve(game.id, settings: settings, base: ["CX_APPLEGPTK_LIBD3DSHARED_PATH": "/inherited"])
+        let needed = game.family == .petitPlanet && backend == .dxmt
+        #expect(launch.requiredComponents.contains(.d3dmetal) == needed)
+        #expect(launch.environment["CX_APPLEGPTK_LIBD3DSHARED_PATH"] == (needed ? "/Components/D3DMetal 4/lib/external/libd3dshared.dylib" : nil))
+        if needed {
+            #expect(throws: (any Error).self) { try resolve(game.id, settings: settings, components: [:]) }
+        }
     }
 }
 

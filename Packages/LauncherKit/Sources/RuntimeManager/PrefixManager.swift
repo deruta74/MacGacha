@@ -109,7 +109,9 @@ package func removeStoragePrefix(at path: SafeRelativePath) throws {
                 arguments = ["wineboot", "--init"]
             }
             var environment = Self.preparationEnvironment(prefix: url)
-            environment["WINEDLLOVERRIDES"] = runtimeDigest == nil ? "winemenubuilder.exe=d" : "winemenubuilder.exe=d;mscoree=d;mshtml=d"
+            // Plain Wine can otherwise block on control.exe appwiz.cpl install_mono
+            // before it has initialized the prefix. Limit the overrides to setup.
+            environment["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree=d;mshtml=d"
             let result = try await runner.run(wineBinary, arguments: arguments,
                 environment: environment,
                 currentDirectory: nil)

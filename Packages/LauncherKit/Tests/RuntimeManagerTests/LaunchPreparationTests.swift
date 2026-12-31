@@ -1209,6 +1209,35 @@ extension LaunchPreparationTests {
         }
     }
 
+    @Test(arguments: ["unchanged", "wrong-type", "truncated"])
+    func skippedAlbumMergeDoesNotSuppressTheNextAttempt(_ failure: String) async throws {
+        try await BlockingIO.run {
+            let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url, game: "petit-planet")
+            let existing = #""UserLocalData_123_20038_h1"=hex:5b,31,5d"#
+            let merged = #""UserLocalData_123_20038_h1"=hex:5b,31,2c,32,5d"#
+            try fixture.writeRegistry(existing)
+            try fixture.writeSource(name: "petit-planet-d3dmetal-older",
+                value: #""UserLocalData_123_20038_h1"=hex:5b,32,5d"#)
+            let thumbnail = try SafeRelativePath("Games/Synthetic/PetitPlanet_Data/Persistent/PhData/123/2.tn")
+            try fixture.base.fs.writeAtomically(Data([1]), to: thumbnail)
+            let stale = switch failure {
+            case "wrong-type": #""UserLocalData_123_20038_h1"=dword:00000001"#
+            case "truncated": #""UserLocalData_123_20038_h1"=hex:5b,31,2c,32"#
+            default: existing
+            }
+            // reg.exe reports success. The old name alone must not certify the new payload.
+            #expect(try await fixture.prepare(fixture.runnerPersisting(stale)).gameData == .failed)
+            #expect(try fixture.fs.itemType(at: fixture.markerPath) == nil)
+            #expect(try fixture.backups().count == 1)
+            if failure == "unchanged" {
+                let retry = fixture.runnerPersisting(merged)
+                #expect(try await fixture.prepare(retry).gameData == .done(values: 0, album: 1))
+                #expect(retry.invocations.filter { $0.arguments.starts(with: ["reg", "import"]) }.count == 1)
+                #expect(try fixture.fs.itemType(at: fixture.markerPath) == .regularFile)
+            }
+        }
+    }
+
     @Test func albumImportRequiresContainedRegularThumbnails() async throws {
         try await BlockingIO.run {
             let temp = try TempDir(), fixture = try await GameDataPreparationFixture(root: temp.url, game: "petit-planet")
