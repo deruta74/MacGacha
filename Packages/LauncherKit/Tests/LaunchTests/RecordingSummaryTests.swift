@@ -34,6 +34,29 @@ struct RecordingSummaryTests {
         #expect(!withoutInputs.contains("Child output stopped"))
     }
 
+    @Test(arguments: ["read", "write", "execute"])
+    func debuggerObservationDoesNotBlameTheGameOrCopyTheFaultLine(_ access: String) throws {
+        let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
+        let stamp = "2027-01-15T08:00:28.000+00:00"
+        let wait = "Wine debugger still present after 15 seconds without a game process"
+        let start = "wine: Unhandled page fault on \(access) access to 00007FF720B82150 at address 00007FF720B82150 (thread 0050), starting debugger..."
+        let note = "Wine started its debugger after an unhandled page fault (\(access))"
+        try fs.writeLaunchAtomically(Data("~\(stamp) \(start)\n".utf8), to: RecordingStore.wine)
+        try fs.writeLaunchAtomically(Data("\(stamp) \(wait)\n".utf8), to: RecordingStore.timeline)
+        let report = try RecordingSummary.render(in: fs, manifest: fixture())
+        #expect(report.contains(wait) && report.contains(note))
+        #expect(report.contains("ended, cause unknown") && !report.contains("7FF720B82150"))
+        let excluded = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false, allowWine: false)
+        #expect(!excluded.contains(wait) && !excluded.contains(note))
+        try fs.writeLaunchAtomically(Data("\(start)\r\n".utf8), to: RecordingStore.wine)
+        let unprefixed = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false)
+        #expect(unprefixed.contains(note) && !unprefixed.contains(wait) && !unprefixed.contains("7FF720B82150"))
+        try fs.writeLaunchAtomically(Data("\(start) private\n~bad \(start)\npage says \(start)\n".utf8), to: RecordingStore.wine)
+        try fs.writeLaunchAtomically(Data("bad \(wait)\n".utf8), to: RecordingStore.timeline)
+        let malformed = try RecordingSummary.render(in: fs, manifest: fixture())
+        #expect(!malformed.contains(note) && !malformed.contains(wait))
+    }
+
     @Test func browserSectionNamesEvidenceWithoutCopyingURLsOrBlamingThePage() throws {
         let temp = try TempDir(), fs = try ContainedFileSystem(root: temp.url)
         let game = """
@@ -51,11 +74,13 @@ struct RecordingSummaryTests {
         """
         try fs.writeLaunchAtomically(Data((game + "\n").utf8), to: RecordingCollectors.gameLog)
         let timeline = "2027-01-15T08:00:01.000+00:00 browser Vulkan: native for ZFGameBrowser\n" +
-            "2027-01-15T08:00:02.000+00:00 user marker\n"
+            "2027-01-15T08:00:02.000+00:00 user marker\n" +
+            "2027-01-15T08:00:28.000+00:00 ZFGameBrowser still present after 15 seconds without a game process\n"
         try fs.writeLaunchAtomically(Data(timeline.utf8), to: RecordingStore.timeline)
         let text = try RecordingSummary.render(in: fs, manifest: fixture())
         #expect(text.contains("Browser"))
         #expect(text.contains("native for ZFGameBrowser"))
+        #expect(text.contains("ZFGameBrowser still present after 15 seconds without a game process"))
         #expect(text.contains("GPU process exits: 3"))
         #expect(text.contains("exit code -2147483391, 0x80000101 EXCEPTION_WINE_ASSERTION"))
         #expect(!text.contains("STATUS_ACCESS_VIOLATION"))
@@ -70,6 +95,7 @@ struct RecordingSummaryTests {
         #expect(text.contains("ended, cause unknown"))
         let excluded = try RecordingSummary.render(in: fs, manifest: fixture(), allowTimeline: false)
         #expect(!excluded.contains("user marker") && !excluded.contains("native for ZFGameBrowser"))
+        #expect(!excluded.contains("ZFGameBrowser still present"))
     }
 
     @Test func partialBrowserEvidenceUsesBothLogsWithoutCountingMirroredExitsTwice() throws {

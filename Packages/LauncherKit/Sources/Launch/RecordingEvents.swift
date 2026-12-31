@@ -16,8 +16,27 @@ package enum RecordingEvent: Sendable {
 package typealias RecordingEventSource = @Sendable (@escaping @Sendable (RecordingEvent) -> Void) async -> Void
 
 final class RecordingEvents: Sendable {
+    static let browserWait = "ZFGameBrowser still present after 15 seconds without a game process"
+    static let debuggerWait = "Wine debugger still present after 15 seconds without a game process"
+
+    private enum Helper: String {
+        case browser = "ZFGameBrowser.exe"
+        case debugger = "winedbg.exe"
+
+        static func identify(_ process: InspectedProcess) -> Self? {
+            if SessionWatcher.isGame(process, name: "zfgamebrowser.exe") { return .browser }
+            // An interactive debugging session is not Wine's crash handler.
+            if process.arguments.dropFirst().first == "--auto",
+                SessionWatcher.isGame(process, name: "winedbg") || SessionWatcher.isGame(process, name: "winedbg.exe") {
+                return .debugger
+            }
+            return nil
+        }
+    }
+
     private struct Process {
         let name: String
+        let helper: Helper?
         let isGame: Bool
         let seenAt: Date
 
@@ -33,6 +52,34 @@ final class RecordingEvents: Sendable {
         var focusKnown = false
         var lastObservation: Date?
         var latest: [String: String] = [:]
+        var sawGame = false
+        var waiting: [ProcessIdentity: (helper: Helper, since: Date)] = [:]
+        var reported = Set<Helper>()
+
+        /// Missing the game in a scan never proves exit or changes supervision.
+        mutating func helperWaits(playing: Bool, at date: Date) -> [String] {
+            if playing {
+                sawGame = true
+                waiting.removeAll()
+                return []
+            }
+            guard sawGame else { return [] }
+            // Renderers can outlive the parent. Track each generation but
+            // report only once per helper type, even if several survive.
+            var current: [ProcessIdentity: (helper: Helper, since: Date)] = [:]
+            var messages: [String] = []
+            for (identity, process) in processes {
+                guard let helper = process.helper, !reported.contains(helper) else { continue }
+                if let prior = waiting[identity], prior.helper == helper {
+                    if date.timeIntervalSince(prior.since) >= 15 {
+                        reported.insert(helper)
+                        messages.append(helper == .browser ? RecordingEvents.browserWait : RecordingEvents.debuggerWait)
+                    } else { current[identity] = prior }
+                } else { current[identity] = (helper, date) }
+            }
+            waiting = current
+            return messages.sorted()
+        }
 
         mutating func focus() -> String? {
             guard focusKnown else { return nil }
@@ -99,8 +146,10 @@ final class RecordingEvents: Sendable {
             state.lastObservation = seenAt
             let current = Dictionary(processes.prefix(256).map { process in
                 let leaf = process.executablePath.split(separator: "/").last ?? "unknown"
-                let name = String(leaf.prefix(128))
-                return (process.identity, Process(name: name, isGame: games.contains(process.identity), seenAt: seenAt))
+                // Only publish known image names, never command arguments.
+                let helper = Helper.identify(process)
+                let name = helper?.rawValue ?? String(leaf.prefix(128))
+                return (process.identity, Process(name: name, helper: helper, isGame: games.contains(process.identity), seenAt: seenAt))
             }, uniquingKeysWith: { first, _ in first })
             for (identity, process) in state.processes.sorted(by: { $0.key.pid < $1.key.pid }) where current[identity] == nil {
                 post(process.line("exited", identity: identity))
@@ -109,6 +158,7 @@ final class RecordingEvents: Sendable {
                 post(process.line("appeared", identity: identity))
             }
             state.processes = current
+            for message in state.helperWaits(playing: !games.isEmpty, at: seenAt) { post(message) }
             if let line = state.focus() { post(line) }
         }
     }

@@ -146,7 +146,7 @@ enum RecordingSummary {
         rows = rows.map(sanitizer.sanitize)
         section("User markers", values: timeline.markers, rows: &rows)
         let signals = browser.observations(supplementedBy: wine.browser)
-        section("Browser", values: [timeline.browser].compactMap { $0 } + signals, rows: &rows)
+        section("Browser", values: [timeline.browser, timeline.browserWait].compactMap { $0 } + signals, rows: &rows)
         section("Surround observations", values: wine.surround.observations.map(sanitizer.sanitize), rows: &rows)
         section("Heat", values: timeline.thermal.map(sanitizer.sanitize), rows: &rows)
         section("Freeze captures", values: timeline.freezes.map(sanitizer.sanitize), rows: &rows)
@@ -154,6 +154,10 @@ enum RecordingSummary {
         if !crashes.isEmpty {
             observations.append("\(crashes.count) matched macOS crash reports (\(crashes.filter(\.game).count) game)")
         }
+        if let fault = wine.debuggerFault {
+            observations.append("Wine started its debugger after an unhandled page fault (\(fault))")
+        }
+        if timeline.debuggerWait { observations.append(RecordingEvents.debuggerWait) }
         if let last = wine.lastUnhandled { observations.append("Observed \(last.description) at Wine time \(last.tick)") }
         section("Crash observations", values: observations, rows: &rows)
         section("First errors", values: wine.firstErrors, rows: &rows)
@@ -245,6 +249,8 @@ enum RecordingSummary {
         var freezes: [String] = []
         var markers: [String] = []
         var browser: String?
+        var browserWait: String?
+        var debuggerWait = false
 
         mutating func consume(_ line: String) {
             gaps.consume(line)
@@ -257,6 +263,10 @@ enum RecordingSummary {
                 markers.append(line)
             } else if message == "browser Vulkan: native for ZFGameBrowser" || message == "browser Vulkan: previous workaround" {
                 browser = String(message)
+            } else if message == RecordingEvents.browserWait, RecordingText.timestamp(line[..<space]) != nil {
+                browserWait = RecordingEvents.browserWait
+            } else if message == RecordingEvents.debuggerWait, RecordingText.timestamp(line[..<space]) != nil {
+                debuggerWait = true
             }
             else if message.hasPrefix("thermal "), thermal.count < 256, line.utf8.count <= 256 { thermal.append(line) }
             else if message.hasPrefix("freeze capture "), freezes.count < 20, line.utf8.count <= 256 { freezes.append(line) }
@@ -281,6 +291,7 @@ enum RecordingSummary {
         let executable: String?
         var gamePIDs: Set<Substring> = []
         var lastUnhandled: Exception?
+        var debuggerFault: String?
         var firstErrors: [String] = []
         var lastLines: [String] = []
         var repeats: [String: UInt64] = [:]
@@ -298,6 +309,19 @@ enum RecordingSummary {
             if line.utf8.first == 126 || line.utf8.first == 91 || line.hasPrefix("macgacha-surround: ") {
                 browser.consume(line)
                 surround.consume(line)
+            }
+            // Wine's plain crash announcement has no process identity. It
+            // may be a service, so never use it to classify the game's exit.
+            if debuggerFault == nil, line.utf8.first == 126 || line.utf8.first == 119,
+                line.utf8.count <= 256, line.contains("starting debugger...") {
+                var message = line[...]
+                if message.first == "~", let space = message.firstIndex(of: " "),
+                    RecordingText.timestamp(message[..<space]) != nil {
+                    message = message[message.index(after: space)...]
+                }
+                if let match = message.wholeMatch(of: /wine: Unhandled page fault on (read|write|execute) access to [0-9A-Fa-f]{8,16} at address [0-9A-Fa-f]{8,16} \(thread [0-9A-Fa-f]{4,8}\), starting debugger\.\.\.\r?/) {
+                    debuggerFault = String(match.1)
+                }
             }
             if line.utf8.first == 91 { gaps.consume(line) }
             if line.hasPrefix("[… "), let match = line.wholeMatch(of: /\[… ([0-9]+) more lines from ([!-~]+) between [0-9.]+ and [0-9.]+ …\]/),

@@ -27,7 +27,10 @@ import Testing
             if invocation.arguments == ["-w"] { try await allowEnd.wait() }
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())
         }
-        let manager = f.manager(runner: runner, inspectHostsFile: { _ in try? await prepared.wait(); return nil },
+        let started = Date(), clock = f.clock
+        let manager = f.manager(runner: runner, now: {
+            started.addingTimeInterval(Double(clock.now.offset.components.seconds))
+        }, inspectHostsFile: { _ in try? await prepared.wait(); return nil },
             recordingDisk: LaunchTestDisk(bytes: 10 << 30), didPrepareRecording: { recorder in
                 capture.withLock { $0 = recorder }
                 prepared.signal()
@@ -44,9 +47,29 @@ import Testing
         try await writeChildLine(spawn.output, root: f.temp.url)
         await manager.markReady(game: f.game.id)
         await events.waitForReady()
-        await f.clock.waitForSleep(1, duration: .seconds(5))
+        // The optional session log also has a five-second tick. Join both
+        // registrations before moving time or replacing the game's identity.
+        let tickers = logsEnabled ? 2 : 1
+        await f.clock.waitForSleep(tickers, duration: .seconds(5))
         f.clock.advance(by: .seconds(120))
-        await f.clock.waitForSleep(2, duration: .seconds(5))
+        await f.clock.waitForSleep(2 * tickers, duration: .seconds(5))
+        // A real ZF renderer kept wineserver -w blocked after the parent
+        // exited. Keep observing even after the 120-second qualification.
+        let helper = InspectedProcess(identity: .init(pid: 521, startTime: 781),
+            executablePath: f.paths.runtimes.appendingPathComponent("bin/wine").path,
+            arguments: ["ZFGameBrowser.exe", "never-record-this"])
+        let debugger = InspectedProcess(identity: .init(pid: 522, startTime: 782), executablePath: helper.executablePath,
+            arguments: ["winedbg", "--auto", "76", "36", "never-record-this"])
+        f.inspector.update { $0.processes = [helper, debugger]; $0.alive = [helper.identity, debugger.identity] }
+        f.clock.advance(by: .seconds(5))
+        await f.clock.waitForSleep(1, duration: .seconds(15))
+        f.clock.advance(by: .seconds(15))
+        await f.clock.waitForSleep(2, duration: .seconds(15))
+        let live = try #require(await manager.liveSession(for: f.game.id))
+        #expect(live.confirmedRunningSeconds == 120)
+        #expect(!live.processes.contains(helper.identity))
+        #expect(!live.processes.contains(debugger.identity))
+        #expect(recorder.isCapturing)
         f.inspector.update { $0.processes = []; $0.alive = [] }
         allowEnd.signal()
         await f.clock.waitForSleep(1, duration: .seconds(3))
@@ -61,6 +84,9 @@ import Testing
             #expect(try read(recording, "wine.log").contains("recorded child output"))
             let timeline = try read(recording, "timeline.log")
             #expect(timeline.contains("process exit verified"))
+            #expect(timeline.contains(RecordingEvents.browserWait))
+            #expect(timeline.contains("Wine debugger still present after 15 seconds without a game process"))
+            #expect(!timeline.contains("never-record-this"))
             #expect(timeline.contains("globaldp-prod-os01.starrails.com:443 block"))
             #expect(try manifest(recording).endedAt != nil)
             if let ordinaryLog = session.sessionLogURL {
