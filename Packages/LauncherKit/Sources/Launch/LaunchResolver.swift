@@ -44,6 +44,12 @@ public struct ResolvedLaunch: Equatable, Sendable {
     public let copyIfPresent: [(source: SafeRelativePath, toSystem32: String)]
     public let blockedHosts: [String]
     public let preparation: PreparationRequest
+
+    func filesToHide(after outcome: PreparationOutcome) -> [SafeRelativePath] {
+        guard preparation.petitPlanetBrowser == .preferNative, outcome.nativeBrowserVulkan else { return hidden }
+        return hidden.filter { $0 != PetitPlanetBrowser.loader }
+    }
+
     public let requiredComponents: [ComponentKind]
     public let componentCopies: [LaunchComponentCopy]
     public let displayFallback: Bool
@@ -86,6 +92,7 @@ public enum LaunchResolver {
             required.append(.surroundAudio)
         }
         if settings.unlockFPS && GenshinFps.applies(to: recipe.game) { required.append(.genshinFps) }
+        if RosettaCodeRegions.needsD3DMetalLibrary(game: recipe.game, backend: settings.backend) { required.append(.d3dmetal) }
         return required
     }
     public static func resolve(recipe: LaunchRecipe, settings: LaunchSettings, installRoot: URL, prefix: URL,
@@ -157,6 +164,10 @@ public enum LaunchResolver {
             environment["WINESERVER"] = helper.wineserver.path
         }
         environment["WINEDLLOVERRIDES"] = ""
+        if requiredComponents.contains(.d3dmetal) {
+            environment[RosettaCodeRegions.variable] = RosettaCodeRegions.libraryPath
+                .resolved(against: try requiredRoot(.d3dmetal, in: componentRoots)).path
+        }
         if requiredComponents.contains(.crypt32Fix) {
             environment["WINEDLLOVERRIDES"] = "crypt32=n,b"
             componentCopies.append(LaunchComponentCopy(root: try requiredRoot(.crypt32Fix, in: componentRoots),
@@ -218,6 +229,8 @@ public enum LaunchResolver {
                 starRailRegion: starRail ? (definition?.region ?? .global) : .global,
                 windowsVersion: definition.flatMap { [.genshin, .zzz, .honkaiImpact, .petitPlanet].contains($0.family) ? .win11 : nil },
                 webViewRenderReset: definition.flatMap { $0.family == .zzz && $0.region == .mainlandChina ? $0.region : nil },
+                petitPlanetBrowser: definition?.family == .petitPlanet
+                    ? PetitPlanetBrowser.policy(patches: settings.compatibilityPatches, profile: runtimeBundleID) : .unchanged,
                 wpfSoftwareRendering: definition?.family == .genshin,
                 gameData: definition.map {
                     GameDataTransferRequest(gameID: profile.prefixNamespace(for: $0.id), product: $0.unityLogProductName, installRoot: installRoot,

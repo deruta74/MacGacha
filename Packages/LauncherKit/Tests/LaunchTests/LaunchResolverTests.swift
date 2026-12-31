@@ -4,19 +4,39 @@ import Foundation
 import Testing
 import LauncherCore
 import RuntimeManager
-import Launch
+@testable import Launch
 
 private let installRoot = URL(fileURLWithPath: "/Users/x/Games/MacGacha/Honkai: Star Rail", isDirectory: true)
 private let prefix = URL(fileURLWithPath: "/Prefixes/game-bundle", isDirectory: true)
 private let wine = URL(fileURLWithPath: "/Runtimes/bundle/bin/wine")
 private let roots: [ComponentKind: URL] = [.jadeite: URL(fileURLWithPath: "/Components/jadeite 4.1.0"),
-    .steamShim: URL(fileURLWithPath: "/Components/steam-shim"), .genshinFps: URL(fileURLWithPath: "/Components/genshin-fps")]
+    .steamShim: URL(fileURLWithPath: "/Components/steam-shim"), .genshinFps: URL(fileURLWithPath: "/Components/genshin-fps"),
+    .d3dmetal: URL(fileURLWithPath: "/Components/D3DMetal 4")]
 
 private func resolve(_ game: String, settings: LaunchSettings? = nil, components: [ComponentKind: URL] = roots,
     base: [String: String] = [:]) throws -> ResolvedLaunch {
     try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: game)), settings: settings ?? .defaults(for: game),
         installRoot: installRoot, prefix: prefix, wineBinary: wine, proxyPort: 12345,
         componentRoots: components, baseEnvironment: base)
+}
+
+@Test(arguments: ["petit-planet", "petit-planet-cn", "zzz", "genshin"], [false, true])
+func browserOverrideIsScopedToPetitPlanetWithCompatibilityPatches(game: String, patches: Bool) throws {
+    var settings = LaunchSettings.defaults(for: game)
+    settings.compatibilityPatches = patches
+    let launch = try LaunchResolver.resolve(recipe: #require(Recipes.recipe(for: game)), settings: settings,
+        installRoot: installRoot, prefix: prefix, wineBinary: wine, proxyPort: 12345, componentRoots: roots,
+        baseEnvironment: [:], runtimeBundleID: "d3dmetal-wine11.22mg1.0-gptk4.0b3")
+    #expect(try resolve(game, settings: settings).preparation.petitPlanetBrowser != .preferNative)
+    let eligible = patches && game.hasPrefix("petit-planet")
+    #expect(launch.preparation.petitPlanetBrowser == (eligible ? .preferNative : game.hasPrefix("petit-planet") ? .restore : .unchanged))
+    #expect(launch.filesToHide(after: .init()) == launch.hidden)
+    let applied = launch.filesToHide(after: .init(nativeBrowserVulkan: true))
+    if eligible {
+        #expect(applied.map(\.description) == ["PetitPlanet_Data/Plugins/x86/vulkan-1.dll"])
+    } else {
+        #expect(applied == launch.hidden)
+    }
 }
 
 @Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
@@ -29,6 +49,22 @@ func nativeDisplayRoutingOnlyForPetitPlanetOnD3DMetal(backend: RuntimeBackend) t
             base: ["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING": "inherited"])
         let expected: String? = game.family == .petitPlanet && backend == .d3dmetal ? "1" : nil
         #expect(launch.environment["MACGACHA_D3DMETAL_NATIVE_DISPLAY_ROUTING"] == expected)
+    }
+}
+
+@Test(arguments: [RuntimeBackend.dxmt, .d3dmetal])
+func rosettaLibraryOnlyForPetitPlanetOnDXMT(backend: RuntimeBackend) throws {
+    for game in GameDefinition.all {
+        var settings = LaunchSettings.defaults(for: game.id)
+        settings.backend = backend
+        settings.compatibilityPatches = false
+        let launch = try resolve(game.id, settings: settings, base: ["CX_APPLEGPTK_LIBD3DSHARED_PATH": "/inherited"])
+        let needed = game.family == .petitPlanet && backend == .dxmt
+        #expect(launch.requiredComponents.contains(.d3dmetal) == needed)
+        #expect(launch.environment["CX_APPLEGPTK_LIBD3DSHARED_PATH"] == (needed ? "/Components/D3DMetal 4/lib/external/libd3dshared.dylib" : nil))
+        if needed {
+            #expect(throws: (any Error).self) { try resolve(game.id, settings: settings, components: [:]) }
+        }
     }
 }
 

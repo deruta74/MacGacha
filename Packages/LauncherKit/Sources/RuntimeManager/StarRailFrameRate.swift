@@ -64,11 +64,13 @@ public enum GameDataTransferOutcome: Sendable, Equatable {
 
 public struct PreparationOutcome: Sendable, Equatable {
     public let starRailFrameRate: StarRailFrameRateOutcome?
+    public let nativeBrowserVulkan: Bool
     public let wpfSoftwareRenderingFailed: Bool
     public let gameData: GameDataTransferOutcome?
 
     public init(starRailFrameRate: StarRailFrameRateOutcome? = nil, wpfSoftwareRenderingFailed: Bool = false,
-        gameData: GameDataTransferOutcome? = nil) {
+        gameData: GameDataTransferOutcome? = nil, nativeBrowserVulkan: Bool = false) {
+        self.nativeBrowserVulkan = nativeBrowserVulkan
         self.starRailFrameRate = starRailFrameRate
         self.wpfSoftwareRenderingFailed = wpfSoftwareRenderingFailed
         self.gameData = gameData

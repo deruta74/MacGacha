@@ -611,6 +611,9 @@ public actor LaunchManager {
                 note(context, "Star Rail frame-rate setting " + reason)
                 event("Star Rail frame-rate setting is unavailable", game: game.id, metadata: ["reason": reason])
             }
+            if preview.preparation.petitPlanetBrowser == .preferNative {
+                note(context, prepared.nativeBrowserVulkan ? "browser Vulkan: native for ZFGameBrowser" : "browser Vulkan: previous workaround")
+            }
             if prepared.wpfSoftwareRenderingFailed {
                 event("Could not configure WPF software rendering", game: game.id, level: .warning)
             }
@@ -623,7 +626,7 @@ public actor LaunchManager {
                     try LaunchCopies.copyRequired([(copy.source, copy.toSystem32)], componentRoot: copy.root,
                         system32: prefix.appendingPathComponent("drive_c/windows/system32"), log: log)
                 }
-                let result = Result { try HiddenFiles(hooks: hideHooks, keepsFileIdentity: keepsFileIdentity).hide(preview.hidden, session: &snapshot,
+                let result = Result { try HiddenFiles(hooks: hideHooks, keepsFileIdentity: keepsFileIdentity).hide(preview.filesToHide(after: prepared), session: &snapshot,
                     journal: LaunchJournal(paths: paths, fileOps: journalFileOps, sessionOwned: true, beforeRead: beforeJournalRead)) }
                 return (snapshot, result)
             }

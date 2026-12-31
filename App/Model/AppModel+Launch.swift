@@ -395,7 +395,7 @@ import RuntimeManager
             launchSlotOwner = id; liveLaunchGames.insert(id)
             if launchStates[id] != .ready { launchStates[id] = .running }
             await captureLog(id)
-            observeGameWindow(id)
+            observeGameWindow(id, transferFocus: true)
             await refreshLaunchHistory()
         case .recordingChanged:
             await refreshRecordingActivity(id)
@@ -453,9 +453,9 @@ import RuntimeManager
         else if !sessionLogsEnabled { launchLogURLs[id] = nil }
         else if let url = session?.sessionLogURL { launchLogURLs[id] = url }
     }
-    func observeGameWindow(_ id: String) {
+    func observeGameWindow(_ id: String, transferFocus: Bool = false) {
         let services = launchServices
-        launchWindows.running(gameID: id, processIDs: { await services.gameProcessIDs(id) },
+        launchWindows.running(gameID: id, transferFocus: transferFocus, processIDs: { await services.gameProcessIDs(id) },
             markReady: { [weak self] in
                 await services.markReady(id)
                 await self?.windowBecameReady(id)

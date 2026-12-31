@@ -117,6 +117,11 @@ struct GameShortcutTests {
         }
         let ordinary = try write(nil), fixed = try write(.second), other = try write(.third)
         #expect(Set([ordinary, fixed, other]).count == 3)
+        for shortcut in [ordinary, fixed, other] {
+            let data = try Data(contentsOf: shortcut.appendingPathComponent("Contents/Info.plist"))
+            let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            #expect(plist["LSApplicationCategoryType"] as? String == "public.app-category.games")
+        }
         #expect(try write(.second) == fixed)
         let script = try String(contentsOf: fixed.appendingPathComponent("Contents/MacOS/launch"), encoding: .utf8)
         #expect(script.contains("url='macgacha://play/hi3?profile=2'"))

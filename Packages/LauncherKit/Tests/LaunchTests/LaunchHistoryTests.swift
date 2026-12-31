@@ -332,6 +332,34 @@ import GameLibrary
         #expect(try await service.snapshot().selections == current.selections)
     }
 
+    @Test func previousSnapshotRestoresTheD3DMetalVersionBorrowedByDXMT() async throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let repository = root
+        let (manifest, metadata) = try await BlockingIO.run {
+            (try RuntimeManifest.load(from: repository.appendingPathComponent("App/Resources/runtime-manifest.json")),
+             try Data(contentsOf: repository.appendingPathComponent("RuntimeCatalog/runtime-catalog.json")))
+        }
+        let service = RuntimeCatalogService(baseline: manifest)
+        _ = try await service.accept(metadata: metadata)
+        let captured = try await service.snapshot()
+        let dxmt = try #require(captured.selectedBundle(for: .dxmt))
+        let versions = captured.catalog.manifest.components.filter { $0.kind == .d3dmetal }
+        #expect(versions.count > 1)
+        for graphics in versions {
+            var settings = LaunchSettings.defaults(for: "petit-planet"); settings.backend = .dxmt
+            let configuration = LaunchConfiguration(gameBuild: "1", bundleID: dxmt.id.rawValue,
+                runtimeProfileID: try #require(captured.profile(for: dxmt.id)).rawValue,
+                runtimeDigest: try Digest(algorithm: .sha256, hex: String(repeating: "a", count: 64)),
+                componentIDs: dxmt.components.map(\.rawValue), compatibilityComponentIDs: [.d3dmetal: graphics.id.rawValue],
+                recipeVersion: 1, settings: settings)
+            let retry = try configuration.selectingPrevious(in: captured)
+            #expect(retry.selections.helpers[.d3dmetal] == nil)
+            #expect(retry.selectedBundle(for: .dxmt)?.id == dxmt.id)
+            #expect(retry.selectedBundle(for: .d3dmetal)?.components.contains(graphics.id) == true)
+        }
+    }
+
     @Test func staleCapturedBuildIDIsRejectedUnderSessionExclusionBeforeSpawn() async throws {
         let f = try await ManagerFixture.make(logsEnabled: false)
         let identity = try await BlockingIO.run { try ContainedFileSystem(root: f.installRoot).rootIdentity() }

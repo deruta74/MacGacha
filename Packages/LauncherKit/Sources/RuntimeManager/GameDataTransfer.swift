@@ -81,19 +81,20 @@ package enum GameDataTransfer {
         return { isGameKey($0, product: productName) }
     }
 
-    static func containsImportedNames(_ additions: [String: [WineRegistryValue]], in persisted: [String: [String]]) -> Bool {
-        var missing: [RegistryName: Set<RegistryName>] = [:]
+    static func containsImportedValues(_ additions: [String: [WineRegistryValue]], in text: String,
+        keyFilter: @escaping (String) -> Bool) throws -> Bool {
+        var expected: [RegistryName: [RegistryName: WineRegistryValue]] = [:]
         for (path, values) in additions {
             let key = registryName(path)
-            for value in values { missing[key, default: []].insert(registryName(value.name)) }
+            for value in values { expected[key, default: [:]][registryName(value.name)] = value }
         }
-        for (path, names) in persisted {
+        let valid = try WineRegistryText.checkImport(text, keyFilter: keyFilter, maxValueBytes: maxValueBytes) { path, name in
             let key = registryName(path)
-            guard missing[key] != nil else { continue }
-            for name in names { missing[key]?.remove(registryName(name)) }
-            if missing[key]?.isEmpty == true { missing.removeValue(forKey: key) }
+            guard let value = expected[key]?.removeValue(forKey: registryName(name)) else { return nil }
+            if expected[key]?.isEmpty == true { expected.removeValue(forKey: key) }
+            return value
         }
-        return missing.isEmpty
+        return valid && expected.isEmpty
     }
 
     private static func isGameKey(_ path: String, product: RegistryName) -> Bool {

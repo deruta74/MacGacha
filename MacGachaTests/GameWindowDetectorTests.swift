@@ -13,9 +13,52 @@ struct GameWindowDetectorTests {
             GameWindowInfo(ownerPID: 20, width: 0, height: 480),
             GameWindowInfo(ownerPID: 30, width: 640, height: 0)
         ] }
-        #expect(await detector.hasVisibleWindow(ownerPIDs: [10]))
-        #expect(await !detector.hasVisibleWindow(ownerPIDs: [20, 30, 40]))
-        #expect(await !detector.hasVisibleWindow(ownerPIDs: []))
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [10]) == 10)
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [20, 30, 40]) == nil)
+        #expect(await detector.visibleWindowOwner(ownerPIDs: []) == nil)
+    }
+
+    @Test func helperWindowsCannotTriggerReadinessOrClaimFocus() async {
+        let detector = GameWindowDetector { [
+            GameWindowInfo(ownerPID: 1, width: 1, height: 1),
+            GameWindowInfo(ownerPID: 2, width: 1, height: 200),
+            GameWindowInfo(ownerPID: 3, width: 640, height: .infinity),
+            GameWindowInfo(ownerPID: 4, width: 120, height: 80),
+            GameWindowInfo(ownerPID: 5, width: 640, height: 480),
+            GameWindowInfo(ownerPID: 6, width: 640, height: 480),
+            GameWindowInfo(ownerPID: 7, width: 1920, height: 1080)
+        ] }
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [1, 2, 3]) == nil)
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [1, 2, 3, 4, 5, 6]) == 5)
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [4]) == 4)
+    }
+
+    @Test func transparentWindowsDoNotHideAnActiveGameWindow() async {
+        let detector = GameWindowDetector { [
+            GameWindowInfo(ownerPID: 1, width: 1920, height: 1080, alpha: 0),
+            GameWindowInfo(ownerPID: 2, width: 2048, height: 1024, alpha: .nan),
+            GameWindowInfo(ownerPID: 3, width: 640, height: 480, alpha: 0.5)
+        ] }
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [1, 2]) == nil)
+        #expect(await detector.visibleWindowOwner(ownerPIDs: [1, 2, 3]) == 3)
+    }
+
+    @Test func onlyFocusVisibleOwnerOnFreshForegroundLaunch() async {
+        for (fresh, active) in [(true, true), (false, true), (true, false)] {
+            let actions = NativeWindowActions()
+            actions.launcherIsActive = active
+            let detector = GameWindowDetector { [
+                GameWindowInfo(ownerPID: 77, width: 640, height: 480),
+                GameWindowInfo(ownerPID: 101, width: 0, height: 480),
+                GameWindowInfo(ownerPID: 102, width: 640, height: 480)
+            ] }
+            let coordinator = LaunchWindowCoordinator(detector: detector, actions: actions)
+            coordinator.running(gameID: "zzz-cn", transferFocus: fresh, processIDs: { [101, 102] }, markReady: {})
+            await actions.waitForMinimize()
+            coordinator.ready(gameID: "zzz-cn")
+            #expect(actions.focused == (fresh && active ? [102] : []))
+            coordinator.ended(gameID: "zzz-cn")
+        }
     }
 
     @Test func gameWindowMarksReadyAndMinimizes() async {
@@ -93,13 +136,16 @@ struct GameWindowDetectorTests {
 final class NativeWindowProvider: GameWindowProviding, Sendable {
     let visible = Mutex(false)
     let seenPIDs = Mutex(Set<Int32>())
-    func hasVisibleWindow(ownerPIDs: Set<Int32>) async -> Bool {
+    func visibleWindowOwner(ownerPIDs: Set<Int32>) async -> Int32? {
         seenPIDs.withLock { $0 = ownerPIDs }
-        return visible.withLock { $0 }
+        return visible.withLock { $0 } ? ownerPIDs.first : nil
     }
 }
 
 @MainActor final class NativeWindowActions: LaunchWindowActions {
+    var focused: [Int32] = []
+    var launcherIsActive = true
+    func focusGame(ownerPID: Int32) { focused.append(ownerPID) }
     var minimizations = 0
     var restorations = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
