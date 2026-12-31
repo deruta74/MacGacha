@@ -19,6 +19,9 @@ struct RecordingExportTests {
         101.105:0001:0002:trace:process:spawn ["--password", "ArraySecret!"]
         101.205:0001:0002:trace:process:spawn --pass"word" SplitSecret!
         101.305:0001:0002:trace:process:spawn --password\u{00A0}HiddenSecret!
+        [1230/042513.298:INFO:CONSOLE(1)] "Local Alias", source: data:text/html,<body>Hidden Page</body>
+        101.400:0001:0002:warn:seh:dispatch_exception "[1230/042513.298:INFO:CONSOLE(1)] \\"Console Alias\\", source: data:text/html,<body>Page Copy</body>\\n"
+        [1230/042513.460:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-1073741819
         102.005:0001:0002:err:browser:render Failed to create surface
 
         """
@@ -39,7 +42,9 @@ struct RecordingExportTests {
         for path in [RecordingStore.wine, RecordingSummary.path] {
             let text = String(decoding: try extracted.readFile(at: path, maxBytes: 1 << 20), as: UTF8.self)
             #expect(text.contains("Failed to create surface"))
-            for word in ["Winter Garden", "Hidden Flower", "TinyCanary", "ArraySecret!", "SplitSecret!", "HiddenSecret!"] {
+            if path == RecordingSummary.path { #expect(text.contains("STATUS_ACCESS_VIOLATION")) }
+            for word in ["Winter Garden", "Hidden Flower", "TinyCanary", "ArraySecret!", "SplitSecret!", "HiddenSecret!",
+                "Local Alias", "Hidden Page", "Console Alias", "Page Copy"] {
                 #expect(!text.contains(word))
             }
         }
@@ -303,6 +308,7 @@ struct RecordingExportTests {
         let padding = Data(String(repeating: String(repeating: "x", count: 65_536) + "\n", count: 16).utf8)
         // The first 64 lines after a splice have no trusted multipart context.
         let tail = "fragment\n\npossibly detached private value\n" + String(repeating: "continuation\n", count: 64)
+            + "\nPrivate page text\nHidden account\", source: https://example.test/Account (2)\n"
             + "partial-credential\n  continuing-password\nAuthorization: Bearer\n\nfolded password value\n"
             + (hasBoundary ? "\n  indented-credential\n\n[Unity] Loaded scene from local assets\n" : "[Unity] No boundary\n")
         var bytes = 0
@@ -320,6 +326,7 @@ struct RecordingExportTests {
             #expect(game.contains("Loaded scene from local assets") == hasBoundary)
             #expect(summary.contains("game.log: tail discarded because no complete Unity record was found") == !hasBoundary)
             #expect(!game.contains("possibly detached private value"))
+            #expect(!game.contains("Private page text") && !game.contains("Hidden account"))
             for secret in ["partial-credential", "continuing-password", "indented-credential", "folded password value"] { #expect(!game.contains(secret)) }
             try Data("zip".utf8).write(to: URL(fileURLWithPath: call.arguments[3]))
             return ProcessResult(exitCode: 0, stdout: Data(), stderr: Data())

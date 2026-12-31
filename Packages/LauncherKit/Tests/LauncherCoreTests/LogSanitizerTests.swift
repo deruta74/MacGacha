@@ -6,6 +6,123 @@ import TestSupport
 import Testing
 
 struct LogSanitizerTests {
+    @Test func dropsBrowserConsoleTextAndInlinePageSources() throws {
+        let sanitizer = LogSanitizer()
+        let wine = "109297.780:0020:0024:warn:seh:dispatch_exception "
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let page = #"[1230/042513.298:INFO:CONSOLE(1)] "Login for Magnolia", source: data:text/html,<body style="color: red">Orchid</body> (1)"#
+        let lines = [page, stamp + page, wine + "\"" + page.replacingOccurrences(of: "\"", with: #"\""#) + #"\n""#,
+            #"[1230/042514.500:WARNING:CONSOLE(12)] "Orchid", source: https://example.test/Magnolia"#,
+            "Navigation to DaTa:text/plain;charset=utf-8,Magnolia Orchid",
+            "open data:;base64,T3JjaGlk", "load data:,Orchid", "source: data: text/plain,Orchid",
+            wine + "nav data%253Atext%252Fhtml%252COrchid", "source: javascript:show('Orchid')"]
+        for line in lines {
+            let clean = sanitizer.sanitize(line)
+            #expect(clean.contains("<redacted>"))
+            #expect(!clean.contains("Orchid") && !clean.contains("Magnolia") && !clean.contains("T3JjaGlk"))
+            #expect(clean == sanitizer.sanitizeSlow(line))
+            #expect(sanitizer.sanitize(clean) == clean)
+        }
+        #expect(sanitizer.sanitize(wine + page).hasPrefix(wine))
+        #expect(sanitizer.sanitize(stamp + page).hasPrefix(stamp))
+        let gpu = "[1230/042513.460:ERROR:gpu_process_host.cc(974)] GPU process exited unexpectedly: exit_code=-1073741819"
+        let ordinary = "metadata: sample frames, data: 12 bytes"
+        for line in [gpu, ordinary, wine + "data received"] { #expect(sanitizer.sanitize(line) == line) }
+        let input = (lines + [gpu]).joined(separator: "\n")
+        let log = String(decoding: try sanitizer.sanitizeDiagnosticLog(Data(input.utf8)), as: UTF8.self)
+        #expect(log.contains(gpu))
+        #expect(!log.contains("Orchid") && !log.contains("Magnolia") && !log.contains("T3JjaGlk"))
+    }
+
+    @Test func protectsConsoleContinuationsAcrossQuotesAndExcerptCuts() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let error = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled"
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"My \"private\" page\r\n"
+        let extra = stamp + "\"quoted\" title\r\n"
+        let last = stamp + "Hidden name\", source: https://example.test/Account (3)\r\n"
+        let next = stamp + "Browser ready\r\n" + stamp + error + "\r\n"
+        let input = first + extra + last + next
+        for offset in [0, 11, first.utf8.count, first.utf8.count + 4, (first + extra).utf8.count] {
+            let log = try copyLog(input, cut: offset)
+            for text in ["private", "quoted", "Hidden name", "Account"] { #expect(!log.contains(text)) }
+            #expect(log.contains(next))
+        }
+        let unfinished = first + extra + stamp + "Hidden detail\r\n"
+        for fresh in [stamp + error, "109.900:0010:0012:trace:seh:keep ()"] {
+            let log = try copyLog(unfinished + fresh + "\n")
+            #expect(!log.contains("Hidden detail"))
+            #expect(log.contains(fresh))
+        }
+    }
+
+    @Test func protectsConsoleBeyondTheLookbehindAndAfterRecorderGaps() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let page = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"Private page\n"
+        let continuation = String(repeating: stamp + "Hidden middle name\n", count: 80)
+        let last = stamp + "Hidden final name\", source: https://example.test/Account (3)\n"
+        let next = stamp + "Browser ready\n"
+        let gpu = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled\n"
+        let head = page + continuation
+        for offset in [head.utf8.count, head.utf8.count - 7, head.utf8.count - 140] {
+            let log = try copyLog(head + last + next, cut: offset)
+            #expect(!log.contains("Hidden") && !log.contains("Account"))
+            #expect(log.contains(next))
+            let unfinished = try copyLog(head + stamp + "Hidden extra name\n" + gpu, cut: offset)
+            #expect(!unfinished.contains("Hidden"))
+            #expect(unfinished.contains(gpu))
+        }
+        for marker in ["[… 400 bytes left out …]", "[… 400 bytes dropped by recorder …]"] {
+            for prefix in [page, "Some earlier message\n"] {
+                let log = try copyLog(prefix + marker + "\n" + last + next)
+                #expect(!log.contains("Hidden") && !log.contains("Account"))
+                #expect(log.contains(next))
+            }
+        }
+    }
+
+    @Test func protectsOversizedConsoleOpenersAcrossChunksAndCuts() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"" + String(repeating: "x", count: 65_536) + "\n"
+        let last = stamp + "Private page name\n" + stamp + "Private alias\", source: https://example.test/Account (3)\n"
+        let next = stamp + "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled\n"
+        for prefix in ["", String(repeating: "x", count: 65_490) + "\n"] {
+            let log = prefix + first + last + next
+            for offset in [0, prefix.utf8.count + 1, (prefix + first).utf8.count] {
+                let clean = try copyLog(log, cut: offset)
+                #expect(!clean.contains("Private") && !clean.contains("Account"))
+                #expect(clean.contains(next))
+            }
+            let clean = String(decoding: try LogSanitizer().sanitizeDiagnosticLog(Data(log.utf8)), as: UTF8.self)
+            #expect(!clean.contains("Private") && !clean.contains("Account"))
+            #expect(clean.contains(next))
+        }
+    }
+
+    @Test func tracksConsoleOpenersWhenTheLineItselfIsAlreadyWithheld() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let first = stamp + "[1230/042513.298:INFO:CONSOLE(1)] \"Private page\n"
+        let last = stamp + "Private name\", source: https://example.test/Account (3)\n"
+        let next = stamp + "Browser ready\n"
+        for prefix in ["", "日志 🔎 "] {
+            let log = try copyLog("password=\n" + prefix + first + last + next)
+            #expect(!log.contains("Private") && !log.contains("Account"))
+            #expect(log.contains(next))
+        }
+    }
+
+    @Test func hidesWrappedConsoleMessagesBeforeSavingTheNextBrowserError() throws {
+        let stamp = "~2026-12-30T04:25:13.298+01:00 "
+        let error = "[1230/042513.460:ERROR:gpu_init.cc(12)] GL is disabled"
+        for prefix in ["", stamp] {
+            let lines = ["[1230/042513.298:INFO:CONSOLE(1)] \"Private page",
+                "Jane's shopping list", "April visit\", source: https://example.test/Account (3)", error]
+            let data = Data(lines.map { prefix + $0 }.joined(separator: "\r\n").utf8)
+            let log = String(decoding: try LogSanitizer().sanitizeDiagnosticLog(data), as: UTF8.self)
+            for text in ["Private page", "shopping list", "April visit", "Account"] { #expect(!log.contains(text)) }
+            #expect(log.contains(error))
+        }
+    }
+
     @Test(arguments: [#"--pass"word" RoseGarden!"#, "--password\u{00A0}RoseGarden!",
         #"--pass\word RoseGarden!"#, #"["--password", "RoseGarden!"]"#,
         #"argv={L\"--password\", L\"RoseGarden!\"}"#, #"["--access-token","RoseGarden!"]"#,
@@ -41,10 +158,25 @@ struct LogSanitizerTests {
     func splicedTailIgnoresTheHeaderFragmentAndItsNext64Lines(_ fragment: String) throws {
         let head = String(repeating: "head\n", count: 80)
         let input = head + fragment + "\n"
-            + String(repeating: "private text\n", count: 61) + "\nlast private line\nstill private\n\nUnity resumed here\n"
+            + String(repeating: "private text\n", count: 61) + "\nlast private line\nstill private\n\nuntyped private paragraph\n\n[Unity] Unity resumed here\n"
         let output = try copyLog(input, cut: head.utf8.count, unity: true)
         #expect(!output.contains("private"))
         #expect(output.contains("Unity resumed here"))
+    }
+
+    @Test func aBlankLineInASplicedConsoleMessageDoesNotStartAUnityRecord() throws {
+        let head = "[1230/042513.298:INFO:CONSOLE(1)] \"Lost page header"
+        let continuation = String(repeating: "Hidden text\n", count: 80)
+        let last = "\nPrivate paragraph\nPrivate name\", source: https://example.test/Account (3)\n"
+        let next = "\n[Unity] Loaded scene from local assets\n"
+        for start in ["", "[1230/042513.298:INFO:CONSOLE(2)] \"Another page\n"] {
+            let body = head + "fragment\n" + start + continuation
+            let clean = try copyLog(body + last + next, cut: head.utf8.count, unity: true)
+            #expect(!clean.contains("Private") && !clean.contains("Account"))
+            #expect(clean.contains("[Unity] Loaded scene"))
+            let unfinished = try copyLog(body + "\nPrivate paragraph\n", cut: head.utf8.count, unity: true)
+            #expect(unfinished.isEmpty)
+        }
     }
 
     @Test func receiptStampDoesNotEndMultipart() throws {
@@ -296,6 +428,28 @@ struct LogSanitizerTests {
         #expect(result == "109.900:0010:0012:trace:seh:keep ()\n")
     }
 
+    @Test func wineFastPathMatchesAccountAndNetworkRulesAcrossLevels() {
+        for account in ["Rin", "A.B", "Straße", "user"] {
+            let sanitizer = LogSanitizer(accountName: account)
+            for level in ["trace", "warn", "err", "fixme", "error", "fixmeX"] {
+                let header = "  8.023:00fa:03:\(level):"
+                for message in [
+                    "seh:report RIN before rIn", "seh:report rrrrrrin RIn", "seh:report A.b",
+                    "seh:report STRASSE", "seh:report rINg", "seh:report strangeß",
+                    "mmdevapi:client_GetCurrentPadding size=48 flags=0x70 frames=12",
+                    "wininet:InternetSetCookieW (0x123, cookie, secret)",
+                    "winhttp:WinHttpAddRequestHeaders (0x123, secret, 0x12)",
+                    "wininet:InternetQueryOption (0x01, 0x03, hidden)",
+                    "winhttp:WinHttpSendRequest (0x1234, short, 47, data)",
+                    "seh:report badkey=deadbeef uid=293857192"
+                ] {
+                    let line = header + message
+                    #expect(sanitizer.sanitize(line) == sanitizer.sanitizeSlow(line))
+                }
+            }
+        }
+    }
+
     @Test func fastPathMatchesFullSanitization() {
         let sanitizer = LogSanitizer()
         let messages = [
@@ -356,7 +510,8 @@ struct LogSanitizerTests {
                 folded-value
             [… 431 bytes left out …]
             tail-secret-fragment
-            ~2026-12-23T17:58:34.056+01:00 stable
+            ~2026-12-23T17:58:34.056+01:00 possible page continuation
+            109.900:0010:0012:trace:seh:resume ()
             ~2026-12-23T17:58:34.057+01:00 Authorization: Bearer fragmentA
             ~2026-12-23T17:58:34.058+01:00 fragmentB
             raw-secret aBcDeFgHiJkLm
@@ -374,6 +529,8 @@ struct LogSanitizerTests {
             #expect(!text.contains(value))
         }
         #expect(text.contains("keep beginning"))
+        #expect(!text.contains("possible page continuation"))
+        #expect(text.contains("seh:resume ()"))
         #expect(text.contains("keep end"))
         #expect(text.contains("65540 bytes"))
     }
